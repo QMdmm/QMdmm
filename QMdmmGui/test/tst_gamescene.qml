@@ -31,6 +31,21 @@ import QtTest 1.2
 TestCase {
     id: testCase
 
+    // Every object of a name, in the order they were built: the order page's rows carry the same
+    // name, and a case that presses one of them has to say which.
+    function findAllByObjectName(root, name) {
+        const found = [];
+        for (let i = 0; i < root.children.length; ++i) {
+            const c = root.children[i];
+            if (c.objectName === name)
+                found.push(c);
+            const below = findAllByObjectName(c, name);
+            for (let j = 0; j < below.length; ++j)
+                found.push(below[j]);
+        }
+        return found;
+    }
+
     // The dock names the things its cases look for, so that they can ask for one of them
     // without depending on the order the objects were built in.
     function findByObjectName(root, name) {
@@ -78,6 +93,52 @@ TestCase {
         const scene = createTemporaryObject(comp, parent === undefined ? testCase : parent);
         verify(scene !== null, "GameScene should instantiate");
         return scene;
+    }
+
+    function test_aRowStepsPastAnOrderAnotherRowHolds() {
+        const scene = makeScene();
+
+        game.requestActionOrder([3, 4], 5, 2);
+
+        scene.stepOrderSlot(0, 1);
+        compare(scene.orderSlots[0], 3, "the first order on offer");
+        scene.stepOrderSlot(1, 1);
+        compare(scene.orderSlots[1], 4, "and the one after it");
+
+        // The row would walk on to 4, which the other row holds: naming an order twice is the one
+        // reply the core throws the round away for, so the row steps over it to pass instead.
+        scene.stepOrderSlot(0, 1);
+        compare(scene.orderSlots[0], 0, "a taken order is stepped over");
+
+        // The same rule the other way: from pass the row walks back to 4, finds it taken, and lands
+        // on the order before it.
+        scene.stepOrderSlot(0, -1);
+        compare(scene.orderSlots[0], 3, "the other direction steps over it too");
+    }
+
+    function test_aSecondRequestStartsEveryRowAtPass() {
+        const scene = makeScene();
+
+        game.requestActionOrder([3, 4], 5, 2);
+        scene.stepOrderSlot(0, 1);
+        compare(scene.orderSlots[0], 3);
+
+        // A throw lost and thrown again asks for a re-pick, and the orders on offer are not the ones
+        // from the round before: a row kept from it could name an order this round has already given
+        // away, and the reply would then be refused. The new request asks for as many rows as the
+        // request before it, so nothing but the request itself says they have to be built again.
+        game.requestActionOrder([1, 2], 5, 2);
+        compare(scene.orderSlots.length, 2, "as many rows as the new request asks for");
+        compare(scene.orderSlots[0], 0, "and none of them carries an old pick");
+        compare(scene.orderSlots[1], 0);
+
+        // A re-pick can ask for fewer rows as well: the count is the request's, never the earlier
+        // request's.
+        scene.stepOrderSlot(1, 1);
+        compare(scene.orderSlots[1], 1);
+        game.requestActionOrder([2], 5, 1);
+        compare(scene.orderSlots.length, 1, "the rows follow the count the request carries");
+        compare(scene.orderSlots[0], 0, "and the one row left starts at pass too");
     }
 
     function test_aWithdrawnRequestTakesTheOverlayDown() {
@@ -406,6 +467,58 @@ TestCase {
         compare(scene.rpsName(coreEnumValues.rpsRock), "Rock");
         compare(scene.rpsName(coreEnumValues.rpsScissors), "Scissors");
         compare(scene.rpsName(coreEnumValues.rpsPaper), "Paper");
+    }
+
+    // One row per order the request asks for, and the reply is those rows as they stand: the core
+    // refuses a reply whose length is not the number it asked for and gives the round up when it
+    // does, and the reply call has nothing to say so with. A row that starts out given up is what
+    // keeps the rows and the reply the same list.
+    function test_theOrderPageHasOneRowPerSelection() {
+        const scene = makeScene();
+
+        game.requestActionOrder([3, 4], 5, 2);
+
+        compare(scene.orderSlots.length, 2, "one entry per selection");
+        compare(scene.orderSlots[0], 0, "a row starts out given up");
+        compare(scene.orderSlots[1], 0);
+        verify(hasText(scene, "pass"), "a row left at pass says so");
+
+        // Picking one leaves the other where it was: the count the core reads is the request's.
+        scene.stepOrderSlot(0, 1);
+        compare(scene.orderSlots.length, 2, "picking one does not shorten the reply");
+        compare(scene.orderSlots[1], 0);
+    }
+
+    // The whole way out: a row stepped, a row left at pass, and the press that sends them. The
+    // reply ends on the agent, so the scene needs a started bridge -- the name below has nothing at
+    // it and is refused at once, which is the same stand-in tst_gameclient uses.
+    function test_theReplyCarriesEveryRowIncludingThePasses() {
+        const win = createTemporaryObject(windowComponent, testCase);
+        verify(win !== null, "the host window should be created");
+
+        const scene = makeScene(win.contentItem);
+
+        game.connectOnline("QMdmmUnstartedServer", "Tester");
+        verify(bridgeDriver.watchOrderReplies(game), "a started bridge has an agent to read the reply off");
+
+        game.requestActionOrder([3, 4], 5, 2);
+        verifyOnlyPageIsUp(scene, "order");
+
+        const steppers = findAllByObjectName(scene, "orderSlotNext");
+        compare(steppers.length, 2, "one stepper per row");
+        verify(waitForRendering(steppers[0]), "the first row should reach the screen");
+        mouseClick(steppers[0]);
+        compare(scene.orderSlots[0], 3, "the press steps the row it lands on");
+
+        const confirm = findByObjectName(scene, "orderConfirm");
+        verify(confirm !== null, "the page should have its confirm");
+        verify(waitForRendering(confirm), "the confirm should reach the screen");
+        mouseClick(confirm);
+
+        const sent = bridgeDriver.lastOrderReply();
+        compare(sent.length, 2, "the reply carries one entry per selection");
+        compare(sent[0], 3, "the row that was stepped");
+        compare(sent[1], 0, "and the row left at pass, as the 0 the core reads");
     }
 
     // Nothing on the strip pages: the page belongs to the request. A press is what a player would

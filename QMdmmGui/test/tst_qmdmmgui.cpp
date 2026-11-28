@@ -10,6 +10,8 @@
 #include <QVariantMap>
 #include <QtQml>
 
+#include <memory>
+
 #include <QMdmmAgent>
 #include <QMdmmClient>
 #include <QMdmmData>
@@ -264,8 +266,20 @@ public:
     // tst_gameclient.qml that reads the list off a room it filled through a server).
     Q_INVOKABLE bool fillRoom(QObject *bridge, int seats) const;
 
+    // Read the action-order reply the bridge sends next: what reaches the agent, which is where a
+    // choice handed over from the screen ends. Installed before the press: the bridge's reply call
+    // returns nothing, so the agent's own signal is where the press can be read. False when the
+    // bridge has no agent to watch.
+    Q_INVOKABLE bool watchOrderReplies(QObject *bridge);
+
+    // What the watched reply carried, one entry per selection the request asked for, or an empty
+    // list when nothing arrived.
+    Q_INVOKABLE QVariantList lastOrderReply() const;
+
 private:
     [[nodiscard]] static QMdmmNetworking::Agent *agentOf(const QObject *bridge);
+
+    std::unique_ptr<QSignalSpy> m_orderReplies;
 };
 
 QMdmmNetworking::Agent *QMdmmBridgeDriver::agentOf(const QObject *bridge)
@@ -359,6 +373,33 @@ bool QMdmmBridgeDriver::fillRoom(QObject *bridge, int seats) const
     }
 
     return true;
+}
+
+bool QMdmmBridgeDriver::watchOrderReplies(QObject *bridge)
+{
+    QMdmmNetworking::Agent *agent = agentOf(bridge);
+    if (agent == nullptr)
+        return false;
+
+    // Named by signature for the reason the upgrade spy above is: the signals on Agent carry the
+    // private signal marker as their last parameter, which the meta object does not list. A spy kept
+    // past the agent's own end is no hazard -- the connection goes with the sender -- so a case that
+    // drives a bridge has no teardown of its own to do.
+    m_orderReplies = std::make_unique<QSignalSpy>(agent, SIGNAL(replyActionOrder(QList<int>)));
+    return true;
+}
+
+QVariantList QMdmmBridgeDriver::lastOrderReply() const
+{
+    QVariantList sent;
+    if (!m_orderReplies || m_orderReplies->isEmpty())
+        return sent;
+
+    // The entries as they arrived, the passes included: an entry of 0 is a selection given up, and
+    // the number of entries is what the core holds the reply to.
+    for (int order : qvariant_cast<QList<int>>(m_orderReplies->last().value(0)))
+        sent.append(order);
+    return sent;
 }
 
 // Registers the GUI bridge type and the core data types with the QML engine so

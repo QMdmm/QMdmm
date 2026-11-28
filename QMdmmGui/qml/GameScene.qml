@@ -27,10 +27,13 @@ Item {
     // Total number of action orders, on top of the ones still free: the
     // selection overlay shows the range the picks come from.
     property int orderMaximum: 0
+    // How many orders the request asks this player to take, and which orders are still free to
+    // take.
     property int orderNeed: 0
     property var orderOptions: []
-    property int orderRemaining: 0
-    property var orderSelected: []
+    // One row per order the request asks for, holding an order number or 0 for giving that one up.
+    // The length is the request's and never the player's -- see stepOrderSlot.
+    property var orderSlots: []
     // The rock-paper-scissors request: the order the throw is for (0 = the right
     // to act this round) and the internal names of the players in that throw --
     // everyone still alive for 0, everyone striving for that order otherwise.
@@ -83,6 +86,21 @@ Item {
         if (items.length > 200)
             items.splice(0, items.length - 200);
         matchLog = items;
+    }
+
+    function orderSlotIsPass(slot) {
+        return orderSlots[slot] === 0;
+    }
+
+    function orderSlotLabel(slot) {
+        const value = orderSlots[slot];
+        return value === 0 ? qsTr("pass") : qsTr("Order %1").arg(value);
+    }
+
+    // What one row of the order page may hold: giving that order up, or one of the orders still
+    // free.
+    function orderValues() {
+        return [0].concat(orderOptions);
     }
 
     // How the punish HP is rounded, spelled out -- the wire carries only the
@@ -154,14 +172,32 @@ Item {
         return [hp + " | " + knife + " | " + horse, punish + " | " + death + " | " + letMove + " | " + buy];
     }
 
-    function toggleOrder(v) {
-        const i = orderSelected.indexOf(v);
-        if (i >= 0) {
-            orderSelected.splice(i, 1);
-        } else if (orderRemaining > 0) {
-            orderSelected.push(v);
+    // Move one row to the next value no other row holds, wrapping round. A reply may not name the
+    // same order twice: the core refuses such a reply and gives the whole round up when it does,
+    // and the reply call has nothing to say so with. Keeping the rule here is therefore what makes
+    // every state the page can reach one the core accepts, rather than a check on the way out,
+    // where a refusal would already have cost the round.
+    function stepOrderSlot(slot, step) {
+        if (slot < 0 || slot >= orderSlots.length)
+            return;
+        const values = orderValues();
+        const taken = [];
+        for (let i = 0; i < orderSlots.length; ++i) {
+            if (i !== slot && orderSlots[i] !== 0)
+                taken.push(orderSlots[i]);
         }
-        orderRemaining = orderNeed - orderSelected.length;
+        let at = values.indexOf(orderSlots[slot]);
+        if (at < 0)
+            at = 0;
+        for (let tries = 0; tries < values.length; ++tries) {
+            at = (at + step + values.length) % values.length;
+            if (taken.indexOf(values[at]) < 0) {
+                const next = orderSlots.slice();
+                next[slot] = values[at];
+                orderSlots = next;
+                return;
+            }
+        }
     }
 
     function toggleUpgrade(v) {
@@ -545,7 +581,12 @@ Item {
             }
         }
 
-        // The action order.
+        // The action order. One row per order the request asks for, from the moment it arrives: the
+        // reply has to carry exactly that many entries -- one short and the core refuses it and the
+        // round is given up, one over and it is a protocol error -- so the rows and the reply are
+        // the same list, and a row left at pass sends the 0 the core reads as giving that order up.
+        // A page that collected picks and counted them on the way out could lose a round without a
+        // word; this one cannot express such a reply.
         Item {
             id: orderPage
 
@@ -555,12 +596,12 @@ Item {
 
             Column {
                 anchors.centerIn: parent
-                spacing: 10
+                spacing: 8
 
                 Text {
                     color: "white"
-                    font.pixelSize: 26
-                    text: qsTr("Choose action order (%1 more)").arg(orderRemaining)
+                    font.pixelSize: 24
+                    text: qsTr("Choose action order")
                     width: requestDock.contentWidth
                     wrapMode: Text.Wrap
                 }
@@ -573,19 +614,62 @@ Item {
                     wrapMode: Text.Wrap
                 }
 
-                Flow {
-                    spacing: 8
-                    width: requestDock.contentWidth - 20
+                // The rows scroll when a room asks for more orders than the page has height for; the
+                // dock was measured for what a turn usually asks for.
+                Flickable {
+                    id: slotFlick
 
-                    Repeater {
-                        model: orderOptions
+                    clip: true
+                    contentHeight: slotColumn.height
+                    height: Math.min(slotColumn.height, 132)
+                    width: requestDock.contentWidth
 
-                        Button {
-                            height: 56
-                            text: String(modelData)
-                            width: 90
+                    Column {
+                        id: slotColumn
 
-                            onClicked: toggleOrder(modelData)
+                        spacing: 6
+                        width: slotFlick.width
+
+                        Repeater {
+                            model: orderNeed
+
+                            Item {
+                                height: 40
+                                width: slotColumn.width
+
+                                Row {
+                                    anchors.centerIn: parent
+                                    spacing: 8
+
+                                    Button {
+                                        height: 40
+                                        objectName: "orderSlotPrevious"
+                                        text: "<"
+                                        width: 56
+
+                                        onClicked: stepOrderSlot(index, -1)
+                                    }
+
+                                    Text {
+                                        color: orderSlotIsPass(index) ? "#999" : "white"
+                                        font.pixelSize: game.fontSizeBody
+                                        height: 40
+                                        horizontalAlignment: Text.AlignHCenter
+                                        text: orderSlotLabel(index)
+                                        verticalAlignment: Text.AlignVCenter
+                                        width: 180
+                                    }
+
+                                    Button {
+                                        height: 40
+                                        objectName: "orderSlotNext"
+                                        text: ">"
+                                        width: 56
+
+                                        onClicked: stepOrderSlot(index, 1)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -594,19 +678,21 @@ Item {
                     spacing: 12
 
                     Button {
-                        enabled: orderRemaining === 0
-                        height: 56
+                        height: 48
+                        objectName: "orderConfirm"
                         text: qsTr("Confirm order")
                         width: 200
 
                         onClicked: {
-                            game.replyActionOrder(orderSelected);
+                            game.replyActionOrder(orderSlots);
                             activeRequest = "";
                         }
                     }
 
+                    // The same reply with every row at pass, as one press: a player who wants none
+                    // of the orders left should not have to step each row back.
                     Button {
-                        height: 56
+                        height: 48
                         text: qsTr("Yield (auto-assign)")
                         width: 200
 
@@ -798,9 +884,14 @@ Item {
         function onRequestActionOrder(remainedOrders, maximumOrder, selectionNum) {
             orderOptions = remainedOrders;
             orderMaximum = maximumOrder;
-            orderSelected = [];
+            // One row per selection, every one at pass: a re-pick round after a lost throw offers
+            // fewer orders than the round before it, so a value carried over could name an order
+            // this round has already given away.
+            const slots = [];
+            for (let i = 0; i < selectionNum; ++i)
+                slots.push(0);
+            orderSlots = slots;
             orderNeed = selectionNum;
-            orderRemaining = selectionNum;
             activeRequest = "order";
         }
 

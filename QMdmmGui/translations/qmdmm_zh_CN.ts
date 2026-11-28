@@ -47,294 +47,308 @@
 <context>
     <name>GameScene</name>
     <message>
-        <location filename="../qml/GameScene.qml" line="207"/>
+        <location filename="../qml/GameScene.qml" line="243"/>
         <source>Lobby: waiting for other players...</source>
         <translation>大厅：等待其他玩家加入…</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="209"/>
+        <location filename="../qml/GameScene.qml" line="245"/>
         <source>Match in progress</source>
         <translation>对局进行中</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="211"/>
+        <location filename="../qml/GameScene.qml" line="247"/>
         <source>Match over</source>
         <translation>游戏结束</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="221"/>
+        <location filename="../qml/GameScene.qml" line="257"/>
         <source>Disconnect</source>
         <translation>断开</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="496"/>
+        <location filename="../qml/GameScene.qml" line="532"/>
         <source>Rock-paper-scissors!</source>
         <translation>猜拳！</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="104"/>
-        <location filename="../qml/GameScene.qml" line="514"/>
+        <location filename="../qml/GameScene.qml" line="122"/>
+        <location filename="../qml/GameScene.qml" line="550"/>
         <source>Rock</source>
         <translation>石头</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="55"/>
+        <location filename="../qml/GameScene.qml" line="58"/>
         <source>%1 bought a knife</source>
         <translation>%1 买了刀</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="57"/>
+        <location filename="../qml/GameScene.qml" line="60"/>
         <source>%1 bought a horse</source>
         <translation>%1 买了马</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="59"/>
+        <location filename="../qml/GameScene.qml" line="62"/>
         <source>%1 slashed %2</source>
         <translation>%1 砍了 %2</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="61"/>
+        <location filename="../qml/GameScene.qml" line="64"/>
         <source>%1 kicked %2</source>
         <translation>%1 踢了 %2</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="63"/>
+        <location filename="../qml/GameScene.qml" line="66"/>
         <source>%1 moved to %2</source>
         <translation>%1 移动到了 %2</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="65"/>
+        <location filename="../qml/GameScene.qml" line="68"/>
         <source>%1 moved %2 to %3</source>
         <translation>%1 移动 %2 到 %2</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="66"/>
+        <location filename="../qml/GameScene.qml" line="69"/>
         <source>%1 did nothing</source>
         <translation>%1 无所事事</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="92"/>
+        <location filename="../qml/GameScene.qml" line="97"/>
+        <source>pass</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location filename="../qml/GameScene.qml" line="97"/>
+        <source>Order %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location filename="../qml/GameScene.qml" line="110"/>
         <source>rounded down</source>
         <translation>向下取整</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="94"/>
+        <location filename="../qml/GameScene.qml" line="112"/>
         <source>rounded to nearest</source>
         <translation>四舍五入</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="96"/>
+        <location filename="../qml/GameScene.qml" line="114"/>
         <source>rounded up</source>
         <translation>向上取整</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="98"/>
+        <location filename="../qml/GameScene.qml" line="116"/>
         <source>rounded down, plus one</source>
         <translation>向下取整后 + 1</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="106"/>
-        <location filename="../qml/GameScene.qml" line="525"/>
+        <location filename="../qml/GameScene.qml" line="124"/>
+        <location filename="../qml/GameScene.qml" line="561"/>
         <source>Scissors</source>
         <translation>剪刀</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="108"/>
-        <location filename="../qml/GameScene.qml" line="536"/>
+        <location filename="../qml/GameScene.qml" line="126"/>
+        <location filename="../qml/GameScene.qml" line="572"/>
         <source>Paper</source>
         <translation>布</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="128"/>
+        <location filename="../qml/GameScene.qml" line="146"/>
         <source>This throw is for the right to act this round (players: %1)</source>
         <translation>本次出拳争取行动次数（玩家：%1）</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="129"/>
+        <location filename="../qml/GameScene.qml" line="147"/>
         <source>This throw is for action order %1 (contested by %2)</source>
         <translation>本次出拳争取 %1 号行动顺序（竞争者：%2）</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="135"/>
+        <location filename="../qml/GameScene.qml" line="153"/>
         <source>%1: %2 (up to %3)</source>
         <translation>%1：%2 （最多到 %3）</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="145"/>
-        <location filename="../qml/GameScene.qml" line="183"/>
+        <location filename="../qml/GameScene.qml" line="163"/>
+        <location filename="../qml/GameScene.qml" line="219"/>
         <source>max HP</source>
         <translation>最大生命</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="146"/>
-        <location filename="../qml/GameScene.qml" line="179"/>
+        <location filename="../qml/GameScene.qml" line="164"/>
+        <location filename="../qml/GameScene.qml" line="215"/>
         <source>knife damage</source>
         <translation>刀伤</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="147"/>
-        <location filename="../qml/GameScene.qml" line="181"/>
+        <location filename="../qml/GameScene.qml" line="165"/>
+        <location filename="../qml/GameScene.qml" line="217"/>
         <source>horse damage</source>
         <translation>马伤</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="148"/>
+        <location filename="../qml/GameScene.qml" line="166"/>
         <source>max HP / %1</source>
         <translation>最大生命 / %1</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="150"/>
+        <location filename="../qml/GameScene.qml" line="168"/>
         <source>slash self-punish: %1, %2</source>
         <translation>砍惩罚：%1，%2</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="150"/>
+        <location filename="../qml/GameScene.qml" line="168"/>
         <source>slash self-punish: off</source>
         <translation>砍惩罚：关闭</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="151"/>
+        <location filename="../qml/GameScene.qml" line="169"/>
         <source>0 HP counts as dead</source>
         <translation>生命值为 0 视为死亡</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="151"/>
+        <location filename="../qml/GameScene.qml" line="169"/>
         <source>0 HP is still alive</source>
         <translation>生命值为 0 视为存活</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="152"/>
+        <location filename="../qml/GameScene.qml" line="170"/>
         <source>let-move allowed</source>
         <translation>允许移动其他玩家</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="152"/>
+        <location filename="../qml/GameScene.qml" line="170"/>
         <source>let-move not allowed</source>
         <translation>禁止移动其他玩家</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="153"/>
+        <location filename="../qml/GameScene.qml" line="171"/>
         <source>buy: starting city only</source>
         <translation>仅可在初始城市购买</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="153"/>
+        <location filename="../qml/GameScene.qml" line="171"/>
         <source>buy: any city</source>
         <translation>可在任意城市购买</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="386"/>
+        <location filename="../qml/GameScene.qml" line="422"/>
         <source>Nothing to answer right now</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="393"/>
+        <location filename="../qml/GameScene.qml" line="429"/>
         <source>Throw</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="395"/>
+        <location filename="../qml/GameScene.qml" line="431"/>
         <source>Order</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="397"/>
+        <location filename="../qml/GameScene.qml" line="433"/>
         <source>Action</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="399"/>
+        <location filename="../qml/GameScene.qml" line="435"/>
         <source>Upgrade</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="563"/>
-        <source>Choose action order (%1 more)</source>
-        <translation>选择行动顺序（再选 %1 个）</translation>
+        <location filename="../qml/GameScene.qml" line="604"/>
+        <source>Choose action order</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="571"/>
+        <source>Choose action order (%1 more)</source>
+        <translation type="vanished">选择行动顺序（再选 %1 个）</translation>
+    </message>
+    <message>
+        <location filename="../qml/GameScene.qml" line="612"/>
         <source>Action orders go from 1 to %1</source>
         <translation>行动顺序为从 1 到 %1</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="599"/>
+        <location filename="../qml/GameScene.qml" line="683"/>
         <source>Confirm order</source>
         <translation>确认顺序</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="610"/>
+        <location filename="../qml/GameScene.qml" line="696"/>
         <source>Yield (auto-assign)</source>
         <translation>弃权（自动分配）</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="637"/>
+        <location filename="../qml/GameScene.qml" line="723"/>
         <source>Your turn to act</source>
         <translation>轮到你行动</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="643"/>
+        <location filename="../qml/GameScene.qml" line="729"/>
         <source>Action order %1</source>
         <translation>行动顺序 %1</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="683"/>
+        <location filename="../qml/GameScene.qml" line="769"/>
         <source>Upgrade (%1 more)</source>
         <translation>升级（再选 %1 个）</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="711"/>
+        <location filename="../qml/GameScene.qml" line="797"/>
         <source>Confirm upgrade</source>
         <translation>确认升级</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="722"/>
+        <location filename="../qml/GameScene.qml" line="808"/>
         <source>Default (HP)</source>
         <translation>默认(生命)</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="772"/>
+        <location filename="../qml/GameScene.qml" line="858"/>
         <source>Action order: %1</source>
         <translation>行动顺序：%1</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="772"/>
+        <location filename="../qml/GameScene.qml" line="858"/>
         <source> then </source>
         <translation>、</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="789"/>
+        <location filename="../qml/GameScene.qml" line="875"/>
         <source>Match started</source>
         <translation>游戏开始</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="830"/>
+        <location filename="../qml/GameScene.qml" line="921"/>
         <source>Round over</source>
         <translation>回合结束</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="836"/>
+        <location filename="../qml/GameScene.qml" line="927"/>
         <source>Round started</source>
         <translation>回合开始</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="842"/>
-        <location filename="../qml/GameScene.qml" line="852"/>
+        <location filename="../qml/GameScene.qml" line="933"/>
+        <location filename="../qml/GameScene.qml" line="943"/>
         <source>%1 (%2)</source>
         <translation>%1 （%2）</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="843"/>
+        <location filename="../qml/GameScene.qml" line="934"/>
         <source>Rock-paper-scissors: %1</source>
         <translation>石头剪刀布：%1</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="854"/>
+        <location filename="../qml/GameScene.qml" line="945"/>
         <source>Upgrades: %1</source>
         <translation>升级：%1</translation>
     </message>
     <message>
-        <location filename="../qml/GameScene.qml" line="784"/>
+        <location filename="../qml/GameScene.qml" line="870"/>
         <source>Winner(s): </source>
         <translation>胜者: </translation>
     </message>
