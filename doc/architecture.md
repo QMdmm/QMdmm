@@ -42,6 +42,9 @@ The engine. The important types:
 - **`Player`** — one player's state: HP, knife, horse, position, upgrade points.
 - **`LogicConfiguration`** — the game rules (damage and HP ranges, punish
   rules, the LetMove toggle, …). JSON-serializable.
+- **`SessionConfiguration`** — the size and the timing a session runs with: how
+  long a request may take, how long a peer may take to sign in, and how many
+  players a room seats. JSON-serializable.
 - **`Data`** — enums and flags: `RockPaperScissors`, `Action`, `UpgradeItem`,
   `Place`, `AgentState`, `DamageReason`.
 - **`Protocol`** — the wire format: `Packet` (`Request` / `Reply` / `Notify`)

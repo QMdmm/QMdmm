@@ -11,6 +11,7 @@
 #include <QMdmmProtocol>
 #include <QMdmmRoom>
 #include <QMdmmServer>
+#include <QMdmmSessionConfiguration>
 #include <QMdmmSocket>
 
 #include <QElapsedTimer>
@@ -95,6 +96,8 @@ private slots:
     void server_reapsASignedInPeerThatGoesSilent();
     void server_silenceDeadlineStartsOverWithEveryPacket();
     void server_survivesTheCorpusInItsOwnProcess();
+    void sessionConfiguration_answersAsTheServerConfigurationDoes_data();
+    void sessionConfiguration_answersAsTheServerConfigurationDoes();
 };
 
 // A room that is not full has not started a game yet: a dropped socket removes the player
@@ -3434,6 +3437,77 @@ void tst_QMdmmNetworking::server_noRoomCapLetsTheThirdPlayerBuildASecondRoom()
     QCOMPARE(ob.value(u"rooms"_s).toInt(), 2);
     QCOMPARE(ob.value(u"players"_s).toInt(), 3);
     QCOMPARE(ob.value(u"games"_s).toInt(), 1);
+}
+
+// The settings a client is held to arrive as QMdmmCore::SessionConfiguration, while the server
+// reads the same keys out of its own ServerConfiguration. The two cannot share the check: the
+// wire type has to live in QMdmmCore, which this module depends on, so the dependency cannot run
+// the other way.
+//
+// This case is what holds the two types together. A default or a bound moved on one side alone
+// would leave a client and its server answering differently, and the suite would stay green --
+// so the same objects are fed to both sides here and their answers held against each other.
+//
+// What is compared is what each side kept, not what it was given: both drop a key they do not
+// carry and both keep a key they do, so the kept objects agree exactly when the two types agree
+// on which keys exist, on their defaults, and on their bounds.
+void tst_QMdmmNetworking::sessionConfiguration_answersAsTheServerConfigurationDoes_data()
+{
+    QTest::addColumn<QJsonObject>("probe");
+
+    // Nothing configured: every key is absent, so both sides answer with their own defaults and
+    // the getter comparison below is what holds those to each other.
+    QTest::newRow("empty") << QJsonObject {};
+
+    // The bounds of each key, at the edges and just past them.
+    struct KeyProbe
+    {
+        QString key;
+        QList<int> values;
+    };
+
+    static const QList<KeyProbe> probes {
+        {u"requestTimeout"_s, {0, 14, 15, 86400}},
+        {u"signInTimeout"_s, {1, 2, 60, 61}},
+        {u"playerNumPerRoom"_s, {1, 2, 12}},
+    };
+
+    foreach (const KeyProbe &probe, probes) {
+        for (int value : probe.values) {
+            QTest::newRow(u"%1:%2"_s.arg(probe.key).arg(value).toUtf8().constData()) << QJsonObject {
+                {probe.key, value},
+            };
+        }
+    }
+
+    // A key this type does not carry is not refused but dropped -- it belongs to the rules that
+    // ride in the same notification -- and both sides have to drop it rather than one keep it.
+    QTest::newRow("aKeyOfTheRules") << QJsonObject {
+        {u"punishHpModifier"_s, 3},
+    };
+}
+void tst_QMdmmNetworking::sessionConfiguration_answersAsTheServerConfigurationDoes()
+{
+    QFETCH(QJsonObject, probe);
+
+    SessionConfiguration session;
+    ServerConfiguration server;
+
+    const bool sessionTook = session.deserialize(QJsonValue(probe));
+    const bool serverTook = server.deserialize(QJsonValue(probe));
+    QCOMPARE(sessionTook, serverTook);
+    if (!sessionTook)
+        return;
+
+    QCOMPARE(QJsonValue(QJsonObject(session)), QJsonValue(QJsonObject(server)));
+
+    // What a caller reads, which is also what each side says for a key the probe left out: an
+    // absent key answers with that side's own default, so a probe carrying one key compares the
+    // defaults of the keys it leaves out as well -- and the empty probe leaves the whole type at
+    // its defaults.
+    QCOMPARE(session.requestTimeout(), server.requestTimeout());
+    QCOMPARE(session.signInTimeout(), server.signInTimeout());
+    QCOMPARE(session.playerNumPerRoom(), server.playerNumPerRoom());
 }
 
 namespace {

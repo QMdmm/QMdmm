@@ -51,6 +51,7 @@ set_tests_properties("QMdmmCore - tst_qmdmmlogic.cpp - Qt6" PROPERTIES TIMEOUT 1
 add_qmdmmcore_test(tst_qmdmmplayer.cpp)
 add_qmdmmcore_test(tst_qmdmmroom.cpp)
 add_qmdmmcore_test(tst_qmdmmlogicconfiguration.cpp)
+add_qmdmmcore_test(tst_qmdmmsessionconfiguration.cpp)
 add_qmdmmcore_test(tst_qmdmmprotocol.cpp)
 add_qmdmmcore_test(tst_qmdmmdebug.cpp)
 add_qmdmmcore_test(tst_qmdmmsettings.cpp)

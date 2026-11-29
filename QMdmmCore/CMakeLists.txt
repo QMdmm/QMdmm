@@ -8,6 +8,7 @@ set(QMDMMCORE_HEADERS
     ${QMDMMCORE_PCH}
     src/qmdmmprotocol.h
     src/qmdmmroom.h
+    src/qmdmmsessionconfiguration.h
     src/qmdmmplayer.h
     src/qmdmmlogic.h
     src/qmdmmdebug.h
@@ -26,6 +27,7 @@ set(QMDMMCORE_SOURCES
     src/qmdmmcore.cpp
     src/qmdmmprotocol.cpp
     src/qmdmmroom.cpp
+    src/qmdmmsessionconfiguration.cpp
     src/qmdmmplayer.cpp
     src/qmdmmlogic.cpp
     src/qmdmmdebug.cpp
