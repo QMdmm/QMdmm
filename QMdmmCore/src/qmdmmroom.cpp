@@ -31,7 +31,7 @@ namespace v0 {
  * @brief Contains configurations of logic
  *
  * A set of game-rule parameters (knife / horse damage, maximum HP, punish HP and a few behavior toggles)
- * stored as a @c QJsonObject, one key per field. It is sent to clients as @c NotifyLogicConfiguration and
+ * stored as a @c QJsonObject, one key per field. It is sent to clients as @c NotifyConfiguration and
  * parsed on the receiving side by @c LogicConfiguration::deserialize(). Two canned presets are provided:
  * @c LogicConfiguration::defaults() matches MDMM Version 2 rules and @c LogicConfiguration::v1() matches the
  * legacy Version 1 rules.

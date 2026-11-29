@@ -45,7 +45,7 @@ const QHash<QMdmmCore::Protocol::NotifyId, void (ClientP::*)(const QJsonValue &)
         std::make_pair(QMdmmCore::Protocol::NotifyVersion, &ClientP::notifyVersion),
 
         // from Agent
-        std::make_pair(QMdmmCore::Protocol::NotifyLogicConfiguration, &ClientP::notifyLogicConfiguration),
+        std::make_pair(QMdmmCore::Protocol::NotifyConfiguration, &ClientP::notifyConfiguration),
         std::make_pair(QMdmmCore::Protocol::NotifyAgentStateChanged, &ClientP::notifyAgentStateChanged),
         std::make_pair(QMdmmCore::Protocol::NotifyPlayerAdded, &ClientP::notifyPlayerAdded),
         std::make_pair(QMdmmCore::Protocol::NotifyPlayerRemoved, &ClientP::notifyPlayerRemoved),
@@ -368,7 +368,7 @@ void ClientP::notifyVersion(const QJsonValue &value)
 }
 
 // NOLINTNEXTLINE(readability-make-member-function-const)
-void ClientP::notifyLogicConfiguration(const QJsonValue &value)
+void ClientP::notifyConfiguration(const QJsonValue &value)
 {
     ONERRPRINTJSON(value);
 
@@ -380,7 +380,7 @@ void ClientP::notifyLogicConfiguration(const QJsonValue &value)
     // Route it out to the operation side like every other notification: the mirror room now
     // holds the rules, but reading them off the room is not the same as learning that they are
     // there. The signal carries no payload by design -- the rules are read from the mirror.
-    selfAgent->notifyLogicConfiguration();
+    selfAgent->notifyConfiguration();
     onRet_.dismiss();
 }
 

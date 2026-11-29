@@ -26,7 +26,7 @@ Bot::Bot(QMdmmNetworking::Client *parent)
     // Notifications: the server broadcasts game progress. These are connected to
     // fixed entry points rather than to virtual slots, so what a style subclass
     // overrides is only the half that is its own business (see the hooks below).
-    connect(agent, &QMdmmNetworking::Agent::logicConfigurationNotified, this, &Bot::handleLogicConfigurationNotified);
+    connect(agent, &QMdmmNetworking::Agent::configurationNotified, this, &Bot::handleConfigurationNotified);
     connect(agent, &QMdmmNetworking::Agent::roundStartNotified, this, &Bot::handleRoundStartNotified);
     connect(agent, &QMdmmNetworking::Agent::actionNotified, this, &Bot::handleActionNotified);
     connect(agent, &QMdmmNetworking::Agent::upgradeNotified, this, &Bot::handleUpgradeNotified);
@@ -44,9 +44,9 @@ Bot::~Bot() = default;
 // the two apart is what makes a style's tracking additive -- the hook a subclass
 // overrides has nothing to do with the state kept here, so it cannot lose it.
 
-void Bot::handleLogicConfigurationNotified()
+void Bot::handleConfigurationNotified()
 {
-    onLogicConfigurationNotified();
+    onConfigurationNotified();
 }
 
 void Bot::handleRoundStartNotified()
@@ -99,7 +99,7 @@ void Bot::handleGameOverNotified(const QStringList &playerNames)
 // are unused for that reason -- a hook is a place for a style to put its own
 // tracking, not a state the base class keeps here.
 
-void Bot::onLogicConfigurationNotified()
+void Bot::onConfigurationNotified()
 {
 }
 

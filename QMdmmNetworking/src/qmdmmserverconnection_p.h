@@ -119,7 +119,7 @@ public slots: // NOLINT(readability-redundant-access-specifiers)
     // notifications (encode + send): these slots listen to the Agent's xxxNotified signals and
     // turn each notification into a wire packet. The controller methods themselves (notifyXxx)
     // now live on the Agent.
-    void sendLogicConfigurationNotified();
+    void sendConfigurationNotified();
     void sendAgentStateChangeNotified(const QString &playerName, const QMdmmCore::Data::AgentState &agentState);
     void sendPlayerAddNotified(const QString &playerName, const QString &screenName, const QMdmmCore::Data::AgentState &agentState);
     void sendPlayerRemoveNotified(const QString &playerName);

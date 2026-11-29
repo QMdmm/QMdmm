@@ -120,7 +120,7 @@ runs for the players in a room, or at a client.
 |---|---|---|
 | `NotifyPongServer` | server to client | `int64` -- the epoch-milliseconds timestamp it was pinged with, echoed back |
 | `NotifyVersion` | server to client | `{"versionNumber": string, "protocolVersion": int}` |
-| `NotifyLogicConfiguration` | broadcast | object, the room's logic configuration (see `QMdmmCore::LogicConfiguration`). Keys that are absent fall back to the receiver's own defaults, so a partial object and an empty one -- the default configuration -- are both accepted; a key that is present but not valid makes the receiver keep the configuration it had |
+| `NotifyConfiguration` | broadcast | object, the room's logic configuration (see `QMdmmCore::LogicConfiguration`). Keys that are absent fall back to the receiver's own defaults, so a partial object and an empty one -- the default configuration -- are both accepted; a key that is present but not valid makes the receiver keep the configuration it had |
 | `NotifyAgentStateChanged` | broadcast | `{"playerName": string, "agentState": int}` |
 | `NotifyPlayerAdded` | broadcast | `{"playerName": string, "screenName": string, "agentState": int}` |
 | `NotifyPlayerRemoved` | broadcast | `{"playerName": string}` |

@@ -99,7 +99,7 @@ public:
 
     void notifyPongServer(const QJsonValue &value);
     void notifyVersion(const QJsonValue &value);
-    void notifyLogicConfiguration(const QJsonValue &value);
+    void notifyConfiguration(const QJsonValue &value);
     void notifyAgentStateChanged(const QJsonValue &value);
     void notifyPlayerAdded(const QJsonValue &value);
     void notifyPlayerRemoved(const QJsonValue &value);

@@ -136,7 +136,7 @@ protected:
         Q_UNUSED(remainingTimes);
     }
 
-    void onLogicConfigurationNotified() override
+    void onConfigurationNotified() override
     {
         ++logicConfigurationSeen;
     }
@@ -707,7 +707,7 @@ void tst_QMdmmBot::notify_overridingAHookKeepsTheSharedState()
 
     // Every broadcast reaches its hook -- that is the half of the notification
     // path a style subclass overrides to track the match.
-    client.agent()->notifyLogicConfiguration();
+    client.agent()->notifyConfiguration();
     client.agent()->notifyRoundStart();
     client.agent()->notifyAction(attacker, QMdmmCore::Data::Slash, self, 0);
     client.agent()->notifyUpgrade({});

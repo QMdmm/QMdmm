@@ -103,7 +103,7 @@ Agent *LogicRunner::addAgent(Agent *agent)
     // When a new agent is added, first we'd notify the logic configuration to client
     // This is also a signal to client that it should switch state for room data
 
-    agent->notifyLogicConfiguration();
+    agent->notifyConfiguration();
 
     emit d->addPlayer(playerName);
 
@@ -171,7 +171,7 @@ Agent *LogicRunner::reconnectAgent(Agent *agent)
     // notifyPlayerAdd as benign (ClientP::notifyPlayerAdded), and the change above does not reach
     // the reconnected client at all -- it is the agent whose state it was -- so this snapshot is
     // what tells the returning player where it and everyone else stands.
-    agent->notifyLogicConfiguration();
+    agent->notifyConfiguration();
 
     foreach (Agent *a, d->agents)
         agent->notifyPlayerAdd(a->objectName(), a->screenName(), a->state());

@@ -57,7 +57,7 @@ const ProtocolIdFixture protocolIdFixtures[] = {
 
     {"NotifyId", "NotifyPongServer", Protocol::TypeNotify, Protocol::RequestInvalid, Protocol::NotifyPongServer},
     {"NotifyId", "NotifyVersion", Protocol::TypeNotify, Protocol::RequestInvalid, Protocol::NotifyVersion},
-    {"NotifyId", "NotifyLogicConfiguration", Protocol::TypeNotify, Protocol::RequestInvalid, Protocol::NotifyLogicConfiguration},
+    {"NotifyId", "NotifyConfiguration", Protocol::TypeNotify, Protocol::RequestInvalid, Protocol::NotifyConfiguration},
     {"NotifyId", "NotifyAgentStateChanged", Protocol::TypeNotify, Protocol::RequestInvalid, Protocol::NotifyAgentStateChanged},
     {"NotifyId", "NotifyPlayerAdded", Protocol::TypeNotify, Protocol::RequestInvalid, Protocol::NotifyPlayerAdded},
     {"NotifyId", "NotifyPlayerRemoved", Protocol::TypeNotify, Protocol::RequestInvalid, Protocol::NotifyPlayerRemoved},
@@ -80,7 +80,7 @@ const ProtocolIdFixture protocolIdFixtures[] = {
 
     {"PacketType", "TypeRequest", Protocol::TypeRequest, Protocol::RequestRockPaperScissors, Protocol::NotifyInvalid},
     {"PacketType", "TypeReply", Protocol::TypeReply, Protocol::RequestRockPaperScissors, Protocol::NotifyInvalid},
-    {"PacketType", "TypeNotify", Protocol::TypeNotify, Protocol::RequestInvalid, Protocol::NotifyLogicConfiguration},
+    {"PacketType", "TypeNotify", Protocol::TypeNotify, Protocol::RequestInvalid, Protocol::NotifyConfiguration},
 };
 
 // The comparison in QMdmmProtocolenumeratorsMatchTheFixtures runs at run time: neither
@@ -379,7 +379,7 @@ private slots:
 
             if (actualErrorString.isEmpty()) {
                 QCOMPARE(p.type(), Protocol::TypeNotify);
-                QCOMPARE(p.notifyId(), Protocol::NotifyLogicConfiguration);
+                QCOMPARE(p.notifyId(), Protocol::NotifyConfiguration);
                 QCOMPARE(p.value(), u"Fsu0413"_s);
 
                 // This packet is TypeNotify so requestId should get invalid

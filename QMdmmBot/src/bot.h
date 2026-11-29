@@ -90,7 +90,7 @@ protected:
     // are not virtual, so a style cannot replace them and a hook that does
     // nothing else still cannot lose the shared state. The base implementations
     // do nothing.
-    virtual void onLogicConfigurationNotified();
+    virtual void onConfigurationNotified();
     virtual void onRoundStartNotified();
     virtual void onActionNotified(const QString &playerName, QMdmmCore::Data::Action action, const QString &toPlayer, int toPlace);
     virtual void onUpgradeNotified(const QHash<QString, QList<QMdmmCore::Data::UpgradeItem>> &upgrades);
@@ -119,7 +119,7 @@ protected slots: // NOLINT(readability-redundant-access-specifiers)
     // a call through such a pointer is bound to this class. A style that spells
     // a member with the same name only hides this declaration, and hiding
     // compiles: nothing here makes an attempt to replace one an error.
-    void handleLogicConfigurationNotified();
+    void handleConfigurationNotified();
     void handleRoundStartNotified();
     void handleActionNotified(const QString &playerName, QMdmmCore::Data::Action action, const QString &toPlayer, int toPlace);
     void handleUpgradeNotified(const QHash<QString, QList<QMdmmCore::Data::UpgradeItem>> &upgrades);

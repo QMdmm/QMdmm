@@ -141,9 +141,9 @@ void Agent::setManaged(bool managed)
 /**
  * @brief Notify the player of the logic configuration.
  */
-void Agent::notifyLogicConfiguration()
+void Agent::notifyConfiguration()
 {
-    emit logicConfigurationNotified(QPrivateSignal());
+    emit configurationNotified(QPrivateSignal());
 }
 
 /**
@@ -397,7 +397,7 @@ void Agent::operate(const QJsonValue &todo)
  */
 
 /**
- * @fn Agent::logicConfigurationNotified(QPrivateSignal)
+ * @fn Agent::configurationNotified(QPrivateSignal)
  * @brief emitted when the logic configuration is notified
  */
 

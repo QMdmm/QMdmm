@@ -639,7 +639,7 @@ void tst_QMdmmNetworking::client_reportsAgentStatesThroughOneSignal()
 }
 
 // The logic configuration is broadcast when a player joins a room, and the receiving client must
-// route it out through its selfAgent's logicConfigurationNotified signal -- filling the mirror
+// route it out through its selfAgent's configurationNotified signal -- filling the mirror
 // room's configuration alone only reaches whatever reads the room model directly. The operation
 // side (GUI, Bot) learns that the rules are in place from that signal, exactly like it learns
 // about a player joining or leaving.
@@ -664,7 +664,7 @@ void tst_QMdmmNetworking::client_routesLogicConfigurationToSelfAgent()
 
     // The broadcast can land before connectToHost() returns, so the observation is armed first.
     int configRouted = 0;
-    connect(p1->agent(), &Agent::logicConfigurationNotified, &server, [&configRouted]() { ++configRouted; });
+    connect(p1->agent(), &Agent::configurationNotified, &server, [&configRouted]() { ++configRouted; });
 
     QVERIFY(p1->connectToHost(u"qmdmm://localhost:16379"_s, Data::StateOnline));
     QTRY_VERIFY_WITH_TIMEOUT(configRouted >= 1, 5000);
@@ -2190,7 +2190,7 @@ void tst_QMdmmNetworking::client_dropsOnAnUnparseablePacket_data()
     // The notifies a server or an agent sends to the client.
     QTest::newRow("notify-pong") << int(Protocol::TypeNotify) << int(Protocol::NotifyPongServer) << true << u"pong"_s;
     QTest::newRow("notify-version") << int(Protocol::TypeNotify) << int(Protocol::NotifyVersion) << true << u"version"_s;
-    QTest::newRow("notify-logic-configuration") << int(Protocol::TypeNotify) << int(Protocol::NotifyLogicConfiguration) << true << u"logic configuration"_s;
+    QTest::newRow("notify-configuration") << int(Protocol::TypeNotify) << int(Protocol::NotifyConfiguration) << true << u"logic configuration"_s;
     QTest::newRow("notify-agent-state-changed") << int(Protocol::TypeNotify) << int(Protocol::NotifyAgentStateChanged) << true << u"agent state change"_s;
     QTest::newRow("notify-player-added") << int(Protocol::TypeNotify) << int(Protocol::NotifyPlayerAdded) << true << u"player added"_s;
     QTest::newRow("notify-player-removed") << int(Protocol::TypeNotify) << int(Protocol::NotifyPlayerRemoved) << true << u"player removed"_s;

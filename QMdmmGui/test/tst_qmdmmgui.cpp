@@ -85,7 +85,7 @@ constexpr AgentSignalDisposition kAgentSignalDispositions[] = {
     {"agentStateChangeNotified", Disposition::Exempt, "the bridge reads agent states through the client's own signal"},
     {"gameOverNotified", Disposition::Consumed, ""},
     {"gameStartNotified", Disposition::Consumed, ""},
-    {"logicConfigurationNotified", Disposition::Consumed, ""},
+    {"configurationNotified", Disposition::Consumed, ""},
     {"playerAddNotified", Disposition::Consumed, ""},
     {"playerRemoveNotified", Disposition::Consumed, ""},
     {"rockPaperScissorsNotified", Disposition::Consumed, ""},

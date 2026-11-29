@@ -133,7 +133,7 @@ namespace v0 {
  */
 
 /**
- * @var Protocol::NotifyId Protocol::NotifyLogicConfiguration
+ * @var Protocol::NotifyId Protocol::NotifyConfiguration
  * @brief A notify from agent of logic configuration
  *
  * Wire format: broadcast, @c object (see QMdmmCore::LogicConfiguration in qmdmmroom.h).
@@ -553,7 +553,7 @@ bool isNotifyIdValid(int notifyId)
     case Protocol::NotifyInvalid:
     case Protocol::NotifyPongServer:
     case Protocol::NotifyVersion:
-    case Protocol::NotifyLogicConfiguration:
+    case Protocol::NotifyConfiguration:
     case Protocol::NotifyAgentStateChanged:
     case Protocol::NotifyPlayerAdded:
     case Protocol::NotifyPlayerRemoved:

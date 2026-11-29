@@ -426,7 +426,7 @@ void QMdmmGameClient::wireClient(QMdmmNetworking::Client *client)
     });
 
     // notify signals -> re-emit (and keep the local view in sync)
-    connect(agent, &QMdmmNetworking::Agent::logicConfigurationNotified, this, [this]() {
+    connect(agent, &QMdmmNetworking::Agent::configurationNotified, this, [this]() {
         if (m_room != nullptr)
             setLogicConfiguration(m_room->logicConfiguration());
     });

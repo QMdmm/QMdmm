@@ -99,7 +99,7 @@ ServerConnectionP::ServerConnectionP(Agent *agent, const QMdmmCore::LogicConfigu
     // Wire the Agent's notification signals to this connection's encode-and-send slots. The
     // Agent forwards a notifyXxx() call as the corresponding xxxNotified signal; this connection
     // turns the strong-typed notification back into a wire packet and sends it.
-    connect(agent, &Agent::logicConfigurationNotified, this, &ServerConnectionP::sendLogicConfigurationNotified);
+    connect(agent, &Agent::configurationNotified, this, &ServerConnectionP::sendConfigurationNotified);
     connect(agent, &Agent::agentStateChangeNotified, this, &ServerConnectionP::sendAgentStateChangeNotified);
     connect(agent, &Agent::playerAddNotified, this, &ServerConnectionP::sendPlayerAddNotified);
     connect(agent, &Agent::playerRemoveNotified, this, &ServerConnectionP::sendPlayerRemoveNotified);
@@ -538,9 +538,9 @@ void ServerConnectionP::sendUpgradeRequested(int remainingTimes)
     addRequest(QMdmmCore::Protocol::RequestUpgrade, remainingTimes);
 }
 
-void ServerConnectionP::sendLogicConfigurationNotified()
+void ServerConnectionP::sendConfigurationNotified()
 {
-    emit sendPacket(QMdmmCore::Packet(QMdmmCore::Protocol::NotifyLogicConfiguration, conf));
+    emit sendPacket(QMdmmCore::Packet(QMdmmCore::Protocol::NotifyConfiguration, conf));
 }
 
 void ServerConnectionP::sendAgentStateChangeNotified(const QString &playerName, const QMdmmCore::Data::AgentState &agentState)

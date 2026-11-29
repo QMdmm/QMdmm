@@ -62,7 +62,7 @@ public:
     [[nodiscard]] bool managed() const;
     void setManaged(bool managed);
 
-    void notifyLogicConfiguration();
+    void notifyConfiguration();
     void notifyAgentStateChange(const QString &playerName, const QMdmmCore::Data::AgentState &agentState);
     void notifyPlayerAdd(const QString &playerName, const QString &screenName, const QMdmmCore::Data::AgentState &agentState);
     void notifyPlayerRemove(const QString &playerName);
@@ -100,7 +100,7 @@ signals:
     // separate managed-changed signal to keep in step with it.
     void stateChanged(QMdmmCore::Data::AgentState, QPrivateSignal);
 
-    void logicConfigurationNotified(QPrivateSignal);
+    void configurationNotified(QPrivateSignal);
     void agentStateChangeNotified(const QString &playerName, const QMdmmCore::Data::AgentState &agentState, QPrivateSignal);
     void playerAddNotified(const QString &playerName, const QString &screenName, const QMdmmCore::Data::AgentState &agentState, QPrivateSignal);
     void playerRemoveNotified(const QString &playerName, QPrivateSignal);
