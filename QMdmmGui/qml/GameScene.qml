@@ -738,6 +738,7 @@ Item {
 
                         Button {
                             height: 56
+                            objectName: "actionOption"
                             text: modelData.label
                             width: Math.min(260, requestDock.contentWidth - 20)
 

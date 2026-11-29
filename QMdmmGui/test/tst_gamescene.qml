@@ -521,6 +521,59 @@ TestCase {
         compare(sent[1], 0, "and the row left at pass, as the 0 the core reads");
     }
 
+    // The whole way out of the action page: one press sends the entry it landed on, and the request
+    // comes down with it. What the entries are is the client's list; this is the press, so the reply
+    // the agent receives is where the case reads what left the screen.
+    function test_theActionPageSendsTheEntryItWasPressedOn() {
+        const win = createTemporaryObject(windowComponent, testCase);
+        verify(win !== null, "the host window should be created");
+
+        const scene = makeScene(win.contentItem);
+
+        // A room of two seats, filled the way tst_gameclient fills one: this side stands in the
+        // Village, where every city of the room is a place it may move to -- so the list holds an
+        // entry whose kind and place have to come back through the reply.
+        game.connectOnline("QMdmmUnstartedServer", "Tester");
+        verify(bridgeDriver.fillRoom(game, 2), "the bridge has a room to fill");
+        verify(bridgeDriver.watchActionReplies(game), "a started bridge has an agent to read the reply off");
+
+        game.requestAction(1);
+        verifyOnlyPageIsUp(scene, "action");
+
+        const buttons = findAllByObjectName(scene, "actionOption");
+        compare(buttons.length, scene.actionOptions.length, "one button per entry on offer");
+        for (let i = 0; i < buttons.length; ++i)
+            compare(buttons[i].text, scene.actionOptions[i].label, "the button for entry " + i);
+
+        // The entry to press is named by its kind rather than by where it sits in the row: the ones
+        // before it are what this player's own state allows, which is not what this case is about.
+        let pick = -1;
+        for (let i = 0; i < scene.actionOptions.length; ++i) {
+            if (scene.actionOptions[i].action === coreEnumValues.actionMove)
+                pick = i;
+        }
+        verify(pick >= 0, "a filled room offers a move: " + JSON.stringify(scene.actionOptions));
+
+        verify(waitForRendering(buttons[pick]), "the entry to press should reach the screen");
+        mouseClick(buttons[pick]);
+
+        compare(bridgeDriver.actionReplyCount(), 1, "one press, one reply");
+
+        const sent = bridgeDriver.lastActionReply();
+        compare(sent.length, 3, "the reply names the kind, the player and the place");
+        compare(sent[0], coreEnumValues.actionMove, "the kind the entry carried");
+        compare(sent[1], scene.actionOptions[pick].target, "and the player it names");
+        compare(sent[2], scene.actionOptions[pick].place, "and the place");
+
+        // The request the press answered goes down with it, which leaves nothing for a second press
+        // to land on: the spot the case just pressed is not a button any more. That is what keeps a
+        // press to one reply.
+        compare(scene.activeRequest, "");
+        verifyOnlyPageIsUp(scene, "");
+        mouseClick(buttons[pick]);
+        compare(bridgeDriver.actionReplyCount(), 1, "a second press at the same spot sends nothing");
+    }
+
     // Nothing on the strip pages: the page belongs to the request. A press is what a player would
     // try first, so it is what the case does -- on a page the open request did not bring up.
     function test_theStripCannotPage() {

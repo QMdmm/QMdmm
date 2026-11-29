@@ -276,10 +276,23 @@ public:
     // list when nothing arrived.
     Q_INVOKABLE QVariantList lastOrderReply() const;
 
+    // The same reading for the action reply: the action page hands one over per press, and what it
+    // carries is the entry the press landed on. Installed before the press, for the reason above.
+    Q_INVOKABLE bool watchActionReplies(QObject *bridge);
+
+    // How many action replies reached the agent since the watch was installed. A press is one
+    // reply, so this is what says whether the page sent the press once.
+    Q_INVOKABLE int actionReplyCount() const;
+
+    // What the last of them carried: the kind as the number the core uses, the player it names and
+    // the place, in that order -- the arguments the reply call takes. Empty when nothing arrived.
+    Q_INVOKABLE QVariantList lastActionReply() const;
+
 private:
     [[nodiscard]] static QMdmmNetworking::Agent *agentOf(const QObject *bridge);
 
     std::unique_ptr<QSignalSpy> m_orderReplies;
+    std::unique_ptr<QSignalSpy> m_actionReplies;
 };
 
 QMdmmNetworking::Agent *QMdmmBridgeDriver::agentOf(const QObject *bridge)
@@ -399,6 +412,40 @@ QVariantList QMdmmBridgeDriver::lastOrderReply() const
     // the number of entries is what the core holds the reply to.
     for (int order : qvariant_cast<QList<int>>(m_orderReplies->last().value(0)))
         sent.append(order);
+    return sent;
+}
+
+bool QMdmmBridgeDriver::watchActionReplies(QObject *bridge)
+{
+    QMdmmNetworking::Agent *agent = agentOf(bridge);
+    if (agent == nullptr)
+        return false;
+
+    // Named by signature for the reason the order spy above is. The kind travels as the core's own
+    // enum, which the namespace registers with the meta type system, so the spy holds it as the
+    // number the core uses and the reading below is that number.
+    m_actionReplies = std::make_unique<QSignalSpy>(agent, SIGNAL(replyAction(QMdmmCore::Data::Action, QString, int)));
+    return true;
+}
+
+int QMdmmBridgeDriver::actionReplyCount() const
+{
+    return m_actionReplies ? static_cast<int>(m_actionReplies->count()) : 0;
+}
+
+QVariantList QMdmmBridgeDriver::lastActionReply() const
+{
+    QVariantList sent;
+    if (!m_actionReplies || m_actionReplies->isEmpty())
+        return sent;
+
+    // The arguments the reply call takes, as the agent received them: the kind, the player it names
+    // and the place. The place is read as the number it is, sentinel included, because -1 is what
+    // the kinds that name no place carry.
+    const QList<QVariant> reply = m_actionReplies->last();
+    sent.append(reply.value(0).toInt());
+    sent.append(reply.value(1).toString());
+    sent.append(reply.value(2).toInt());
     return sent;
 }
 
