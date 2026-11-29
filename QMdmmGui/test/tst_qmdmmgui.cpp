@@ -288,11 +288,22 @@ public:
     // the place, in that order -- the arguments the reply call takes. Empty when nothing arrived.
     Q_INVOKABLE QVariantList lastActionReply() const;
 
+    // Read the upgrade reply the bridge sends next, the way watchActionReplies() and
+    // watchOrderReplies() are read: the page hands the points over in one call and the call returns
+    // nothing, so the agent's own signal is where the press can be read. False when the bridge has
+    // no agent to watch.
+    Q_INVOKABLE bool watchUpgradeReplies(QObject *bridge);
+
+    // What the watched reply carried: the items as the numbers the core uses, one entry per point
+    // the page spent, or an empty list when nothing arrived.
+    Q_INVOKABLE QVariantList lastUpgradeReply() const;
+
 private:
     [[nodiscard]] static QMdmmNetworking::Agent *agentOf(const QObject *bridge);
 
-    std::unique_ptr<QSignalSpy> m_orderReplies;
     std::unique_ptr<QSignalSpy> m_actionReplies;
+    std::unique_ptr<QSignalSpy> m_orderReplies;
+    std::unique_ptr<QSignalSpy> m_upgradeReplies;
 };
 
 QMdmmNetworking::Agent *QMdmmBridgeDriver::agentOf(const QObject *bridge)
@@ -446,6 +457,34 @@ QVariantList QMdmmBridgeDriver::lastActionReply() const
     sent.append(reply.value(0).toInt());
     sent.append(reply.value(1).toString());
     sent.append(reply.value(2).toInt());
+    return sent;
+}
+
+bool QMdmmBridgeDriver::watchUpgradeReplies(QObject *bridge)
+{
+    QMdmmNetworking::Agent *agent = agentOf(bridge);
+    if (agent == nullptr)
+        return false;
+
+    // Named by signature for the reason the spy in replyToUpgradeChoices gives: the signals on
+    // Agent carry the private signal marker as their last parameter, which the meta object does not
+    // list. A spy kept past the agent's own end is no hazard here either -- the connection goes
+    // with the sender.
+    m_upgradeReplies = std::make_unique<QSignalSpy>(agent, SIGNAL(replyUpgrade(QList<QMdmmCore::Data::UpgradeItem>)));
+    return true;
+}
+
+QVariantList QMdmmBridgeDriver::lastUpgradeReply() const
+{
+    QVariantList sent;
+    if (!m_upgradeReplies || m_upgradeReplies->isEmpty())
+        return sent;
+
+    // One entry per point the page spent, the repeats included: the core reads the same item twice
+    // as two points on it, so the count is what says how the points were placed.
+    const auto given = qvariant_cast<QList<QMdmmCore::Data::UpgradeItem>>(m_upgradeReplies->last().value(0));
+    for (QMdmmCore::Data::UpgradeItem item : given)
+        sent.append(static_cast<int>(item));
     return sent;
 }
 

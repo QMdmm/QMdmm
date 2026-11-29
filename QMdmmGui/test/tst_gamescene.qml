@@ -574,6 +574,115 @@ TestCase {
         compare(bridgeDriver.actionReplyCount(), 1, "a second press at the same spot sends nothing");
     }
 
+    // The whole way out of the upgrade page, in the shape the page could not say while a row was a
+    // switch: two points on the same item. The core reads a list that names an item once per point,
+    // so a row that counts is the only way to put both there. What left the screen is read off the
+    // agent, which is where a choice handed over from the page ends.
+    function test_theUpgradePageSpendsEachPointOnARow() {
+        const win = createTemporaryObject(windowComponent, testCase);
+        verify(win !== null, "the host window should be created");
+
+        const scene = makeScene(win.contentItem);
+
+        // A room with this side in it, so the client has items to offer: they are the ones the
+        // player holding the points can still raise. Nothing stands behind the socket name, which
+        // is the stand-in the other cases that need a started bridge use.
+        game.connectOnline("QMdmmUnstartedServer", "Tester");
+        verify(bridgeDriver.fillRoom(game, 2), "the bridge has a room to fill");
+        verify(bridgeDriver.watchUpgradeReplies(game), "a started bridge has an agent to read the reply off");
+
+        game.requestUpgrade(2);
+        verifyOnlyPageIsUp(scene, "upgrade");
+
+        const rows = findAllByObjectName(scene, "upgradeSlotNext");
+        compare(rows.length, scene.upgradeOptions.length, "one row per item on offer");
+        verify(rows.length > 0, "a player with points to spend is offered an item");
+
+        const confirm = findByObjectName(scene, "upgradeConfirm");
+        verify(confirm !== null, "the page should have its confirm");
+        verify(!confirm.enabled, "nothing placed, nothing to send");
+
+        // Both points on the first row: a switch would have taken the first point back on the
+        // second press, which is the reply this case is about. The one wait is spent here, on the
+        // frame the request brought up: it answers off the window's next frame, and a scene that
+        // nothing has touched since draws none, so a second wait would sit out its timeout. The
+        // presses below each redraw the row they land on, which is why none of them waits.
+        verify(waitForRendering(rows[0]), "the row should reach the screen");
+        mouseClick(rows[0]);
+        compare(scene.upgradeCounts[0], 1, "one press, one point");
+        verify(!confirm.enabled, "a point still unspent keeps the confirm off");
+        mouseClick(rows[0]);
+        compare(scene.upgradeCounts[0], 2, "the second press adds to the row");
+        verify(confirm.enabled, "every point placed opens the confirm");
+
+        // The other rows have nothing left to take, so the reply cannot come out longer than the
+        // request asked for: the points are all spoken for.
+        for (let i = 1; i < rows.length; ++i)
+            mouseClick(rows[i]);
+        for (let i = 1; i < rows.length; ++i)
+            compare(scene.upgradeCounts[i], 0, "a row with no point left to give stays at none");
+
+        mouseClick(confirm);
+
+        const sent = bridgeDriver.lastUpgradeReply();
+        compare(sent.length, 2, "one entry per point");
+        compare(sent[0], scene.upgradeOptions[0].item, "the item both points went to");
+        compare(sent[1], scene.upgradeOptions[0].item, "named again for the second point");
+    }
+
+    // The other placement a turn can ask for: one point on each row. Kept apart from the case above
+    // so that a page which only ever fills its first row, or only ever places a single point, fails
+    // in exactly one of them.
+    function test_theUpgradePagePlacesAPointOnEachRow() {
+        const win = createTemporaryObject(windowComponent, testCase);
+        verify(win !== null, "the host window should be created");
+
+        const scene = makeScene(win.contentItem);
+
+        game.connectOnline("QMdmmUnstartedServer", "Tester");
+        verify(bridgeDriver.fillRoom(game, 2), "the bridge has a room to fill");
+        verify(bridgeDriver.watchUpgradeReplies(game), "a started bridge has an agent to read the reply off");
+
+        // One point on every item on offer is the widest placement a turn can ask for, so the number
+        // comes off the offer rather than out of this case: a fresh room holds a player who can
+        // still raise all of them.
+        const points = game.getUpgradeOptions().length;
+        verify(points > 0, "a player with points to spend is offered an item");
+        game.requestUpgrade(points);
+        verifyOnlyPageIsUp(scene, "upgrade");
+
+        const rows = findAllByObjectName(scene, "upgradeSlotNext");
+        compare(rows.length, points, "an item per point");
+
+        const confirm = findByObjectName(scene, "upgradeConfirm");
+        verify(confirm !== null, "the page should have its confirm");
+
+        // The rows are all drawn in the frame the request brought up, and that frame is the one
+        // wait this case can spend: a scene nothing has touched since draws no frame of its own.
+        // Each press below is read back off the count it moves, so a press that landed on another
+        // row than the one it aimed at is what fails, not a press that arrived too early.
+        verify(waitForRendering(rows[0]), "the first row should reach the screen");
+
+        for (let i = 0; i < rows.length; ++i) {
+            mouseClick(rows[i]);
+            compare(scene.upgradeCounts[i], 1, "the press puts a point on the row it lands on");
+        }
+        verify(confirm.enabled, "the last point placed opens the confirm");
+
+        // What each row says on screen, not only what the property behind it holds.
+        const counts = findAllByObjectName(scene, "upgradeSlotCount");
+        compare(counts.length, rows.length, "a count per row");
+        for (let i = 0; i < counts.length; ++i)
+            compare(counts[i].text, "1", "the count row " + i + " shows");
+
+        mouseClick(confirm);
+
+        const sent = bridgeDriver.lastUpgradeReply();
+        compare(sent.length, points, "one entry per point");
+        for (let i = 0; i < sent.length; ++i)
+            compare(sent[i], scene.upgradeOptions[i].item, "entry " + i + " names the row it came from");
+    }
+
     // Nothing on the strip pages: the page belongs to the request. A press is what a player would
     // try first, so it is what the case does -- on a page the open request did not bring up.
     function test_theStripCannotPage() {

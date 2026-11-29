@@ -45,10 +45,13 @@ Item {
     property var rules: game.logicConfiguration
     // The action order the action request is for, i.e. the turn being played.
     property int turnOrder: 0
+    // How many of the points go to each item on offer: one entry per entry of upgradeOptions, from
+    // 0 up to the points no other row has taken. The reply is read off these, so a list of a
+    // length the request did not ask for is not a state the page can be in -- see stepUpgrade.
+    property var upgradeCounts: []
     property int upgradeNeed: 0
     property var upgradeOptions: []
     property int upgradeRemaining: 0
-    property var upgradeSelected: []
 
     // One action broadcast -> one line. Which of toPlayer / toPlace carries
     // the information is decided by the action: the wire leaves the other unset.
@@ -200,14 +203,16 @@ Item {
         }
     }
 
-    function toggleUpgrade(v) {
-        const i = upgradeSelected.indexOf(v);
-        if (i >= 0) {
-            upgradeSelected.splice(i, 1);
-        } else if (upgradeRemaining > 0) {
-            upgradeSelected.push(v);
-        }
-        upgradeRemaining = upgradeNeed - upgradeSelected.length;
+    // One step up or down a row, stopping at the points no other row holds: one row may hold all of
+    // them, and the rows between them hold no more than the request asked for.
+    function stepUpgrade(row, step) {
+        if (row < 0 || row >= upgradeCounts.length)
+            return;
+        const room = upgradeNeed - (upgradePointsSpent() - upgradeCounts[row]);
+        const next = upgradeCounts.slice();
+        next[row] = Math.max(0, Math.min(room, next[row] + step));
+        upgradeCounts = next;
+        upgradeRemaining = upgradeNeed - upgradePointsSpent();
     }
 
     function upgradeItemName(item) {
@@ -218,6 +223,26 @@ Item {
         if (item === 2)
             return qsTr("max HP");
         return "?";
+    }
+
+    // How many points the rows hold between them.
+    function upgradePointsSpent() {
+        let spent = 0;
+        for (let i = 0; i < upgradeCounts.length; ++i)
+            spent += upgradeCounts[i];
+        return spent;
+    }
+
+    // What the page sends: each item once per point that went to it, in the order the rows are in.
+    // That is the shape the core reads -- two points on one item is that item named twice, which
+    // is the reply a row that was a switch could not express.
+    function upgradeReplyItems() {
+        const items = [];
+        for (let i = 0; i < upgradeOptions.length; ++i) {
+            for (let n = 0; n < upgradeCounts[i]; ++n)
+                items.push(upgradeOptions[i].item);
+        }
+        return items;
     }
 
     anchors.fill: parent
@@ -752,7 +777,11 @@ Item {
             }
         }
 
-        // The upgrade.
+        // The upgrade. One row per item on offer, each carrying how many of the points go there:
+        // the core takes an item once per point, so two points on the same item is that item twice,
+        // and a row that counts is how the page says so. The rows are the reply, so the page cannot
+        // express one of a length the request did not ask for -- the same reason the order page's
+        // rows are what it sends.
         Item {
             id: upgradePage
 
@@ -762,7 +791,7 @@ Item {
 
             Column {
                 anchors.centerIn: parent
-                spacing: 10
+                spacing: 8
 
                 Text {
                     color: "white"
@@ -772,19 +801,63 @@ Item {
                     wrapMode: Text.Wrap
                 }
 
-                Flow {
-                    spacing: 8
-                    width: requestDock.contentWidth - 20
+                // One row per item, and there are as many items as the core can raise: the rows and
+                // the buttons fit the height the dock was measured at, so nothing here scrolls.
+                Column {
+                    id: upgradeColumn
+
+                    spacing: 6
+                    width: requestDock.contentWidth
 
                     Repeater {
                         model: upgradeOptions
 
-                        Button {
-                            height: 56
-                            text: modelData.label
-                            width: 240
+                        Item {
+                            height: 40
+                            width: upgradeColumn.width
 
-                            onClicked: toggleUpgrade(modelData.item)
+                            Row {
+                                anchors.centerIn: parent
+                                spacing: 8
+
+                                Button {
+                                    height: 40
+                                    objectName: "upgradeSlotPrevious"
+                                    text: "<"
+                                    width: 56
+
+                                    onClicked: stepUpgrade(index, -1)
+                                }
+
+                                Text {
+                                    color: "white"
+                                    font.pixelSize: game.fontSizeBody
+                                    height: 40
+                                    text: modelData.label
+                                    verticalAlignment: Text.AlignVCenter
+                                    width: 230
+                                }
+
+                                Text {
+                                    color: upgradeCounts[index] > 0 ? "white" : "#999"
+                                    font.pixelSize: game.fontSizeBody
+                                    height: 40
+                                    horizontalAlignment: Text.AlignHCenter
+                                    objectName: "upgradeSlotCount"
+                                    text: upgradeCounts[index]
+                                    verticalAlignment: Text.AlignVCenter
+                                    width: 60
+                                }
+
+                                Button {
+                                    height: 40
+                                    objectName: "upgradeSlotNext"
+                                    text: ">"
+                                    width: 56
+
+                                    onClicked: stepUpgrade(index, 1)
+                                }
+                            }
                         }
                     }
                 }
@@ -795,24 +868,29 @@ Item {
                     Button {
                         enabled: upgradeRemaining === 0
                         height: 56
+                        objectName: "upgradeConfirm"
                         text: qsTr("Confirm upgrade")
                         width: 200
 
                         onClicked: {
-                            game.replyUpgrade(upgradeSelected);
+                            game.replyUpgrade(upgradeReplyItems());
                             activeRequest = "";
                         }
                     }
 
                     Button {
                         height: 56
+                        objectName: "upgradeDefault"
                         text: qsTr("Default (HP)")
                         width: 200
 
                         onClicked: {
-                            for (var i = 0; i < upgradeNeed; ++i)
-                                upgradeSelected.push(2);
-                            game.replyUpgrade(upgradeSelected);
+                            // Every point on the maximum HP, as one list: the same reply the rows
+                            // above build, without stepping each row into place.
+                            const items = [];
+                            for (let i = 0; i < upgradeNeed; ++i)
+                                items.push(2);
+                            game.replyUpgrade(items);
                             activeRequest = "";
                         }
                     }
@@ -903,8 +981,14 @@ Item {
         }
 
         function onRequestUpgrade(remainingTimes) {
-            upgradeOptions = game.getUpgradeOptions();
-            upgradeSelected = [];
+            // The counts go in before the items they belong to: a row reads its count the moment it
+            // is built, and the list of items is what builds the rows.
+            const options = game.getUpgradeOptions();
+            const counts = [];
+            for (let i = 0; i < options.length; ++i)
+                counts.push(0);
+            upgradeCounts = counts;
+            upgradeOptions = options;
             upgradeNeed = remainingTimes;
             upgradeRemaining = remainingTimes;
             activeRequest = "upgrade";
