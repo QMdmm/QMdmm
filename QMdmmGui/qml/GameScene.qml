@@ -16,6 +16,9 @@ Item {
     // row spell out their own entry (see PlayerCard). The map follows every change -- a join,
     // a drop, the managed flag.
     property var agentStates: game.agentStates
+    // What the corner says after this side gave a request up on its own: the page that was asking
+    // goes away, and a request that vanished without a word reads as a connection that broke.
+    property string deadlineNote: ""
 
     // A view-only log of what the other players did, built from the operation
     // broadcasts the client re-emits as result signals. The match itself is
@@ -34,15 +37,28 @@ Item {
     // One row per order the request asks for, holding an order number or 0 for giving that one up.
     // The length is the request's and never the player's -- see stepOrderSlot.
     property var orderSlots: []
+    // How long the server waits for an answer to a request, and the throw's own reading of it:
+    // the seconds left before this side stops waiting, or -1 when nothing is counting. Zero is
+    // the configuration's "no limit" -- the server leaves its timer unarmed there, so the page
+    // counts nothing down and gives nothing up.
+    property int requestTimeoutSeconds: game.requestTimeoutSeconds
     // The rock-paper-scissors request: the order the throw is for (0 = the right
     // to act this round) and the internal names of the players in that throw --
     // everyone still alive for 0, everyone striving for that order otherwise.
     property int rpsOrder: 0
     property var rpsRivals: []
+
     // The rules the match is played under, mirrored from the logic configuration
     // the server broadcasts when a player joins the room. Every field it carries
     // has to be readable on screen; the strip below the top bar spells them out.
     property var rules: game.logicConfiguration
+    // When the throw arrived, in the clock the countdown is read off (see throwCountdown).
+    property double throwOpenedAt: 0
+    property int throwSecondsLeft: -1
+    // The pick the press sent (the core's own numbering), -1 until one is sent. The page stays up
+    // once it is, with its buttons shut, until the next request arrives: a throw answered twice is
+    // a second reply the server reads as noise at best (see sendThrow).
+    property int throwSent: -1
     // The action order the action request is for, i.e. the turn being played.
     property int turnOrder: 0
     // How many of the points go to each item on offer: one entry per entry of upgradeOptions, from
@@ -89,6 +105,19 @@ Item {
         if (items.length > 200)
             items.splice(0, items.length - 200);
         matchLog = items;
+    }
+
+    // The deadline the page keeps itself. The server waits requestTimeout plus its grace period and
+    // only then treats the silence as a disconnect, so nothing has gone wrong at zero: what it means
+    // is that this side stops waiting and gives the round up -- the server reads that as a real
+    // answer and plays the default one for a player who is not there. The page comes down with it,
+    // and the corner says why, because one that vanished without a word reads as a broken
+    // connection.
+    function giveUpOnTheThrow() {
+        throwSecondsLeft = 0;
+        game.giveUpRequest();
+        deadlineNote = qsTr("No pick was sent; the server is still waiting on this throw");
+        activeRequest = "";
     }
 
     function orderSlotIsPass(slot) {
@@ -175,6 +204,17 @@ Item {
         return [hp + " | " + knife + " | " + horse, punish + " | " + death + " | " + letMove + " | " + buy];
     }
 
+    // The press that answers the throw, taken once. The page stays up afterwards with its buttons
+    // shut, and this is the state behind that: a throw answered a second time is a reply the server
+    // has no request left for, which it reads as a client out of step rather than as a pick.
+    function sendThrow(rps) {
+        if (throwSent >= 0)
+            return;
+        game.replyRps(rps);
+        throwSent = rps;
+        throwSecondsLeft = -1;
+    }
+
     // Move one row to the next value no other row holds, wrapping round. A reply may not name the
     // same order twice: the core refuses such a reply and gives the whole round up when it does,
     // and the reply call has nothing to say so with. Keeping the rule here is therefore what makes
@@ -215,6 +255,19 @@ Item {
         upgradeRemaining = upgradeNeed - upgradePointsSpent();
     }
 
+    // What the corner says while the throw is open: the seconds this side is still willing to wait,
+    // or that there is no limit to wait out. Nothing is said once the pick is sent -- the request
+    // is answered, and the countdown is about an answer that has not come.
+    function throwCountdownText() {
+        if (requestTimeoutSeconds <= 0)
+            return qsTr("No time limit");
+        return qsTr("%1 s left").arg(throwSecondsLeft);
+    }
+
+    function throwSentText() {
+        return qsTr("Sent: %1 \u2713").arg(rpsName(throwSent));
+    }
+
     function upgradeItemName(item) {
         if (item === 0)
             return qsTr("knife damage");
@@ -246,6 +299,14 @@ Item {
     }
 
     anchors.fill: parent
+
+    // A request that arrives is the one the corner is about, whichever page it brings up: what the
+    // deadline of the request before it said is no longer on screen. The throw's own lock clears
+    // where the throw arrives, since a re-throw leaves this property at "rps" and never changes it.
+    onActiveRequestChanged: {
+        if (activeRequest !== "")
+            deadlineNote = "";
+    }
 
     // ---- top bar ----------------------------------------------------------
     Rectangle {
@@ -439,9 +500,12 @@ Item {
         readonly property int padding: 12
         readonly property var pages: ["rps", "order", "action", "upgrade"]
 
-        // What the dock says between requests: the last line the match put in the log, or, before
-        // anything has happened, that there is nothing to answer.
+        // What the dock says between requests: why the last page came down on its own, if it did,
+        // else the last line the match put in the log, or, before anything has happened, that there
+        // is nothing to answer.
         function idleText() {
+            if (scene.deadlineNote !== "")
+                return scene.deadlineNote;
             if (scene.matchLog.length > 0)
                 return scene.matchLog[scene.matchLog.length - 1];
             return qsTr("Nothing to answer right now");
@@ -571,37 +635,46 @@ Item {
                     spacing: 12
 
                     Button {
+                        enabled: throwSent < 0
                         height: 80
+                        objectName: "rpsOption"
                         text: qsTr("Rock")
                         width: 120
 
-                        onClicked: {
-                            game.replyRps(0);
-                            activeRequest = "";
-                        }
+                        onClicked: sendThrow(0)
                     }
 
                     Button {
+                        enabled: throwSent < 0
                         height: 80
+                        objectName: "rpsOption"
                         text: qsTr("Scissors")
                         width: 120
 
-                        onClicked: {
-                            game.replyRps(1);
-                            activeRequest = "";
-                        }
+                        onClicked: sendThrow(1)
                     }
 
                     Button {
+                        enabled: throwSent < 0
                         height: 80
+                        objectName: "rpsOption"
                         text: qsTr("Paper")
                         width: 120
 
-                        onClicked: {
-                            game.replyRps(2);
-                            activeRequest = "";
-                        }
+                        onClicked: sendThrow(2)
                     }
+                }
+
+                // The pick that left the page, or the seconds that are left to make one. They are
+                // the same line because they exclude each other: a throw that has been answered is
+                // not counting anything down.
+                Text {
+                    color: "#ffd54f"
+                    font.pixelSize: game.fontSizeBody
+                    horizontalAlignment: Text.AlignHCenter
+                    text: throwSent < 0 ? throwCountdownText() : throwSentText()
+                    width: requestDock.contentWidth
+                    wrapMode: Text.Wrap
                 }
             }
         }
@@ -977,6 +1050,11 @@ Item {
         function onRequestRockPaperScissors(playerNames, strivedOrder) {
             rpsRivals = playerNames;
             rpsOrder = strivedOrder;
+            // A request is what unlocks the page: the pick of the throw before it is not the one on
+            // screen any more, and the countdown starts over from the request that just arrived.
+            throwSent = -1;
+            throwOpenedAt = Date.now();
+            throwSecondsLeft = requestTimeoutSeconds > 0 ? requestTimeoutSeconds : -1;
             activeRequest = "rps";
         }
 
@@ -1031,6 +1109,28 @@ Item {
         }
 
         target: game
+    }
+
+    // The throw's countdown. The second on screen is read off the clock the request arrived at
+    // rather than counted down tick by tick, so a tick the event loop serves late leaves no stale
+    // second behind and the deadline lands on the request's own time. The ticks are shorter than a
+    // second so that the deadline is crossed shortly after it is reached, and stop as soon as the
+    // request is answered, given up or gone.
+    Timer {
+        id: throwCountdown
+
+        interval: 200
+        repeat: true
+        running: activeRequest === "rps" && throwSecondsLeft > 0 && throwSent < 0
+
+        onTriggered: {
+            const left = requestTimeoutSeconds - Math.floor((Date.now() - throwOpenedAt) / 1000);
+            if (left > 0) {
+                throwSecondsLeft = left;
+                return;
+            }
+            giveUpOnTheThrow();
+        }
     }
 
     Timer {

@@ -298,12 +298,30 @@ public:
     // the page spent, or an empty list when nothing arrived.
     Q_INVOKABLE QVariantList lastUpgradeReply() const;
 
+    // The same reading for the throw: the pick the page sent, as the number the core uses. The page
+    // keeps its press to one reply, so the count is what says a second press sent nothing.
+    Q_INVOKABLE bool watchThrowReplies(QObject *bridge);
+
+    Q_INVOKABLE int throwReplyCount() const;
+
+    // The pick the reply carried, or -1 when nothing arrived.
+    Q_INVOKABLE int lastThrowReply() const;
+
+    // The give-up the page sends when it has waited as long as it is willing to: the reply that
+    // carries no answer at all. Watched the same way, and read as a count, since the give-up carries
+    // nothing to read.
+    Q_INVOKABLE bool watchGiveUps(QObject *bridge);
+
+    Q_INVOKABLE int giveUpCount() const;
+
 private:
     [[nodiscard]] static QMdmmNetworking::Agent *agentOf(const QObject *bridge);
 
     std::unique_ptr<QSignalSpy> m_actionReplies;
     std::unique_ptr<QSignalSpy> m_orderReplies;
     std::unique_ptr<QSignalSpy> m_upgradeReplies;
+    std::unique_ptr<QSignalSpy> m_throwReplies;
+    std::unique_ptr<QSignalSpy> m_giveUps;
 };
 
 QMdmmNetworking::Agent *QMdmmBridgeDriver::agentOf(const QObject *bridge)
@@ -488,6 +506,49 @@ QVariantList QMdmmBridgeDriver::lastUpgradeReply() const
     return sent;
 }
 
+bool QMdmmBridgeDriver::watchThrowReplies(QObject *bridge)
+{
+    QMdmmNetworking::Agent *agent = agentOf(bridge);
+    if (agent == nullptr)
+        return false;
+
+    // Named by signature for the reason the upgrade spy above is. The pick travels as the core's own
+    // enum, which the namespace registers with the meta type system.
+    m_throwReplies = std::make_unique<QSignalSpy>(agent, SIGNAL(replyRockPaperScissors(QMdmmCore::Data::RockPaperScissors)));
+    return true;
+}
+
+int QMdmmBridgeDriver::throwReplyCount() const
+{
+    return m_throwReplies ? static_cast<int>(m_throwReplies->count()) : 0;
+}
+
+int QMdmmBridgeDriver::lastThrowReply() const
+{
+    if (!m_throwReplies || m_throwReplies->isEmpty())
+        return -1;
+
+    // Read as the number the core uses, which is what the page's own branches are written in.
+    return m_throwReplies->last().value(0).toInt();
+}
+
+bool QMdmmBridgeDriver::watchGiveUps(QObject *bridge)
+{
+    QMdmmNetworking::Agent *agent = agentOf(bridge);
+    if (agent == nullptr)
+        return false;
+
+    // The give-up carries the private signal marker alone: the meta object lists no parameter for
+    // it, so the signature is the name and the empty parentheses.
+    m_giveUps = std::make_unique<QSignalSpy>(agent, SIGNAL(requestGivenUp()));
+    return true;
+}
+
+int QMdmmBridgeDriver::giveUpCount() const
+{
+    return m_giveUps ? static_cast<int>(m_giveUps->count()) : 0;
+}
+
 // Registers the GUI bridge type and the core data types with the QML engine so
 // the QML test cases can instantiate QMdmmGameClient and inspect the Player
 // objects / enum values it exposes. Mirrors the registration done by MainWindow
@@ -555,6 +616,14 @@ public slots:
         // parted by a room that never fills (see it for why it is worth saying earlier).
         engine->rootContext()->setContextProperty(u"bridgeSocketName"_s, QMdmmGameClient::serverSocketName());
         engine->rootContext()->setContextProperty(u"serverDefaultSocketName"_s, QMdmmNetworking::ServerConfiguration::defaults().localSocketName());
+
+        // The same arrangement for the countdown's number: the bridge holds the server's own default
+        // for how long it waits on a request (see REQUEST_TIMEOUT_SECONDS), the scene counts down
+        // from it, and the case in tst_gamescene.qml holds the two together. A server configured
+        // with another value is not reflected yet -- that reading arrives with the session
+        // configuration (backlog #33-10 / #33-11).
+        engine->rootContext()->setContextProperty(u"bridgeRequestTimeoutSeconds"_s, m_game->requestTimeoutSeconds());
+        engine->rootContext()->setContextProperty(u"serverDefaultRequestTimeout"_s, QMdmmNetworking::ServerConfiguration::defaults().requestTimeout());
 
         // The stand-in bot the seat-watch case hands the bridge: a program that leaves with code 0
         // at once, which is what a bot's own exit looks like once the match it played is over (see

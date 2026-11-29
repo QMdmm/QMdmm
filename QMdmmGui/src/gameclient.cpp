@@ -36,6 +36,15 @@ constexpr char LOCAL_SOCKET_NAME[] = "QMdmm";
 constexpr int BodyFontPixelSize = 22;
 constexpr int ButtonFontPixelSize = 40;
 
+// How long a server waits for an answer to a request, handed out by QMdmmGameClient::
+// requestTimeoutSeconds for the countdown over an open request. It is the server's own default
+// (ServerConfiguration::defaults().requestTimeout), which is the value a local game runs with --
+// that server is told nothing else. An online server may be configured with another one: the
+// number reaches this side with the session configuration, which the client does not receive yet
+// (backlog #33-10 / #33-11), and this constant is what the view counts down from until it does.
+// The GUI test holds it against that default, since nothing else keeps the two copies together.
+constexpr int REQUEST_TIMEOUT_SECONDS = 20;
+
 // How long a program a local game runs gets to appear and to go away again before the bridge
 // stops waiting for it. The server is what the game is played on and the bots are what fill its
 // seats, so the two of them are watched over the same clock.
@@ -285,6 +294,11 @@ int QMdmmGameClient::fontSizeBody() const
 int QMdmmGameClient::fontSizeButton() const
 {
     return ButtonFontPixelSize;
+}
+
+int QMdmmGameClient::requestTimeoutSeconds() const
+{
+    return REQUEST_TIMEOUT_SECONDS;
 }
 
 QString QMdmmGameClient::locateProgram(const QString &programName, const QString &explicitPath)
@@ -704,6 +718,15 @@ void QMdmmGameClient::speak(const QString &text)
 {
     if (m_human != nullptr && !text.isEmpty())
         m_human->agent()->speak(text);
+}
+
+void QMdmmGameClient::giveUpRequest()
+{
+    // Null is the wire's "give up" marker and the agent drops it when no request is in flight (see
+    // ClientP::sendRequestGivenUp), so a view that has already lost track of the request can call
+    // this without checking anything first.
+    if (m_human != nullptr)
+        m_human->agent()->giveUpRequest();
 }
 
 void QMdmmGameClient::setManaged(bool managed)

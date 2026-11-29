@@ -23,6 +23,11 @@ import QtTest 1.2
 // here as well: both numberings live in QMdmmCore, and the case that feeds the
 // core enum's own values in is the only place the two meet.
 //
+// The throw's page is guarded here past the point where the other pages stop:
+// its press keeps the page up and shuts it, its countdown is read off the wait
+// the server's own defaults carry, and what happens when that runs out is a
+// give-up the page says out loud rather than a page that vanishes.
+//
 // Like tst_scene.qml, the scene is loaded from the source tree (the QMdmm.Gui
 // module resource lives in the QMdmm6 executable, which this test does not
 // link). It reads the client through the `game` context property, which
@@ -373,6 +378,138 @@ TestCase {
 
         compare(scene.matchLog.length, 1);
         compare(scene.matchLog[0], "Rock-paper-scissors: p1 (Rock), p2 (Scissors), p3 (Paper)");
+    }
+
+    // The number the throw's countdown counts from is a second copy of the server's own default --
+    // the bridge holds one, the server configuration holds the other, and until the session
+    // configuration reaches this side (backlog #33-10 / #33-11) nothing else keeps them together.
+    function test_theWaitTheThrowCountsIsTheServersOwn() {
+        const scene = makeScene();
+
+        compare(scene.requestTimeoutSeconds, bridgeRequestTimeoutSeconds, "the scene counts down from the bridge's number");
+        compare(bridgeRequestTimeoutSeconds, serverDefaultRequestTimeout, "which is the wait the server's own defaults carry");
+    }
+
+    // The seconds on the page are read off the clock the request arrived at, so what a case can say
+    // is that a second having passed leaves one less -- not that some number of ticks happened.
+    function test_theThrowCountsTheSecondsDown() {
+        const scene = makeScene();
+
+        scene.requestTimeoutSeconds = 3;
+        game.requestRockPaperScissors(["p1", "p2"], 0);
+
+        compare(scene.throwSecondsLeft, 3, "the request opens with the whole wait in front of it");
+        verify(hasText(scene, "3 s left"));
+
+        // Waiting for the reading rather than for a number of milliseconds: what the page has to do
+        // is reach one less, and how soon the event loop lets it is the machine's business.
+        tryCompare(scene, "throwSecondsLeft", 2, 3000);
+        verify(hasText(scene, "2 s left"));
+    }
+
+    // The whole way out of the throw: one press sends the pick it landed on, and the page stays up
+    // with its buttons shut until the next request -- a throw answered twice is a reply the server
+    // has no request left for.
+    function test_theThrowSendsThePickItWasPressedOn() {
+        const win = createTemporaryObject(windowComponent, testCase);
+        verify(win !== null, "the host window should be created");
+
+        const scene = makeScene(win.contentItem);
+
+        game.connectOnline("QMdmmUnstartedServer", "Tester");
+        verify(bridgeDriver.watchThrowReplies(game), "a started bridge has an agent to read the reply off");
+
+        game.requestRockPaperScissors(["p1", "p2"], 0);
+        verifyOnlyPageIsUp(scene, "rps");
+
+        const buttons = findAllByObjectName(scene, "rpsOption");
+        compare(buttons.length, 3, "one button per pick");
+
+        // The pick is found by what the button says rather than by where it sits: the case is about
+        // the press, not about the order the picks are laid out in.
+        let pick = -1;
+        for (let i = 0; i < buttons.length; ++i) {
+            if (buttons[i].text === "Scissors")
+                pick = i;
+        }
+        verify(pick >= 0, "the page offers the pick the case presses");
+
+        verify(waitForRendering(buttons[pick]), "the pick to press should reach the screen");
+        mouseClick(buttons[pick]);
+
+        compare(bridgeDriver.throwReplyCount(), 1, "one press, one reply");
+        compare(bridgeDriver.lastThrowReply(), coreEnumValues.rpsScissors, "carrying the pick the press landed on");
+
+        // What the press did to the page: the request stays open on the pick that answered it, and
+        // another press at the same spot sends nothing -- that is the lock, and the count above is
+        // what it is worth. The buttons and the line then say the same thing on screen.
+        compare(scene.activeRequest, "rps", "the page stays up on what it sent");
+        compare(scene.throwSent, coreEnumValues.rpsScissors);
+        compare(scene.throwSecondsLeft, -1, "an answered request counts nothing down");
+
+        mouseClick(buttons[pick]);
+        compare(bridgeDriver.throwReplyCount(), 1, "a second press at the same spot sends nothing");
+
+        verify(hasText(scene, "Sent: Scissors \u2713"), "the page says which pick went out");
+        verify(!buttons[pick].enabled, "a sent pick's buttons are shut");
+
+        // The next request is what opens it again: a re-throw can arrive with this page already up,
+        // so nothing but the request itself would say the lock is over.
+        game.requestRockPaperScissors(["p1", "p2"], 3);
+        compare(scene.throwSent, -1, "a new throw starts with nothing sent");
+        verify(buttons[pick].enabled, "and its buttons take presses again");
+        mouseClick(buttons[pick]);
+        compare(bridgeDriver.throwReplyCount(), 2, "the press after it sends again");
+    }
+
+    // The deadline the page keeps is its own. Zero on the countdown is not a connection that broke:
+    // the server waits its own timeout plus a grace period, so what the page does at zero is stop
+    // waiting and give the round up -- and say so, since a page that vanished without a word reads
+    // as exactly the failure this is not.
+    function test_theThrowIsGivenUpWhenItsWaitIsOver() {
+        const win = createTemporaryObject(windowComponent, testCase);
+        verify(win !== null, "the host window should be created");
+
+        const scene = makeScene(win.contentItem);
+
+        game.connectOnline("QMdmmUnstartedServer", "Tester");
+        verify(bridgeDriver.watchGiveUps(game), "a started bridge has an agent to read the give-up off");
+
+        // A wait short enough to sit out, on a page whose number is the bridge's: what is under
+        // trial is what the page does when the countdown runs out, not how long the server waits.
+        scene.requestTimeoutSeconds = 1;
+        game.requestRockPaperScissors(["p1", "p2"], 0);
+        verifyOnlyPageIsUp(scene, "rps");
+
+        tryCompare(scene, "activeRequest", "", 3000);
+
+        compare(bridgeDriver.giveUpCount(), 1, "the page gives the throw up rather than leaving it open");
+        compare(scene.throwSecondsLeft, 0, "and the countdown is at its end");
+        verifyOnlyPageIsUp(scene, "");
+        verify(hasText(scene, "No pick was sent; the server is still waiting on this throw"), "the corner says why the page went away");
+
+        // A request of its own is what takes that line down again: it was about the one before it.
+        game.requestRockPaperScissors(["p1", "p2"], 0);
+        verify(!hasText(scene, "No pick was sent"), "the next request clears what the deadline said");
+    }
+
+    // A server configured with no limit leaves its own timer unarmed, so there is nothing for the
+    // page to count down or to run out of.
+    function test_theThrowCountsNothingWhenTheServerSetsNoLimit() {
+        const scene = makeScene();
+
+        scene.requestTimeoutSeconds = 0;
+        game.requestRockPaperScissors(["p1", "p2"], 0);
+
+        compare(scene.throwSecondsLeft, -1, "nothing to count down");
+        verify(hasText(scene, "No time limit"));
+
+        // Nothing is counting, so nothing can run out -- and what says so is the page still being
+        // up after a wait longer than the one the case above gives a request it does count.
+        wait(1200);
+        compare(scene.activeRequest, "rps", "a request with no limit stays open");
+        compare(scene.throwSent, -1, "and nothing was given up or sent on its behalf");
+        compare(scene.throwSecondsLeft, -1, "still nothing counting");
     }
 
     function test_rulesShowTheBroadcastConfiguration() {

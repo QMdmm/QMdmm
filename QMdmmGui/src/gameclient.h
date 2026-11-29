@@ -35,6 +35,7 @@ class QMdmmGameClient : public QObject
     Q_PROPERTY(int stateMaskTrust READ stateMaskTrust CONSTANT)
     Q_PROPERTY(int fontSizeBody READ fontSizeBody CONSTANT)
     Q_PROPERTY(int fontSizeButton READ fontSizeButton CONSTANT)
+    Q_PROPERTY(int requestTimeoutSeconds READ requestTimeoutSeconds CONSTANT)
 
 public:
     Q_DISABLE_COPY_MOVE(QMdmmGameClient)
@@ -89,6 +90,15 @@ public:
     [[nodiscard]] int fontSizeBody() const;
     [[nodiscard]] int fontSizeButton() const;
 
+    // How long the server waits for an answer to a request, in seconds, as the view needs it for the
+    // countdown it puts over an open request. Read here rather than written into the QML for the
+    // reason the socket name above is: the server that value belongs to is a second copy of its own
+    // default (see the definition), and the GUI test is what holds the two together. A server
+    // configured with something else is not reflected yet -- the value travels with the session
+    // configuration the client does not receive (backlog #33-10 / #33-11), and until it does this is
+    // the number a local game's server runs with.
+    [[nodiscard]] int requestTimeoutSeconds() const;
+
     // The socket a local game runs on: the name the server of such a game listens on, and the
     // name this side reaches it over -- the human's own client as well as every bot this side
     // starts (see startLocalGame and addBot). Such a server is started with its own defaults and
@@ -109,6 +119,12 @@ public:
     Q_INVOKABLE void replyAction(int action, const QString &toPlayer, int toPlace);
     Q_INVOKABLE void replyUpgrade(const QVariantList &items);
     Q_INVOKABLE void speak(const QString &text);
+
+    // Give up on the request that is open, without answering it: the page that has run out of
+    // patience says so this way, and the server reads a null reply as the player stepping back
+    // rather than as an answer (see ClientP::sendRequestGivenUp). Nothing happens when no request is
+    // in flight, so a page that calls this late is not an error.
+    Q_INVOKABLE void giveUpRequest();
 
     // The managed flag (Data::StateMaskTrust) of the human's own player -- the one piece of an
     // agent's state that is set from this side rather than only read. A managed player picks
