@@ -171,7 +171,7 @@ The wire protocol is JSON-based. Packets come in three kinds
 | `NotifyFromServerMask` | server → client | `Pong`, `Version` |
 | `NotifyFromAgentMask` | broadcast game state | `PlayerAdded`, `GameStart`, `RoundStart`, `Action`, `RoundOver`, `GameOver`, `Spoken` |
 | `NotifyToServerMask` | client → server | `PingServer`, `SignIn`, `Observe` |
-| `NotifyToAgentMask` | server → a specific agent | `Speak`, `Operate` |
+| `NotifyToAgentMask` | server → a specific agent | `Speak` |
 
 Transports: TCP (default port 6366), local sockets, and WebSocket (default
 port 6367). The [wire protocol](doc/protocol.md) page carries the contract

@@ -58,7 +58,6 @@ enum NotifyId : uint16_t
     NotifyUpgrade, // broadcast, object { string playerName: array { int } item }
     NotifyGameOver, // broadcast, array { string } winnerPlayerNames
     NotifySpoken, // broadcast, string playerName, string content
-    NotifyOperated, // TODO: for ob
 
     NotifyToServerMask = 0x4000,
     NotifyPingServer, // int64 epoch-ms timestamp
@@ -68,7 +67,6 @@ enum NotifyId : uint16_t
 
     NotifyToAgentMask = 0x8000,
     NotifySpeak, // string
-    NotifyOperate, // TODO: for ob
 };
 
 enum PacketType : uint8_t

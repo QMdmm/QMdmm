@@ -95,10 +95,9 @@ public:
     void defaultReplyAction();
     void defaultReplyUpgrade();
 
-    // player speech / operation: hand the wire value to the Agent (which then forwards it as the
-    // spoken / operated signal). The wire only strips the value; the controller logic lives on Agent.
+    // player speech: hand the wire value to the Agent (which then forwards it as the spoken
+    // signal). The wire only strips the value; the controller logic lives on Agent.
     void receiveSpeak(const QJsonValue &value);
-    void receiveOperate(const QJsonValue &value);
 
 signals:
     void sendPacket(QMdmmCore::Packet packet);
@@ -132,7 +131,6 @@ public slots: // NOLINT(readability-redundant-access-specifiers)
     void sendUpgradeNotified(const QHash<QString, QList<QMdmmCore::Data::UpgradeItem>> &upgrades);
     void sendGameOverNotified(const QStringList &playerNames);
     void sendSpeakNotified(const QString &playerName, const QString &content);
-    void sendOperateNotified(const QString &playerName, const QJsonValue &todo);
 
     void requestTimeout();
     void executeDefaultReply();

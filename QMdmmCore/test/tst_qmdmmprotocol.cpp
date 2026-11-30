@@ -70,13 +70,11 @@ const ProtocolIdFixture protocolIdFixtures[] = {
     {"NotifyId", "NotifyUpgrade", Protocol::TypeNotify, Protocol::RequestInvalid, Protocol::NotifyUpgrade},
     {"NotifyId", "NotifyGameOver", Protocol::TypeNotify, Protocol::RequestInvalid, Protocol::NotifyGameOver},
     {"NotifyId", "NotifySpoken", Protocol::TypeNotify, Protocol::RequestInvalid, Protocol::NotifySpoken},
-    {"NotifyId", "NotifyOperated", Protocol::TypeNotify, Protocol::RequestInvalid, Protocol::NotifyOperated},
     {"NotifyId", "NotifyPingServer", Protocol::TypeNotify, Protocol::RequestInvalid, Protocol::NotifyPingServer},
     {"NotifyId", "NotifySignIn", Protocol::TypeNotify, Protocol::RequestInvalid, Protocol::NotifySignIn},
     {"NotifyId", "NotifyObserve", Protocol::TypeNotify, Protocol::RequestInvalid, Protocol::NotifyObserve},
     {"NotifyId", "NotifyStateChange", Protocol::TypeNotify, Protocol::RequestInvalid, Protocol::NotifyStateChange},
     {"NotifyId", "NotifySpeak", Protocol::TypeNotify, Protocol::RequestInvalid, Protocol::NotifySpeak},
-    {"NotifyId", "NotifyOperate", Protocol::TypeNotify, Protocol::RequestInvalid, Protocol::NotifyOperate},
 
     {"PacketType", "TypeRequest", Protocol::TypeRequest, Protocol::RequestRockPaperScissors, Protocol::NotifyInvalid},
     {"PacketType", "TypeReply", Protocol::TypeReply, Protocol::RequestRockPaperScissors, Protocol::NotifyInvalid},

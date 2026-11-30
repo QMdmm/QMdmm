@@ -233,13 +233,6 @@ namespace v0 {
  */
 
 /**
- * @var Protocol::NotifyId Protocol::NotifyOperated
- * @brief A notify from agent of agent operated
- *
- * @todo OB functionality
- */
-
-/**
  * @var Protocol::NotifyId Protocol::NotifyToServerMask
  * @brief A mask of notify to server
  */
@@ -307,13 +300,6 @@ namespace v0 {
  * @brief A notify to agent of speaking
  *
  * Wire format: @c string (base64-encoded UTF-8 content).
- */
-
-/**
- * @var Protocol::NotifyId Protocol::NotifyOperate
- * @brief A notify to agent of operating
- *
- * @todo OB functionality
  */
 
 /**
@@ -566,13 +552,11 @@ bool isNotifyIdValid(int notifyId)
     case Protocol::NotifyUpgrade:
     case Protocol::NotifyGameOver:
     case Protocol::NotifySpoken:
-    case Protocol::NotifyOperated:
     case Protocol::NotifyPingServer:
     case Protocol::NotifySignIn:
     case Protocol::NotifyObserve:
     case Protocol::NotifyStateChange:
     case Protocol::NotifySpeak:
-    case Protocol::NotifyOperate:
         return true;
     default:
         return false;

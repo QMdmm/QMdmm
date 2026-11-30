@@ -110,7 +110,7 @@ runs for the players in a room, or at a client.
 - **To the server** -- sent by a client: signing in, declaring the state it holds for
   itself, observing, and the ping.
 - **To an agent** -- sent by a client to its own agent on the server side, which is how a
-  client speaks and, later, operates.
+  client speaks.
 
 ## Notify ids
 
@@ -133,13 +133,11 @@ runs for the players in a room, or at a client.
 | `NotifyUpgrade` | broadcast | `{playerName: [int]}` -- the items each player bought |
 | `NotifyGameOver` | broadcast | `[string]` -- the winning player names |
 | `NotifySpoken` | broadcast | `{"playerName": string, "content": string}` -- what an agent said |
-| `NotifyOperated` | broadcast | not defined yet |
 | `NotifyPingServer` | client to server | `int64` -- an epoch-milliseconds timestamp |
 | `NotifySignIn` | client to server | `{"playerName": string, "screenName": string, "agentState": int, "lastRoundEventSeq": int}` |
 | `NotifyObserve` | client to server | `{"observerName": string, "playerName": string}` -- not defined beyond this yet |
 | `NotifyStateChange` | client to server | `{"agentState": int}`, the state the client declares for its own player. The player is identified by the connection, so no name travels. A payload that is not an object, or whose `agentState` is not a number, is a protocol error, as is this notify from a connection that has not signed in |
 | `NotifySpeak` | client to agent | `string`, base64-encoded UTF-8 content -- keeps a frame on one line whatever was said |
-| `NotifyOperate` | client to agent | not defined yet |
 
 <!-- protocol-ids: end -->
 

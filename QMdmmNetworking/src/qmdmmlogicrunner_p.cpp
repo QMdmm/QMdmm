@@ -85,16 +85,6 @@ void LogicRunnerP::agentSpoken(const QString &content)
     }
 }
 
-void LogicRunnerP::agentOperated(const QJsonValue &value)
-{
-    Agent *operateAgent = qobject_cast<Agent *>(sender());
-    if (operateAgent == nullptr)
-        return;
-
-    foreach (Agent *agent, agents)
-        agent->notifyOperate(operateAgent->objectName(), value);
-}
-
 void LogicRunnerP::agentRockPaperScissorsReplied(QMdmmCore::Data::RockPaperScissors rps)
 {
     Agent *repliedAgent = qobject_cast<Agent *>(sender());

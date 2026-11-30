@@ -17,7 +17,6 @@ const QHash<QMdmmCore::Protocol::NotifyId, void (ServerConnectionP::*)(const QJs
 {
     static const QHash<QMdmmCore::Protocol::NotifyId, void (ServerConnectionP::*)(const QJsonValue &)> callbacks {
         std::make_pair(QMdmmCore::Protocol::NotifySpeak, &ServerConnectionP::receiveSpeak),
-        std::make_pair(QMdmmCore::Protocol::NotifyOperate, &ServerConnectionP::receiveOperate),
     };
     return callbacks;
 }
@@ -112,7 +111,6 @@ ServerConnectionP::ServerConnectionP(Agent *agent, const QMdmmCore::LogicConfigu
     connect(agent, &Agent::upgradeNotified, this, &ServerConnectionP::sendUpgradeNotified);
     connect(agent, &Agent::gameOverNotified, this, &ServerConnectionP::sendGameOverNotified);
     connect(agent, &Agent::speakNotified, this, &ServerConnectionP::sendSpeakNotified);
-    connect(agent, &Agent::operateNotified, this, &ServerConnectionP::sendOperateNotified);
 
     // Wire the Agent's request signals to this connection's encode-and-send slots. The Agent
     // forwards a requestXxx() call as the corresponding xxxRequested signal; this connection turns
@@ -452,7 +450,7 @@ void ServerConnectionP::packetReceived(const QMdmmCore::Packet &packet)
     heartbeatDeadline->start(heartbeatSilenceTimeout * 1000);
 
     if (packet.type() == QMdmmCore::Protocol::TypeNotify) {
-        // A notify addressed to the agent (speak / operate) is decoded and handed to the Agent.
+        // A notify addressed to the agent (speak) is decoded and handed to the Agent.
         if ((packet.notifyId() & QMdmmCore::Protocol::NotifyToAgentMask) != 0) {
             void (ServerConnectionP::*call)(const QJsonValue &) = notifyCallbacks().value(packet.notifyId(), nullptr);
             if (call != nullptr)
@@ -687,13 +685,6 @@ void ServerConnectionP::sendSpeakNotified(const QString &playerName, const QStri
     emit sendPacket(QMdmmCore::Packet(QMdmmCore::Protocol::NotifySpoken, ob));
 }
 
-void ServerConnectionP::sendOperateNotified(const QString &playerName, const QJsonValue &todo)
-{
-    Q_UNIMPLEMENTED();
-    Q_UNUSED(playerName);
-    Q_UNUSED(todo);
-}
-
 void ServerConnectionP::requestTimeout()
 {
     // A silent client is gone: setError() disconnects the socket, which walks the
@@ -735,12 +726,6 @@ void ServerConnectionP::receiveSpeak(const QJsonValue &value)
     // The value is the Base64-encoded content sent by Client::notifySpeak. The server forwards it
     // verbatim (it does not decode); the receiving client decodes it in ClientP::notifySpoken.
     agent->speak(value.toString());
-}
-
-// NOLINTNEXTLINE(readability-make-member-function-const)
-void ServerConnectionP::receiveOperate(const QJsonValue &value)
-{
-    agent->operate(value);
 }
 } // namespace p
 } // namespace QMdmmNetworking

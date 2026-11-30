@@ -89,12 +89,11 @@ Agent *LogicRunner::addAgent(Agent *agent)
         d->connections.insert(playerName, conn);
     }
 
-    // Connect the agent's logic-port signals to the room (identity change / speech / operation /
-    // replies). The operation port (ServerConnectionP / GUI / Bot) is wired by whoever created the
-    // agent, not here.
+    // Connect the agent's logic-port signals to the room (identity change / speech / replies). The
+    // operation port (ServerConnectionP / GUI / Bot) is wired by whoever created the agent, not
+    // here.
     connect(agent, &Agent::stateChanged, d, &p::LogicRunnerP::agentStateChanged);
     connect(agent, &Agent::spoken, d, &p::LogicRunnerP::agentSpoken);
-    connect(agent, &Agent::operated, d, &p::LogicRunnerP::agentOperated);
     connect(agent, &Agent::replyRockPaperScissors, d, &p::LogicRunnerP::agentRockPaperScissorsReplied);
     connect(agent, &Agent::replyActionOrder, d, &p::LogicRunnerP::agentActionOrderReplied);
     connect(agent, &Agent::replyAction, d, &p::LogicRunnerP::agentActionReplied);

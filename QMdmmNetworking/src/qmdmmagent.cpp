@@ -21,10 +21,10 @@ namespace v0 {
  * An Agent is the unified player abstraction with two ports:
  * - the logic side (@c LogicRunner on the server, @c Client on the client) drives the
  *   agent through the requestXxx / notifyXxx methods and listens to the replyXxx /
- *   spoken / operated signals;
+ *   spoken signals;
  * - the operation side listens to the xxxRequested / xxxNotified signals and answers by
  *   calling the bare-verb methods (rockPaperScissors / actionOrder / action / upgrade)
- *   and speak / operate.
+ *   and speak.
  *
  * Reply contract: the operation side must answer asynchronously (e.g. via
  * QTimer::singleShot or after an event-loop round-trip), never synchronously from
@@ -259,16 +259,6 @@ void Agent::notifySpeak(const QString &playerName, const QString &content)
     emit speakNotified(playerName, content, QPrivateSignal());
 }
 
-/**
- * @brief Notify the player that another player operated.
- * @param playerName the internal name of the operating player
- * @param todo the operation (semantics not yet defined)
- */
-void Agent::notifyOperate(const QString &playerName, const QJsonValue &todo)
-{
-    emit operateNotified(playerName, todo, QPrivateSignal());
-}
-
 // Controller interface -- requests (logic side -> operation side).
 
 /**
@@ -376,15 +366,6 @@ void Agent::speak(const QString &content)
 }
 
 /**
- * @brief The player performs an operation.
- * @param todo the operation data (semantics not yet defined)
- */
-void Agent::operate(const QJsonValue &todo)
-{
-    emit operated(todo, QPrivateSignal());
-}
-
-/**
  * @fn Agent::screenNameChanged(const QString &name, QPrivateSignal)
  * @brief notify signal for property @c screenName
  * @param name the new screen name
@@ -479,13 +460,6 @@ void Agent::operate(const QJsonValue &todo)
  */
 
 /**
- * @fn Agent::operateNotified(const QString &playerName, const QJsonValue &todo, QPrivateSignal)
- * @brief emitted when another player's operation is notified
- * @param playerName the operating player
- * @param todo the operation
- */
-
-/**
  * @fn Agent::rockPaperScissorsRequested(const QStringList &playerNames, int strivedOrder, QPrivateSignal)
  * @brief emitted when a Rock-Paper-Scissors choice is requested
  * @param playerNames the players involved in the Rock-Paper-Scissors
@@ -548,12 +522,6 @@ void Agent::operate(const QJsonValue &todo)
  * @fn Agent::spoken(const QString &content, QPrivateSignal)
  * @brief emitted when the player speaks
  * @param content the content of the message
- */
-
-/**
- * @fn Agent::operated(const QJsonValue &todo, QPrivateSignal)
- * @brief emitted when the player operates
- * @param todo the operation data
  */
 
 #ifndef DOXYGEN

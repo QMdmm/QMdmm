@@ -58,7 +58,6 @@ const QHash<QMdmmCore::Protocol::NotifyId, void (ClientP::*)(const QJsonValue &)
         std::make_pair(QMdmmCore::Protocol::NotifyUpgrade, &ClientP::notifyUpgrade),
         std::make_pair(QMdmmCore::Protocol::NotifyGameOver, &ClientP::notifyGameOver),
         std::make_pair(QMdmmCore::Protocol::NotifySpoken, &ClientP::notifySpoken),
-        std::make_pair(QMdmmCore::Protocol::NotifyOperated, &ClientP::notifyOperated),
     };
     return callbacks;
 }
@@ -130,18 +129,16 @@ void ClientP::initSelfAgent()
     agents.insert(q->objectName(), self);
     selfAgent = self;
 
-    // Wire the client's own agent's reply / speech / operation signals to the encode-and-send
-    // slots below. The operation side drives the Agent's bare-verb methods (rockPaperScissors /
-    // actionOrder / action / upgrade) and speak / operate / setManaged, which forward as the
-    // replyXxx / spoken / operated / stateChanged signals; this client turns them back into wire
-    // packets. Mirrors the server side, where ServerConnectionP wires the Agent's xxxRequested /
-    // xxxNotified signals.
+    // Wire the client's own agent's reply / speech signals to the encode-and-send slots below. The
+    // operation side drives the Agent's bare-verb methods (rockPaperScissors / actionOrder / action
+    // / upgrade) and speak / setManaged, which forward as the replyXxx / spoken / stateChanged
+    // signals; this client turns them back into wire packets. Mirrors the server side, where
+    // ServerConnectionP wires the Agent's xxxRequested / xxxNotified signals.
     connect(self, &Agent::replyRockPaperScissors, this, &ClientP::sendRockPaperScissorsReply);
     connect(self, &Agent::replyActionOrder, this, &ClientP::sendActionOrderReply);
     connect(self, &Agent::replyAction, this, &ClientP::sendActionReply);
     connect(self, &Agent::replyUpgrade, this, &ClientP::sendUpgradeReply);
     connect(self, &Agent::spoken, this, &ClientP::sendSpeak);
-    connect(self, &Agent::operated, this, &ClientP::sendOperate);
     connect(self, &Agent::requestGivenUp, this, &ClientP::sendRequestGivenUp);
     connect(self, &Agent::stateChanged, this, &ClientP::sendAgentStateChanged);
 
@@ -817,13 +814,6 @@ void ClientP::notifySpoken(const QJsonValue &value)
     onRet_.dismiss();
 }
 
-void ClientP::notifyOperated(const QJsonValue &value)
-{
-    ONERRPRINTJSON(value);
-    onRet_.dismiss();
-    Q_UNIMPLEMENTED();
-}
-
 // NOLINTNEXTLINE(readability-make-member-function-const)
 bool ClientP::applyAction(const QString &playerName, QMdmmCore::Data::Action action, const QString &toPlayer, int toPlace)
 {
@@ -946,16 +936,6 @@ void ClientP::sendSpeak(const QString &content)
     // This can make our request / response all in one line.
     if (socket != nullptr)
         emit socket->sendPacket(QMdmmCore::Packet(QMdmmCore::Protocol::NotifySpeak, QString::fromLatin1(content.toUtf8().toBase64())));
-}
-
-// NOLINTNEXTLINE(readability-make-member-function-const)
-void ClientP::sendOperate(const QJsonValue &todo)
-{
-    Q_UNIMPLEMENTED();
-    Q_UNUSED(todo);
-
-    if (socket != nullptr)
-        emit socket->sendPacket(QMdmmCore::Packet(QMdmmCore::Protocol::NotifyOperate, {}));
 }
 
 // NOLINTNEXTLINE(readability-make-member-function-const)

@@ -259,8 +259,8 @@ const QMdmmCore::Room *Client::room() const
  * The client pre-creates its own Agent on construction (symmetric to the server side where the
  * operation side creates the agent and hands it to LogicRunner). The operation side (GUI / Bot)
  * drives the controller interface through it: incoming requests arrive on its xxxRequested
- * signals, and replies / speech / operation are sent back by calling its bare-verb methods
- * (rockPaperScissors / actionOrder / action / upgrade) and speak / operate.
+ * signals, and replies / speech are sent back by calling its bare-verb methods
+ * (rockPaperScissors / actionOrder / action / upgrade) and speak.
  *
  * The returned pointer is the stable handle stored by initSelfAgent(), not a lookup by
  * objectName(). Renaming the client is forbidden (see the @c Client class doc); the stable

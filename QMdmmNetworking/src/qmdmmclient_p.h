@@ -112,7 +112,6 @@ public:
     void notifyUpgrade(const QJsonValue &value);
     void notifyGameOver(const QJsonValue &value);
     void notifySpoken(const QJsonValue &value);
-    void notifyOperated(const QJsonValue &value);
 
     bool applyAction(const QString &playerName, QMdmmCore::Data::Action action, const QString &toPlayer, int toPlace);
     bool applyUpgrade(const QHash<QString, QList<QMdmmCore::Data::UpgradeItem>> &upgrades);
@@ -132,17 +131,15 @@ public slots: // NOLINT(readability-redundant-access-specifiers)
     void heartbeatTimeout();
     void pongDeadlinePassed();
 
-    // encode + send the client's own agent's replies / speech / operation to the server. These
-    // slots listen to the Agent's replyXxx / spoken / operated signals (the operation side drives
-    // the Agent's bare-verb methods / speak / operate, which forward as these signals), and turn
-    // them back into wire packets. This mirrors ServerConnectionP's send*Requested / send*Notified
-    // slots on the server side.
+    // encode + send the client's own agent's replies / speech to the server. These slots listen to
+    // the Agent's replyXxx / spoken signals (the operation side drives the Agent's bare-verb
+    // methods / speak, which forward as these signals), and turn them back into wire packets. This
+    // mirrors ServerConnectionP's send*Requested / send*Notified slots on the server side.
     void sendRockPaperScissorsReply(QMdmmCore::Data::RockPaperScissors rps);
     void sendActionOrderReply(const QList<int> &order);
     void sendActionReply(QMdmmCore::Data::Action act, const QString &toPlayer, int toPlace);
     void sendUpgradeReply(const QList<QMdmmCore::Data::UpgradeItem> &items);
     void sendSpeak(const QString &content);
-    void sendOperate(const QJsonValue &todo);
     // The operation side gave up on the current request: stop tracking it and send a "give up"
     // reply that triggers the server's default reply logic. Mirrors Agent::giveUpRequest (formerly
     // requestTimeout, moved from Client in D-019).

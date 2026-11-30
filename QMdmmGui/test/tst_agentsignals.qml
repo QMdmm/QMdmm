@@ -10,7 +10,7 @@ import QtTest 1.2
 //
 // The check is a declaration by design: Qt does not expose a QObject's incoming connections, so
 // no test can ask the bridge what it connected. What it can ask is whether somebody made the
-// decision -- which is what `operateNotified` went without while it sat unconnected.
+// decision -- and a notification nobody decided about is the gap this reading exists to name.
 TestCase {
     function test_everyRequestAndNotificationHasADisposition() {
         // Both directions in one reading: a signal the table does not mention, and a row whose

@@ -75,7 +75,6 @@ public:
     void notifyUpgrade(const QHash<QString, QList<QMdmmCore::Data::UpgradeItem>> &upgrades);
     void notifyGameOver(const QStringList &playerNames);
     void notifySpeak(const QString &playerName, const QString &content);
-    void notifyOperate(const QString &playerName, const QJsonValue &todo);
 
     void requestRockPaperScissors(const QStringList &playerNames, int strivedOrder);
     void requestActionOrder(const QList<int> &remainedOrders, int maximumOrder, int selectionNum);
@@ -90,7 +89,6 @@ public:
     void giveUpRequest();
 
     void speak(const QString &content);
-    void operate(const QJsonValue &todo);
 
 signals:
     void screenNameChanged(const QString &, QPrivateSignal);
@@ -113,7 +111,6 @@ signals:
     void upgradeNotified(const QHash<QString, QList<QMdmmCore::Data::UpgradeItem>> &upgrades, QPrivateSignal);
     void gameOverNotified(const QStringList &playerNames, QPrivateSignal);
     void speakNotified(const QString &playerName, const QString &content, QPrivateSignal);
-    void operateNotified(const QString &playerName, const QJsonValue &todo, QPrivateSignal);
 
     void rockPaperScissorsRequested(const QStringList &playerNames, int strivedOrder, QPrivateSignal);
     void actionOrderRequested(const QList<int> &remainedOrders, int maximumOrder, int selectionNum, QPrivateSignal);
@@ -128,7 +125,6 @@ signals:
     void requestGivenUp(QPrivateSignal);
 
     void spoken(const QString &content, QPrivateSignal);
-    void operated(const QJsonValue &todo, QPrivateSignal);
 
 #ifndef DOXYGEN
 private:

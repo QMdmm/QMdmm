@@ -69,7 +69,6 @@ public slots: // NOLINT(readability-redundant-access-specifiers)
     // slots called from agent
     void agentStateChanged(const QMdmmCore::Data::AgentState &state);
     void agentSpoken(const QString &content);
-    void agentOperated(const QJsonValue &value);
     void agentRockPaperScissorsReplied(QMdmmCore::Data::RockPaperScissors rps);
     void agentActionOrderReplied(const QList<int> &order);
     void agentActionReplied(QMdmmCore::Data::Action act, const QString &toPlayer, int toPlace);

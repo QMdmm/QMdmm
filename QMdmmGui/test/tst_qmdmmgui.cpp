@@ -95,11 +95,6 @@ constexpr AgentSignalDisposition kAgentSignalDispositions[] = {
     {"speakNotified", Disposition::Consumed, ""},
     {"upgradeNotified", Disposition::Consumed, ""},
     {"upgradeRequested", Disposition::Consumed, ""},
-
-    // The one signal exempt for want of content rather than for want of a reader: its payload is the
-    // protocol's unfinished OB functionality, still a `@todo` (see Protocol::NotifyOperate), so
-    // there is no content to put on the screen yet.
-    {"operateNotified", Disposition::Exempt, "the payload is the protocol's unfinished OB functionality"},
 };
 
 // Reads the names off the meta object rather than off a list, so the table cannot quietly
