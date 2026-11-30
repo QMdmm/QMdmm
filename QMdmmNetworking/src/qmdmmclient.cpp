@@ -281,6 +281,35 @@ const Agent *Client::agent() const
 }
 
 /**
+ * @brief replay a recorded game into this client
+ * @param filePath the file the record of a game is kept in
+ * @return @c true if the whole record was replayed, @c false otherwise
+ *
+ * A record is enough to rebuild the game it holds: every line of the file is a packet, and each
+ * one is handed to the same handler a packet arriving over a connection reaches, so the room comes
+ * out as the game left it and the operation side sees the game's own notifications as they are
+ * replayed. No socket takes part -- the record is the whole of the game -- and no server is
+ * needed.
+ *
+ * A client that is connected cannot take one, and neither can a client that has already taken one:
+ * a connection and a record would be two games feeding the one room, and a second record would
+ * land on the room the first one built. Another record wants another client.
+ *
+ * The file is parsed whole before any of it is fed, so a record that turns out to be damaged
+ * leaves the room as it was instead of landing half a game in it. Requests are fed as well,
+ * although a replay answers none of them: only a notify moves state (see @c doc/protocol.md), and
+ * feeding the rest is what makes a record enough on its own. What a replay leaves out is the
+ * traffic of the connection rather than of the game -- this end's own replies, declarations,
+ * speech and pings, and the server's version notice and pongs: the answers carry no state, the
+ * declarations are already in the file as the broadcasts they produced, and a pong answers a ping
+ * no replay sends.
+ */
+bool Client::replay(const QString &filePath)
+{
+    return d->replay(filePath);
+}
+
+/**
  * @fn Client::socketConnectionLost(const QString &errorString, QPrivateSignal)
  * @brief emitted once when the connection drops and the client starts retrying internally
  * @param errorString the reason the connection dropped

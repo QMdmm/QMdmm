@@ -50,6 +50,10 @@ public:
     // operation side (GUI / Bot) always has an Agent to drive.
     void initSelfAgent();
 
+    // Build this client's room from a record of a game, feeding each packet in it to the handler
+    // the wire would have fed. Refused on a client that is connected or has already replayed one.
+    bool replay(const QString &filePath);
+
     Client *q;
     ClientConfiguration clientConfiguration;
     QPointer<Socket> socket;
@@ -185,6 +189,10 @@ private:
         Refused, // the writer turned a line down; the reason was reported once
     };
     RecordState recordState;
+
+    // Whether a record has been replayed into this client. A room holds one game at a time, and a
+    // second replay would be applied on top of the one already there rather than replace it.
+    bool replayed;
 };
 } // namespace p
 } // namespace QMdmmNetworking

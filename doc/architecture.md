@@ -63,7 +63,8 @@ which is what makes it unit-testable with no network involved.
   `LogicRunner` for the next room.
 - **`Client`** — the player-facing end. `connectToHost` + sign-in, then it
   exposes request signals and reply slots mirroring `Logic`, and keeps a local
-  `Room` mirror of the game state.
+  `Room` mirror of the game state. `replay` fills that mirror from a recorded
+  match instead, without a connection.
 - **`LogicRunner`** — one complete game. Owns a `Logic` (moved to a dedicated
   worker thread) and, per player, an `Agent` plus a `ServerConnection`.
 - **`Agent`** — the server's record of one player: name, screen name,

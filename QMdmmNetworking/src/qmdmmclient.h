@@ -76,6 +76,8 @@ public:
     [[nodiscard]] Agent *agent();
     [[nodiscard]] const Agent *agent() const;
 
+    bool replay(const QString &filePath);
+
 signals:
     void socketConnectionLost(const QString &errorString, QPrivateSignal);
 

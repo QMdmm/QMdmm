@@ -19,6 +19,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QMetaType>
 #include <QProcess>
@@ -26,6 +27,7 @@
 #include <QSet>
 #include <QTcpServer>
 #include <QTcpSocket>
+#include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
 #include <QUrl>
@@ -105,6 +107,7 @@ private slots:
     void sessionConfiguration_answersAsTheServerConfigurationDoes();
     void server_keepsOneFilePerConnection();
     void client_keepsItsOwnRecordOfTheGame();
+    void client_rebuildsTheGameFromTheNotifiesItRecorded();
 };
 
 // A room that is not full has not started a game yet: a dropped socket removes the player
@@ -3964,6 +3967,240 @@ void tst_QMdmmNetworking::client_keepsItsOwnRecordOfTheGame()
         QCOMPARE(down, downlink.size());
         QCOMPARE(up, uplink.size());
     }
+}
+
+// A record of a game is enough to rebuild it. The replays below feed one record's file into clients
+// that are not on the wire: as the file was written, with its requests and replies taken out, and
+// with a single notify missing. The replay of the file as written and the replay without the
+// requests have to end in the room the game left behind in the player whose view the record is --
+// which is the protocol's "only a notify moves state" (doc/protocol.md) held as a reading rather
+// than as a sentence, since the requests in the record are fed too and have to leave the room alone.
+// The replay with the notify missing has to end somewhere else, or the record would not be carrying
+// what it is supposed to.
+void tst_QMdmmNetworking::client_rebuildsTheGameFromTheNotifiesItRecorded()
+{
+    const QString directory = QMdmmCore::Global::runtimeDataDirectory() + u"/transcript/client"_s;
+    QSet<QString> before;
+    for (const QString &entry : QDir(directory).entryList(QDir::Files))
+        before.insert(entry);
+
+    // The same one-round game server_keepsOneFilePerConnection() and
+    // client_keepsItsOwnRecordOfTheGame() play: the knife has a single upgrade left in it,
+    // a kill gives exactly the one point that spends it, and the room is over as soon as the
+    // upgrade phase has been answered. What a replay has to rebuild does not depend on how long the
+    // game runs, so a game that ends in its first round is what keeps the case cheap.
+    LogicConfiguration conf = LogicConfiguration::defaults();
+    conf.setInitialMaxHp(1);
+    conf.setMaximumMaxHp(1);
+    conf.setInitialKnifeDamage(1);
+    conf.setMaximumKnifeDamage(2);
+    conf.setInitialHorseDamage(1);
+    conf.setMaximumHorseDamage(1);
+    conf.setPunishHpModifier(0); // no self-punish for slashing, so the killer survives its own round
+
+    ServerConfiguration serverConf = ServerConfiguration::defaults();
+    serverConf.setPlayerNumPerRoom(2);
+    serverConf.setTcpPort(16383);
+    serverConf.setLocalEnabled(false);
+    serverConf.setWebsocketEnabled(false);
+    serverConf.setRequestTimeout(60);
+
+    Server server(serverConf, conf);
+    QVERIFY(server.listen());
+
+    const QString host = u"qmdmm://localhost:16383"_s;
+
+    auto wireAnAutoPlayer = [&server](Client *player, Data::RockPaperScissors pick) {
+        Agent *agent = player->agent();
+        connect(agent, &Agent::rockPaperScissorsRequested, &server, [agent, pick]() { agent->rockPaperScissors(pick); });
+        connect(agent, &Agent::actionOrderRequested, &server, [agent](const QList<int> &remainedOrders, int, int selectionNum) {
+            QList<int> order;
+            for (int i = 0; i < selectionNum && i < remainedOrders.size(); ++i)
+                order << remainedOrders.at(i);
+            agent->actionOrder(order);
+        });
+        connect(agent, &Agent::upgradeRequested, &server, [player, agent](int remainingTimes) {
+            QList<Data::UpgradeItem> items;
+            Room *room = player->room();
+            Player *me = room != nullptr ? room->player(player->objectName()) : nullptr;
+            const int knifeLeft = me != nullptr ? me->upgradeKnifeRemainingTimes() : 0;
+            for (int i = 0; i < remainingTimes && i < knifeLeft; ++i)
+                items << Data::UpgradeKnife;
+            agent->upgrade(items);
+        });
+    };
+
+    auto *p1 = new Client(ClientConfiguration(), &server);
+    auto *p2 = new Client(ClientConfiguration(), &server);
+    wireAnAutoPlayer(p1, Data::Rock);
+    wireAnAutoPlayer(p2, Data::Scissors);
+
+    // p1 wins every rock-paper-scissors, so it is the only player who acts, and its round is the
+    // one the game ends on: buy a knife, walk to the city, walk to p2's place, slash it.
+    int step = 0;
+    connect(p1->agent(), &Agent::actionRequested, &server, [p1, p2, &step](int) {
+        switch (++step) {
+        case 1:
+            p1->agent()->action(Data::BuyKnife, {}, 0);
+            break;
+        case 2:
+            p1->agent()->action(Data::Move, {}, Data::Village);
+            break;
+        case 3:
+            p1->agent()->action(Data::Move, {}, p1->room()->player(p2->objectName())->place());
+            break;
+        case 4:
+            p1->agent()->action(Data::Slash, p2->objectName(), 0);
+            break;
+        default:
+            p1->agent()->action(Data::DoNothing, {}, 0);
+            break;
+        }
+    });
+    connect(p2->agent(), &Agent::actionRequested, &server, [p2](int) { p2->agent()->action(Data::DoNothing, {}, 0); });
+
+    bool over = false;
+    connect(p1->agent(), &Agent::gameOverNotified, &server, [&over](const QStringList &) { over = true; });
+
+    QVERIFY(p1->connectToHost(host, Data::StateOnline));
+    QVERIFY(p2->connectToHost(host, Data::StateOnline));
+
+    constexpr int roundFinishesWithinMs = 15000;
+    QTRY_VERIFY_WITH_TIMEOUT(over, roundFinishesWithinMs);
+
+    // The record of the view the replay is held to: p1 played the game whose room the replays have
+    // to end in, so its own record of it is the input.
+    const QString view = QString::fromLatin1(QUrl::toPercentEncoding(p1->objectName()));
+    QString recordName;
+    for (const QString &name : QDir(directory).entryList(QDir::Files)) {
+        if (!before.contains(name) && name.contains(view))
+            recordName = name;
+    }
+    QVERIFY2(!recordName.isEmpty(), "the game left no record of the view it is replayed from");
+
+    QList<QByteArray> lines;
+    {
+        QFile file(QDir(directory).absoluteFilePath(recordName));
+        QVERIFY2(file.open(QIODevice::ReadOnly), qPrintable(u"%1: %2"_s.arg(recordName, file.errorString())));
+        const QByteArray contents = file.readAll();
+        lines = contents.split('\n');
+        if (contents.endsWith('\n'))
+            lines.removeLast();
+    }
+    QVERIFY(!lines.isEmpty());
+
+    // The line the negative control rests on: the slash that takes the last hit point off p2. A
+    // record without it is a record of a game that went differently, which is exactly what the
+    // control has to be able to tell apart from one that did not.
+    qsizetype slashLine = -1;
+    for (qsizetype i = 0; i < lines.size(); ++i) {
+        const Packet packet = Packet::fromJson(lines.at(i));
+        if (packet.type() != Protocol::TypeNotify || packet.notifyId() != Protocol::NotifyAction)
+            continue;
+        if (packet.value().toObject().value(u"action"_s).toInt() == Data::Slash)
+            slashLine = i;
+    }
+    QVERIFY2(slashLine >= 0, "the record holds no slash, so there is nothing to take out of it");
+
+    QList<QByteArray> asWritten = lines;
+    QList<QByteArray> notifiesOnly;
+    QList<QByteArray> withoutTheSlash;
+    for (qsizetype i = 0; i < lines.size(); ++i) {
+        if (Packet::fromJson(lines.at(i)).type() == Protocol::TypeNotify)
+            notifiesOnly << lines.at(i);
+        if (i != slashLine)
+            withoutTheSlash << lines.at(i);
+    }
+    // Either cut has to have cut something, or the readings below would be one file compared with
+    // itself.
+    QVERIFY(notifiesOnly.size() < asWritten.size());
+    QCOMPARE(withoutTheSlash.size(), asWritten.size() - 1);
+
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    auto writeRecord = [](const QString &path, const QList<QByteArray> &chosen) {
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+            return false;
+        for (const QByteArray &line : chosen) {
+            if (file.write(line) != static_cast<qint64>(line.size()))
+                return false;
+            if (file.write("\n") != 1)
+                return false;
+        }
+        return true;
+    };
+    QVERIFY(writeRecord(dir.filePath(u"as-written.txt"_s), asWritten));
+    QVERIFY(writeRecord(dir.filePath(u"notifies-only.txt"_s), notifiesOnly));
+    QVERIFY(writeRecord(dir.filePath(u"without-the-slash.txt"_s), withoutTheSlash));
+
+    // What a room holds, as one value: the rules it plays by, each player's seat with everything
+    // the game moved, and the verdict those add up to. Read off the room rather than off the
+    // packets that built it. The seats are sorted by name, because the order a room hands its
+    // players out is the order they were added and that is not part of what the game came to.
+    auto mirrorOf = [](const Room *room) {
+        QStringList names = room->playerNames();
+        names.sort();
+
+        QJsonArray seats;
+        for (const QString &name : names) {
+            const Player *player = room->player(name);
+            QJsonObject seat;
+            seat.insert(u"playerName"_s, name);
+            seat.insert(u"hasKnife"_s, player->hasKnife());
+            seat.insert(u"hasHorse"_s, player->hasHorse());
+            seat.insert(u"hp"_s, player->hp());
+            seat.insert(u"place"_s, player->place());
+            seat.insert(u"initialPlace"_s, player->initialPlace());
+            seat.insert(u"knifeDamage"_s, player->knifeDamage());
+            seat.insert(u"horseDamage"_s, player->horseDamage());
+            seat.insert(u"maxHp"_s, player->maxHp());
+            seat.insert(u"upgradePoint"_s, player->upgradePoint());
+            seats.append(seat);
+        }
+
+        QStringList winners;
+        const bool gameOver = room->isGameOver(&winners);
+        winners.sort();
+
+        QJsonObject mirror;
+        mirror.insert(u"rules"_s, QJsonObject(room->logicConfiguration()));
+        mirror.insert(u"seats"_s, seats);
+        mirror.insert(u"gameOver"_s, gameOver);
+        mirror.insert(u"winners"_s, QJsonArray::fromStringList(winners));
+        return QJsonDocument(mirror).toJson(QJsonDocument::Compact);
+    };
+
+    const QByteArray asPlayed = mirrorOf(p1->room());
+
+    Client replayedAsWritten(ClientConfiguration {}, nullptr);
+    QVERIFY(replayedAsWritten.replay(dir.filePath(u"as-written.txt"_s)));
+    QCOMPARE(mirrorOf(replayedAsWritten.room()), asPlayed);
+
+    Client replayedNotifiesOnly(ClientConfiguration {}, nullptr);
+    QVERIFY(replayedNotifiesOnly.replay(dir.filePath(u"notifies-only.txt"_s)));
+    QCOMPARE(mirrorOf(replayedNotifiesOnly.room()), asPlayed);
+
+    // A record that has already been replayed is not replayed again into the same room, and a
+    // connected client takes none at all: either would build a second game on top of the first.
+    // Either refusal is asserted by the line it reports, so a guard that stopped saying why would
+    // fail here rather than pass quietly.
+    QTest::ignoreMessage(QtWarningMsg,
+                         QRegularExpression(u"ClientP::replay: %1 already holds a replayed game"_s.arg(QRegularExpression::escape(replayedNotifiesOnly.objectName()))));
+    QVERIFY(!replayedNotifiesOnly.replay(dir.filePath(u"as-written.txt"_s)));
+
+    Client connected(ClientConfiguration {}, nullptr);
+    QVERIFY(connected.connectToHost(host, Data::StateOnline));
+    QTest::ignoreMessage(QtWarningMsg,
+                         QRegularExpression(u"ClientP::replay: %1 is connected, so it cannot replay a record"_s.arg(QRegularExpression::escape(connected.objectName()))));
+    QVERIFY(!connected.replay(dir.filePath(u"as-written.txt"_s)));
+
+    // The negative control: the same record with the one line this game turns on taken out rebuilds
+    // a game that went differently, so the readings above are of the packets rather than of a room
+    // the replays would have left empty anyway.
+    Client replayedWithoutTheSlash(ClientConfiguration {}, nullptr);
+    QVERIFY(replayedWithoutTheSlash.replay(dir.filePath(u"without-the-slash.txt"_s)));
+    QVERIFY2(mirrorOf(replayedWithoutTheSlash.room()) != asPlayed, "a record without the slash rebuilt the game it was taken from");
 }
 
 namespace {

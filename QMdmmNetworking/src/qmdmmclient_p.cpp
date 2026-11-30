@@ -110,6 +110,7 @@ ClientP::ClientP(ClientConfiguration clientConfiguration, Client *q)
     , initialState(QMdmmCore::Data::StateOffline)
     , lastRoundEventSeq(0)
     , recordState(RecordState::Recording)
+    , replayed(false)
 {
     // The heartbeat interval is written in three places and this is the only one a change is made
     // in: the server drops a signed-in peer after three of these (heartbeatSilenceTimeout, 90
@@ -1088,6 +1089,91 @@ void ClientP::recordPacket(const QMdmmCore::Packet &packet)
         transcript->close();
         recordState = RecordState::Complete;
     }
+}
+
+bool ClientP::replay(const QString &filePath)
+{
+    // One room holds one game, and a record is fed into the same handlers the wire feeds: a client
+    // that is on the wire would end up with two games building its room, and a client that already
+    // holds a replayed one would have the second applied on top of the first.
+    if (socket != nullptr) {
+        qWarning().noquote() << u"ClientP::replay: "_s + q->objectName() + u" is connected, so it cannot replay a record"_s;
+        return false;
+    }
+    if (replayed) {
+        qWarning().noquote() << u"ClientP::replay: "_s + q->objectName() + u" already holds a replayed game"_s;
+        return false;
+    }
+
+    TranscriptReaderP record(filePath);
+    if (!record.errorString().isEmpty()) {
+        qWarning().noquote() << u"ClientP::replay: cannot read "_s + filePath + u": "_s + record.errorString();
+        return false;
+    }
+
+    // Parsed whole before any of it is fed: a file whose lines are not all packets has to leave
+    // the room as it was rather than land the lines ahead of the bad one in it.
+    QList<QMdmmCore::Packet> packets;
+    QByteArray line;
+    qsizetype lineNumber = 0;
+    while (record.nextLine(line)) {
+        ++lineNumber;
+        const QMdmmCore::Packet packet = QMdmmCore::Packet::fromJson(line);
+        QString errorString;
+        if (packet.hasError(&errorString)) {
+            qWarning().noquote() << u"ClientP::replay: line "_s + QString::number(lineNumber) + u" of "_s + filePath + u" is not a packet: "_s + errorString;
+            return false;
+        }
+        packets << packet;
+    }
+
+    replayed = true;
+
+    for (qsizetype index = 0; index < packets.size(); ++index) {
+        const QMdmmCore::Packet &packet = packets.at(index);
+
+        switch (packet.type()) {
+        case QMdmmCore::Protocol::TypeNotify: {
+            // Only the notifies the room broadcasts are the game. Everything else a record holds is
+            // the connection's own traffic: the version notice and the pong, which the server
+            // speaks for itself (a replay has no handshake to make, and a pong echoes the stamp of
+            // a ping it never sent -- reading it would put a round trip together out of the
+            // original client's clock and this one's), and this end's own declarations, speech and
+            // pings, which are up-link lines of the same file.
+            if ((packet.notifyId() & QMdmmCore::Protocol::NotifyFromAgentMask) == 0)
+                break;
+
+            void (ClientP::*call)(const QJsonValue &) = notifyCallbacks().value(packet.notifyId(), nullptr);
+            if (call == nullptr) {
+                qWarning().noquote() << u"ClientP::replay: line "_s + QString::number(index + 1) + u" of "_s + filePath + u" is a notify this client has no handler for"_s;
+                return false;
+            }
+            (this->*call)(packet.value());
+            break;
+        }
+        case QMdmmCore::Protocol::TypeRequest: {
+            // Fed, although a replay answers none of them: what a request carries is the server
+            // asking, and only a notify moves state (doc/protocol.md). A request handler that ever
+            // moved the room would leave a replay ending somewhere the game did not.
+            void (ClientP::*call)(const QJsonValue &) = requestCallbacks().value(packet.requestId(), nullptr);
+            if (call == nullptr) {
+                qWarning().noquote() << u"ClientP::replay: line "_s + QString::number(index + 1) + u" of "_s + filePath + u" is a request this client has no handler for"_s;
+                return false;
+            }
+            (this->*call)(packet.value());
+            break;
+        }
+        case QMdmmCore::Protocol::TypeReply:
+            // This end's own answers, the up-link lines of its record. The game they answered is
+            // in the file as the notify that came of it, and a reply moves no state.
+            break;
+        default:
+            qWarning().noquote() << u"ClientP::replay: line "_s + QString::number(index + 1) + u" of "_s + filePath + u" is neither a request, a reply nor a notify"_s;
+            return false;
+        }
+    }
+
+    return true;
 }
 
 // NOLINTNEXTLINE(readability-make-member-function-const)
