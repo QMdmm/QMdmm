@@ -35,6 +35,13 @@ endfunction()
 add_qmdmmnetworking_test(tst_qmdmmnetworking.cpp 120)
 # The configuration cases read up to 0.16 s and take the floor.
 add_qmdmmnetworking_test(tst_qmdmmserverconfiguration.cpp 60)
+# The transcript unit lives in src/ and is private to the module: a default build does not export
+# private symbols, so the suite compiles that source beside the case instead of linking against an
+# export it would not have. QMdmmBot and QMdmmGui hold their own src/ sources the same way. The
+# cases write into temporary directories and read them back, which takes the floor.
+add_qmdmmnetworking_test(tst_qmdmmtranscript.cpp 60)
+target_sources(tst_qmdmmnetworking_tst_qmdmmtranscript_cpp6 PRIVATE ../src/qmdmmtranscript_p.cpp)
+target_include_directories(tst_qmdmmnetworking_tst_qmdmmtranscript_cpp6 PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../src")
 
 if (Qt6_FOUND)
     add_executable(tst_qmdmm_smoke6 EXCLUDE_FROM_ALL tst_smoke_main.cpp)

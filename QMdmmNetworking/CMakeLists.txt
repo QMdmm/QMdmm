@@ -20,6 +20,7 @@ set(QMDMMNETWORKING_PRIVATE_HEADERS
     src/qmdmmlogicrunner_p.h
     src/qmdmmsocket_p.h
     src/qmdmmserverconnection_p.h
+    src/qmdmmtranscript_p.h
 )
 
 set(QMDMMNETWORKING_SOURCES
@@ -37,6 +38,7 @@ set(QMDMMNETWORKING_PRIVATE_SOURCES
     src/qmdmmserverconnection_p.cpp
     src/qmdmmserver_p.cpp
     src/qmdmmsocket_p.cpp
+    src/qmdmmtranscript_p.cpp
 )
 
 set(QMDMMNETWORKING_DOC_FILES ${QMDMMNETWORKING_HEADERS} ${QMDMMNETWORKING_SOURCES} PARENT_SCOPE)
