@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "qmdmmserverconnection_p.h"
+#include "qmdmmtranscript_p.h"
 
+#include <QMdmmCoreGlobal>
 #include <QMdmmProtocol>
 
+#include <QDateTime>
+#include <QDir>
 #include <QJsonArray>
 #include <QRandomGenerator>
 #include <QTimer>
+#include <QUrl>
 
 using namespace Qt::StringLiterals;
 
@@ -65,6 +70,33 @@ namespace {
 // the one a change is made in, and the other two have to follow it.
 constexpr int heartbeatSilenceTimeout = 90;
 
+// Where the record of this connection's game is kept, and what it is called.
+//
+// The directory is the runtime data one, beside the logs: a game's packets are data the run
+// produced, not something an operator configures. The name carries the instant the record began
+// and the name of the player whose view it is. The latter is what tells one player's record from
+// another's in the same directory, which the instant cannot do: they begin at the same moment.
+//
+// The record begins with the configuration the room hands this player on joining, not at the
+// game's start: the room sends that configuration to each player before it tells anyone the game
+// has begun, including the player whose arrival filled it. So the instant in the name is the one
+// the file's own first line was written at, not the one the room filled at.
+//
+// The player name is written percent-encoded. It comes from the peer, and a name that happened to
+// hold a path separator, or a character one platform forbids in a file name, would otherwise land
+// the file somewhere other than this directory or fail to open it at all; the encoding leaves no
+// name unrepresentable and maps no two names to the same file.
+QString transcriptFilePath(const QString &playerName)
+{
+    const QString directory = QMdmmCore::Global::runtimeDataDirectory() + u"/transcript"_s;
+    QDir().mkpath(directory);
+
+    const QString openedAt = QDateTime::currentDateTime().toString(u"yyyyMMdd-HHmmss-zzz"_s);
+    const QString view = QString::fromLatin1(QUrl::toPercentEncoding(playerName));
+
+    return directory + u'/' + openedAt + u'-' + view + u".txt"_s;
+}
+
 } // namespace
 
 ServerConnectionP::ServerConnectionP(Agent *agent, const QMdmmCore::LogicConfiguration &logicConfiguration, int requestTimeout, QObject *parent)
@@ -75,7 +107,14 @@ ServerConnectionP::ServerConnectionP(Agent *agent, const QMdmmCore::LogicConfigu
     , requestTimeoutEnabled(requestTimeout > 0)
     , requestTimer(new QTimer(this))
     , heartbeatDeadline(new QTimer(this))
+    , recordState(RecordState::Recording)
 {
+    // The record of the game this connection carries. Both directions are written from here: the
+    // down-link through this signal, which every packet the connection sends goes through, and the
+    // up-link through packetReceived. One place per direction is what makes the file complete
+    // without any other code having to know it exists.
+    connect(this, &ServerConnectionP::sendPacket, this, &ServerConnectionP::recordPacket);
+
     // The interval only matters when the timer is armed at all: at 0 it is never started, so the
     // value set here goes unused.
     requestTimer->setInterval((requestTimeout + requestTimeoutGracePeriod) * 1000);
@@ -443,6 +482,11 @@ void ServerConnectionP::packetReceived(const QMdmmCore::Packet &packet)
     if (socket == nullptr)
         return;
 
+    // Recorded before the packet is judged, the same way the deadline below is restarted before
+    // it: what the record holds is what the connection carried, including a packet that is about
+    // to get the peer dropped for it.
+    recordPacket(packet);
+
     // Whatever the packet is -- a ping the connection does not handle itself, a reply, a notify --
     // a packet is the peer proving it is still there, which is the whole of what the silence
     // deadline asks. It is restarted before the packet is judged, so a peer that sends something
@@ -683,6 +727,37 @@ void ServerConnectionP::sendSpeakNotified(const QString &playerName, const QStri
     ob.insert(u"playerName"_s, playerName);
     ob.insert(u"content"_s, content);
     emit sendPacket(QMdmmCore::Packet(QMdmmCore::Protocol::NotifySpoken, ob));
+}
+
+void ServerConnectionP::recordPacket(const QMdmmCore::Packet &packet)
+{
+    if (recordState != RecordState::Recording)
+        return;
+
+    // A packet this connection has no socket left to put on the wire never reaches the peer, so it
+    // is not part of the game this file is the record of. The receiving side cannot arrive here
+    // without a socket: its own caller has already turned away.
+    if (socket == nullptr)
+        return;
+
+    if (!transcript)
+        transcript = std::make_unique<TranscriptWriterP>(transcriptFilePath(agent->objectName()));
+
+    if (!transcript->append(packet.serialize())) {
+        // Nothing is retried after a refusal: a file that cannot be written is not a reason to stop
+        // playing, and the reason has been reported once here rather than once per packet.
+        recordState = RecordState::Refused;
+        qWarning().noquote() << u"the record of "_s + agent->objectName() + u" stops here: "_s + transcript->errorString();
+        return;
+    }
+
+    // The game over is the last thing the record holds, so the file is closed when that line is in
+    // it rather than when the connection goes away: the two are not the same moment, and a
+    // connection that outlives its game would otherwise leave a record that looks unfinished.
+    if (packet.type() == QMdmmCore::Protocol::TypeNotify && packet.notifyId() == QMdmmCore::Protocol::NotifyGameOver) {
+        transcript->close();
+        recordState = RecordState::Complete;
+    }
 }
 
 void ServerConnectionP::requestTimeout()

@@ -11,8 +11,13 @@
 #include <QPointer>
 #include <QTimer>
 
+#include <cstdint>
+#include <memory>
+
 namespace QMdmmNetworking {
 namespace p {
+
+class TranscriptWriterP;
 
 // The server-side plumbing for one connected player: the socket, the request timer, the silence
 // deadline, the current request state, the protocol dispatch tables, and the round-event log. It is
@@ -138,6 +143,30 @@ public slots: // NOLINT(readability-redundant-access-specifiers)
     // The heartbeat deadline ran out: the peer has sent nothing for as long as the deadline
     // allows, so it is not there any more and the connection records that and goes away.
     void peerWentSilent();
+
+private:
+    // Adds one packet to this player's record of the game: everything this connection sends and
+    // everything it receives, in the order it went over the wire, one packet to a line. The file
+    // is created by the first packet and closed once the game over has been written into it, after
+    // which the record takes nothing more, and it belongs to this connection alone -- the up-link
+    // lines in it are the ones this player sent, never another player's. A packet the connection
+    // could not put on the wire (no socket left to send it on) is not recorded, because it is not
+    // part of what the game did.
+    void recordPacket(const QMdmmCore::Packet &packet);
+
+    std::unique_ptr<TranscriptWriterP> transcript;
+
+    // How far the record has got. The writer answers for whether a line can be written; this is
+    // the connection's own answer to whether the line still belongs to the game, which the writer
+    // cannot give: it reopens the file on the next append, so a packet that arrived while the
+    // session was being torn down would be put into a record that already ended.
+    enum class RecordState : uint8_t
+    {
+        Recording, // the game is going on and its packets are the record
+        Complete, // the game over is in the file and the file is closed
+        Refused, // the writer turned a line down; the reason was reported once
+    };
+    RecordState recordState;
 };
 } // namespace p
 } // namespace QMdmmNetworking

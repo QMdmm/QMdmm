@@ -4,6 +4,7 @@
 
 #include <QMdmmAgent>
 #include <QMdmmClient>
+#include <QMdmmCoreGlobal>
 #include <QMdmmData>
 #include <QMdmmLogicConfiguration>
 #include <QMdmmLogicRunner>
@@ -14,16 +15,20 @@
 #include <QMdmmSessionConfiguration>
 #include <QMdmmSocket>
 
+#include <QDir>
 #include <QElapsedTimer>
+#include <QFile>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QMetaType>
 #include <QProcess>
 #include <QRegularExpression>
+#include <QSet>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTest>
 #include <QTimer>
+#include <QUrl>
 #include <QVariant>
 #include <QWebSocket>
 
@@ -98,6 +103,7 @@ private slots:
     void server_survivesTheCorpusInItsOwnProcess();
     void sessionConfiguration_answersAsTheServerConfigurationDoes_data();
     void sessionConfiguration_answersAsTheServerConfigurationDoes();
+    void server_keepsOneFilePerConnection();
 };
 
 // A room that is not full has not started a game yet: a dropped socket removes the player
@@ -3508,6 +3514,235 @@ void tst_QMdmmNetworking::sessionConfiguration_answersAsTheServerConfigurationDo
     QCOMPARE(session.requestTimeout(), server.requestTimeout());
     QCOMPARE(session.signInTimeout(), server.signInTimeout());
     QCOMPARE(session.playerNumPerRoom(), server.playerNumPerRoom());
+}
+
+// The record of a game is one file per connection, under the runtime data directory: every packet
+// that connection put on the wire and every packet it took off it, one to a line, in the order they
+// happened. What this case holds is that such a file is the whole of that player's view and nothing
+// else -- the up-link lines in it are the ones that player sent, never another player's, which is
+// what makes two files two views rather than two copies of the same game.
+//
+// The readings it is held against are taken from the client's own socket: the packets that went out
+// of it and the packets that came into it, in order, each kept as the bytes it serialized to. That
+// is the same stream the server writes, read from the other end, and it cannot be produced by the
+// recorder.
+//
+// The record does not begin with the connection but with the first packet a player is handed: the
+// version notice and the sign-in that answers it are the two ends talking before there is a player,
+// so both are outside the file. The reading starts at the same place -- the packet the file's first
+// line holds -- and skips whatever the client had sent by then.
+void tst_QMdmmNetworking::server_keepsOneFilePerConnection()
+{
+    const QString directory = QMdmmCore::Global::runtimeDataDirectory() + u"/transcript"_s;
+    auto recordsIn = [](const QString &path) {
+        QSet<QString> names;
+        const QStringList entries = QDir(path).entryList(QDir::Files);
+        for (const QString &entry : entries)
+            names.insert(entry);
+        return names;
+    };
+    const QSet<QString> before = recordsIn(directory);
+
+    // A game that is over after one round. The knife has a single upgrade left in it, and the horse's
+    // damage and the hit points are at their maximum already, so the one kill this round can produce
+    // gives the killer exactly one point to spend, and spending it leaves that player with nothing
+    // left to upgrade: the room is over as soon as the upgrade phase has been answered. A game that
+    // ends in its first round is what keeps the case cheap -- what the record has to hold does not
+    // depend on how long the game runs.
+    LogicConfiguration conf = LogicConfiguration::defaults();
+    conf.setInitialMaxHp(1);
+    conf.setMaximumMaxHp(1);
+    conf.setInitialKnifeDamage(1);
+    conf.setMaximumKnifeDamage(2);
+    conf.setInitialHorseDamage(1);
+    conf.setMaximumHorseDamage(1);
+    conf.setPunishHpModifier(0); // no self-punish for slashing, so the killer survives its own round
+
+    ServerConfiguration serverConf = ServerConfiguration::defaults();
+    serverConf.setPlayerNumPerRoom(2);
+    serverConf.setTcpPort(16383);
+    serverConf.setLocalEnabled(false);
+    serverConf.setWebsocketEnabled(false);
+    serverConf.setRequestTimeout(60);
+
+    Server server(serverConf, conf);
+    QVERIFY(server.listen());
+
+    const QString host = u"qmdmm://localhost:16383"_s;
+
+    // Each player answers the requests that are not its move, so the round runs to its end
+    // unattended. The two picks differ: the same pick on both sides is a tie, and a round of ties is
+    // a round that never gets anywhere.
+    auto wireAnAutoPlayer = [&server](Client *player, Data::RockPaperScissors pick) {
+        Agent *agent = player->agent();
+        connect(agent, &Agent::rockPaperScissorsRequested, &server, [agent, pick]() { agent->rockPaperScissors(pick); });
+        connect(agent, &Agent::actionOrderRequested, &server, [agent](const QList<int> &remainedOrders, int, int selectionNum) {
+            QList<int> order;
+            for (int i = 0; i < selectionNum && i < remainedOrders.size(); ++i)
+                order << remainedOrders.at(i);
+            agent->actionOrder(order);
+        });
+        // The upgrade point goes into the knife, which is the only stat this game leaves room in.
+        // The reply is what the room mirror says is feasible rather than an empty one: the server's
+        // fallback would have to spend the point somewhere, and there is nowhere left.
+        connect(agent, &Agent::upgradeRequested, &server, [player, agent](int remainingTimes) {
+            QList<Data::UpgradeItem> items;
+            Room *room = player->room();
+            Player *me = room != nullptr ? room->player(player->objectName()) : nullptr;
+            const int knifeLeft = me != nullptr ? me->upgradeKnifeRemainingTimes() : 0;
+            for (int i = 0; i < remainingTimes && i < knifeLeft; ++i)
+                items << Data::UpgradeKnife;
+            agent->upgrade(items);
+        });
+    };
+
+    // What one client's socket did, in the order it did it: true for a packet that came into it,
+    // false for one that went out of it.
+    struct Exchange
+    {
+        bool received;
+        QByteArray bytes;
+    };
+    QHash<Client *, QList<Exchange>> exchanges;
+
+    // The socket is made by connectToHost and lives as long as the connection, so this is asked for
+    // right after the client has been told to connect -- before anything can have gone over it.
+    auto watch = [&exchanges, &server](Client *player) {
+        Socket *socket = player->findChild<Socket *>();
+        connect(socket, &Socket::sendPacket, &server, [&exchanges, player](const Packet &packet) { exchanges[player].append({false, packet.serialize()}); });
+        connect(socket, &Socket::packetReceived, &server, [&exchanges, player](const Packet &packet) { exchanges[player].append({true, packet.serialize()}); });
+        return socket;
+    };
+
+    auto *p1 = new Client(ClientConfiguration(), &server);
+    auto *p2 = new Client(ClientConfiguration(), &server);
+    wireAnAutoPlayer(p1, Data::Rock);
+    wireAnAutoPlayer(p2, Data::Scissors);
+
+    // p1 wins every rock-paper-scissors (Rock against Scissors), so it is the only player who acts,
+    // and its round is the one the game ends on: buy a knife, walk to the city, walk to p2's place,
+    // slash it. p2 is left with a single hit point and never moves.
+    int step = 0;
+    connect(p1->agent(), &Agent::actionRequested, &server, [p1, p2, &step](int) {
+        switch (++step) {
+        case 1:
+            p1->agent()->action(Data::BuyKnife, {}, 0);
+            break;
+        case 2:
+            p1->agent()->action(Data::Move, {}, Data::Village);
+            break;
+        case 3:
+            p1->agent()->action(Data::Move, {}, p1->room()->player(p2->objectName())->place());
+            break;
+        case 4:
+            p1->agent()->action(Data::Slash, p2->objectName(), 0);
+            break;
+        default:
+            p1->agent()->action(Data::DoNothing, {}, 0);
+            break;
+        }
+    });
+    connect(p2->agent(), &Agent::actionRequested, &server, [p2](int) { p2->agent()->action(Data::DoNothing, {}, 0); });
+
+    bool over = false;
+    connect(p1->agent(), &Agent::gameOverNotified, &server, [&over](const QStringList &) { over = true; });
+
+    QVERIFY(p1->connectToHost(host, Data::StateOnline));
+    QVERIFY(watch(p1) != nullptr);
+    QVERIFY(p2->connectToHost(host, Data::StateOnline));
+    QVERIFY(watch(p2) != nullptr);
+
+    // The bound on the whole round, both players answering from this process's event loop. A local
+    // run deals the round in a fraction of a second; the same round on a CI runner is the estimate
+    // of several times that, and 15 s is what the cases around this one give the same wait.
+    constexpr int roundFinishesWithinMs = 15000;
+    QTRY_VERIFY_WITH_TIMEOUT(over, roundFinishesWithinMs);
+
+    // Read once, here: the game is over and the server has closed both files, so neither is going
+    // to grow while it is being read.
+    QSet<QString> written;
+    for (const QString &name : recordsIn(directory)) {
+        if (!before.contains(name))
+            written.insert(name);
+    }
+
+    // One record per connection and none for the room: what the server keeps is each player's own
+    // view, not a room-wide copy of the game beside them.
+    QCOMPARE(written.size(), 2);
+
+    const QList<Client *> players {p1, p2};
+    for (Client *player : players) {
+        const QString playerName = player->objectName();
+        // The record is named for the player it is a view of, in the encoded form a file name can
+        // hold: the names this suite hands out carry characters a path cannot.
+        const QString view = QString::fromLatin1(QUrl::toPercentEncoding(playerName));
+        QString name;
+        for (const QString &candidate : written) {
+            if (candidate.contains(view))
+                name = candidate;
+        }
+        QVERIFY2(!name.isEmpty(), qPrintable(u"no record is named for %1 among %2"_s.arg(playerName, written.values().join(u", "_s))));
+
+        QList<QByteArray> lines;
+        {
+            QFile file(QDir(directory).absoluteFilePath(name));
+            QVERIFY2(file.open(QIODevice::ReadOnly), qPrintable(u"%1: %2"_s.arg(name, file.errorString())));
+            const QByteArray contents = file.readAll();
+            lines = contents.split('\n');
+            if (contents.endsWith('\n'))
+                lines.removeLast();
+        }
+        QVERIFY(!lines.isEmpty());
+
+        // Every line is a packet, and the last one is the game over: the file is closed when that
+        // line goes in, not when the connection ends.
+        for (const QByteArray &line : lines) {
+            QString errorString;
+            QVERIFY2(!Packet::fromJson(line).hasError(&errorString), qPrintable(u"%1: %2"_s.arg(name, errorString)));
+        }
+        const Packet last = Packet::fromJson(lines.last());
+        QCOMPARE(last.type(), Protocol::TypeNotify);
+        QCOMPARE(last.notifyId(), Protocol::NotifyGameOver);
+
+        // Where the record begins, in this client's own account of the connection.
+        const QList<Exchange> exchange = exchanges.value(player);
+        qsizetype start = -1;
+        for (qsizetype i = 0; i < exchange.size(); ++i) {
+            if (exchange.at(i).received && exchange.at(i).bytes == lines.first()) {
+                start = i;
+                break;
+            }
+        }
+        QVERIFY2(start >= 0, qPrintable(u"the first line of %1 is not a packet this client received"_s.arg(name)));
+
+        // From there on, the two streams of this one connection, each in its own order.
+        QList<QByteArray> downlink;
+        QList<QByteArray> uplink;
+        for (qsizetype i = start; i < exchange.size(); ++i) {
+            if (exchange.at(i).received)
+                downlink << exchange.at(i).bytes;
+            else
+                uplink << exchange.at(i).bytes;
+        }
+
+        // Read back the way it was written: each line is the next packet that came in or the next
+        // one that went out. A line that is neither is one that belongs to another connection or
+        // one that never went over the wire at all, and it is named here with the line it is on.
+        qsizetype down = 0;
+        qsizetype up = 0;
+        for (qsizetype i = 0; i < lines.size(); ++i) {
+            if (up < uplink.size() && lines.at(i) == uplink.at(up)) {
+                ++up;
+                continue;
+            }
+            QVERIFY2(down < downlink.size() && lines.at(i) == downlink.at(down), qPrintable(u"%1: line %2 is not the next packet of either direction"_s.arg(name).arg(i + 1)));
+            ++down;
+        }
+
+        QCOMPARE(lines.size(), downlink.size() + uplink.size());
+        QCOMPARE(down, downlink.size());
+        QCOMPARE(up, uplink.size());
+    }
 }
 
 namespace {
