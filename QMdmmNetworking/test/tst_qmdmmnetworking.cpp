@@ -104,6 +104,7 @@ private slots:
     void sessionConfiguration_answersAsTheServerConfigurationDoes_data();
     void sessionConfiguration_answersAsTheServerConfigurationDoes();
     void server_keepsOneFilePerConnection();
+    void client_keepsItsOwnRecordOfTheGame();
 };
 
 // A room that is not full has not started a game yet: a dropped socket removes the player
@@ -3728,6 +3729,226 @@ void tst_QMdmmNetworking::server_keepsOneFilePerConnection()
         // Read back the way it was written: each line is the next packet that came in or the next
         // one that went out. A line that is neither is one that belongs to another connection or
         // one that never went over the wire at all, and it is named here with the line it is on.
+        qsizetype down = 0;
+        qsizetype up = 0;
+        for (qsizetype i = 0; i < lines.size(); ++i) {
+            if (up < uplink.size() && lines.at(i) == uplink.at(up)) {
+                ++up;
+                continue;
+            }
+            QVERIFY2(down < downlink.size() && lines.at(i) == downlink.at(down), qPrintable(u"%1: line %2 is not the next packet of either direction"_s.arg(name).arg(i + 1)));
+            ++down;
+        }
+
+        QCOMPARE(lines.size(), downlink.size() + uplink.size());
+        QCOMPARE(down, downlink.size());
+        QCOMPARE(up, uplink.size());
+    }
+}
+
+// The record a client keeps of the game it played: its own account of the game, in a file of its
+// own, one packet to a line -- everything the server sent it and everything it sent back, in the
+// order they went over the wire. It is the same stream the server keeps of this player's view, read
+// from the other end, and it is what a machine that ran only the client can show of a game.
+//
+// The reading it is held against is the client's own socket, in both directions, kept as the bytes
+// each packet serialized to. That reading covers the handshake as well, and the record does not:
+// the file begins at the configuration the room hands the player on joining, which is where the
+// game begins. So the walk below starts at the packet the file's first line holds, and the count
+// that closes it is what shows the handshake is not in the file.
+//
+// The two ends of one game can be running on one machine, so the client keeps its records in a
+// directory of their own inside the transcript one. That is held here as well: the server keeps its
+// record of the same game in the directory above, and both ends' files are there at the end.
+void tst_QMdmmNetworking::client_keepsItsOwnRecordOfTheGame()
+{
+    const QString directory = QMdmmCore::Global::runtimeDataDirectory() + u"/transcript/client"_s;
+    const QString serverDirectory = QMdmmCore::Global::runtimeDataDirectory() + u"/transcript"_s;
+    auto recordsIn = [](const QString &path) {
+        QSet<QString> names;
+        const QStringList entries = QDir(path).entryList(QDir::Files);
+        for (const QString &entry : entries)
+            names.insert(entry);
+        return names;
+    };
+    const QSet<QString> before = recordsIn(directory);
+    const QSet<QString> serverBefore = recordsIn(serverDirectory);
+
+    // The same one-round game the server-side case plays: the knife has a single upgrade left in
+    // it, a kill gives exactly the one point that spends it, and the room is over as soon as the
+    // upgrade phase has been answered. What the client has to record does not depend on how long
+    // the game runs, so a game that ends in its first round is what keeps the case cheap.
+    LogicConfiguration conf = LogicConfiguration::defaults();
+    conf.setInitialMaxHp(1);
+    conf.setMaximumMaxHp(1);
+    conf.setInitialKnifeDamage(1);
+    conf.setMaximumKnifeDamage(2);
+    conf.setInitialHorseDamage(1);
+    conf.setMaximumHorseDamage(1);
+    conf.setPunishHpModifier(0); // no self-punish for slashing, so the killer survives its own round
+
+    ServerConfiguration serverConf = ServerConfiguration::defaults();
+    serverConf.setPlayerNumPerRoom(2);
+    serverConf.setTcpPort(16383);
+    serverConf.setLocalEnabled(false);
+    serverConf.setWebsocketEnabled(false);
+    serverConf.setRequestTimeout(60);
+
+    Server server(serverConf, conf);
+    QVERIFY(server.listen());
+
+    const QString host = u"qmdmm://localhost:16383"_s;
+
+    auto wireAnAutoPlayer = [&server](Client *player, Data::RockPaperScissors pick) {
+        Agent *agent = player->agent();
+        connect(agent, &Agent::rockPaperScissorsRequested, &server, [agent, pick]() { agent->rockPaperScissors(pick); });
+        connect(agent, &Agent::actionOrderRequested, &server, [agent](const QList<int> &remainedOrders, int, int selectionNum) {
+            QList<int> order;
+            for (int i = 0; i < selectionNum && i < remainedOrders.size(); ++i)
+                order << remainedOrders.at(i);
+            agent->actionOrder(order);
+        });
+        connect(agent, &Agent::upgradeRequested, &server, [player, agent](int remainingTimes) {
+            QList<Data::UpgradeItem> items;
+            Room *room = player->room();
+            Player *me = room != nullptr ? room->player(player->objectName()) : nullptr;
+            const int knifeLeft = me != nullptr ? me->upgradeKnifeRemainingTimes() : 0;
+            for (int i = 0; i < remainingTimes && i < knifeLeft; ++i)
+                items << Data::UpgradeKnife;
+            agent->upgrade(items);
+        });
+    };
+
+    // What one client's socket did, in the order it did it: true for a packet that came into it,
+    // false for one that went out of it.
+    struct Exchange
+    {
+        bool received;
+        QByteArray bytes;
+    };
+    QHash<Client *, QList<Exchange>> exchanges;
+
+    auto watch = [&exchanges, &server](Client *player) {
+        Socket *socket = player->findChild<Socket *>();
+        connect(socket, &Socket::sendPacket, &server, [&exchanges, player](const Packet &packet) { exchanges[player].append({false, packet.serialize()}); });
+        connect(socket, &Socket::packetReceived, &server, [&exchanges, player](const Packet &packet) { exchanges[player].append({true, packet.serialize()}); });
+        return socket;
+    };
+
+    auto *p1 = new Client(ClientConfiguration(), &server);
+    auto *p2 = new Client(ClientConfiguration(), &server);
+    wireAnAutoPlayer(p1, Data::Rock);
+    wireAnAutoPlayer(p2, Data::Scissors);
+
+    int step = 0;
+    connect(p1->agent(), &Agent::actionRequested, &server, [p1, p2, &step](int) {
+        switch (++step) {
+        case 1:
+            p1->agent()->action(Data::BuyKnife, {}, 0);
+            break;
+        case 2:
+            p1->agent()->action(Data::Move, {}, Data::Village);
+            break;
+        case 3:
+            p1->agent()->action(Data::Move, {}, p1->room()->player(p2->objectName())->place());
+            break;
+        case 4:
+            p1->agent()->action(Data::Slash, p2->objectName(), 0);
+            break;
+        default:
+            p1->agent()->action(Data::DoNothing, {}, 0);
+            break;
+        }
+    });
+    connect(p2->agent(), &Agent::actionRequested, &server, [p2](int) { p2->agent()->action(Data::DoNothing, {}, 0); });
+
+    bool over = false;
+    connect(p1->agent(), &Agent::gameOverNotified, &server, [&over](const QStringList &) { over = true; });
+
+    QVERIFY(p1->connectToHost(host, Data::StateOnline));
+    QVERIFY(watch(p1) != nullptr);
+    QVERIFY(p2->connectToHost(host, Data::StateOnline));
+    QVERIFY(watch(p2) != nullptr);
+
+    constexpr int roundFinishesWithinMs = 15000;
+    QTRY_VERIFY_WITH_TIMEOUT(over, roundFinishesWithinMs);
+
+    QSet<QString> written;
+    for (const QString &name : recordsIn(directory)) {
+        if (!before.contains(name))
+            written.insert(name);
+    }
+
+    // One record per client -- a player's own view, so the players here leave a file each. The
+    // server kept its own record of the same game in the directory above -- both ends wrote their
+    // own -- and the names the two ends build are the same shape, so the same name can come out on
+    // both sides: that is why the client's records are not in the directory the server's are.
+    QCOMPARE(written.size(), 2);
+    QSet<QString> serverWritten;
+    for (const QString &name : recordsIn(serverDirectory)) {
+        if (!serverBefore.contains(name))
+            serverWritten.insert(name);
+    }
+    QCOMPARE(serverWritten.size(), 2);
+
+    const QList<Client *> players {p1, p2};
+    for (Client *player : players) {
+        const QString playerName = player->objectName();
+        const QString view = QString::fromLatin1(QUrl::toPercentEncoding(playerName));
+        QString name;
+        for (const QString &candidate : written) {
+            if (candidate.contains(view))
+                name = candidate;
+        }
+        QVERIFY2(!name.isEmpty(), qPrintable(u"no record is named for %1 among %2"_s.arg(playerName, written.values().join(u", "_s))));
+
+        QList<QByteArray> lines;
+        {
+            QFile file(QDir(directory).absoluteFilePath(name));
+            QVERIFY2(file.open(QIODevice::ReadOnly), qPrintable(u"%1: %2"_s.arg(name, file.errorString())));
+            const QByteArray contents = file.readAll();
+            lines = contents.split('\n');
+            if (contents.endsWith('\n'))
+                lines.removeLast();
+        }
+        QVERIFY(!lines.isEmpty());
+
+        for (const QByteArray &line : lines) {
+            QString errorString;
+            QVERIFY2(!Packet::fromJson(line).hasError(&errorString), qPrintable(u"%1: %2"_s.arg(name, errorString)));
+        }
+
+        // The game begins where the room hands the player its configuration, and that is the file's
+        // first line; the last one is the game over.
+        const Packet first = Packet::fromJson(lines.first());
+        QCOMPARE(first.type(), Protocol::TypeNotify);
+        QCOMPARE(first.notifyId(), Protocol::NotifyConfiguration);
+        const Packet last = Packet::fromJson(lines.last());
+        QCOMPARE(last.type(), Protocol::TypeNotify);
+        QCOMPARE(last.notifyId(), Protocol::NotifyGameOver);
+
+        // Where the record begins, in this client's own account of the connection.
+        const QList<Exchange> exchange = exchanges.value(player);
+        qsizetype start = -1;
+        for (qsizetype i = 0; i < exchange.size(); ++i) {
+            if (exchange.at(i).received && exchange.at(i).bytes == lines.first()) {
+                start = i;
+                break;
+            }
+        }
+        QVERIFY2(start >= 0, qPrintable(u"the first line of %1 is not a packet this client received"_s.arg(name)));
+        // The handshake came first and is not in the file: there is something to leave out.
+        QVERIFY(start > 0);
+
+        QList<QByteArray> downlink;
+        QList<QByteArray> uplink;
+        for (qsizetype i = start; i < exchange.size(); ++i) {
+            if (exchange.at(i).received)
+                downlink << exchange.at(i).bytes;
+            else
+                uplink << exchange.at(i).bytes;
+        }
+
         qsizetype down = 0;
         qsizetype up = 0;
         for (qsizetype i = 0; i < lines.size(); ++i) {

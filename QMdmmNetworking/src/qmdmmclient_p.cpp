@@ -2,13 +2,18 @@
 
 #include "qmdmmclient_p.h"
 #include "qmdmmclient.h"
+#include "qmdmmtranscript_p.h"
 
+#include <QMdmmCoreGlobal>
 #include <QMdmmLogicConfiguration>
 #include <QMdmmPlayer>
 
+#include <QDateTime>
+#include <QDir>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QScopeGuard>
+#include <QUrl>
 
 #include <algorithm>
 
@@ -24,6 +29,30 @@ namespace {
 constexpr int ReconnectBaseIntervalMs = 500;
 constexpr int ReconnectMaxIntervalMs = 8000;
 constexpr int MaxReconnectAttempts = 5;
+
+// Where this end's record of a game is kept, and what it is called.
+//
+// The directory is the runtime data one, beside the logs, under a directory of its own inside the
+// transcript directory the server writes to: the point of a record kept on this side is that it is
+// this end's account of the game, and the two ends of a game played on one machine would otherwise
+// be writing into the same directory. A shared file name there would be worse than clutter -- the
+// writer appends rather than truncates, so whichever end opened the file second would go on
+// writing into the record the other one had begun.
+//
+// The name has the shape the server's has: the instant the record began, and the player whose view
+// it is. The latter is percent-encoded, because it comes from the wire and a name holding a path
+// separator, or a character one platform forbids in a file name, would otherwise land the file
+// outside this directory or fail to open it at all.
+QString transcriptFilePath(const QString &viewerName)
+{
+    const QString directory = QMdmmCore::Global::runtimeDataDirectory() + u"/transcript/client"_s;
+    QDir().mkpath(directory);
+
+    const QString openedAt = QDateTime::currentDateTime().toString(u"yyyyMMdd-HHmmss-zzz"_s);
+    const QString view = QString::fromLatin1(QUrl::toPercentEncoding(viewerName));
+
+    return directory + u'/' + openedAt + u'-' + view + u".txt"_s;
+}
 } // namespace
 
 const QHash<QMdmmCore::Protocol::RequestId, void (ClientP::*)(const QJsonValue &)> &ClientP::requestCallbacks()
@@ -80,6 +109,7 @@ ClientP::ClientP(ClientConfiguration clientConfiguration, Client *q)
     , currentRequest(QMdmmCore::Protocol::RequestInvalid)
     , initialState(QMdmmCore::Data::StateOffline)
     , lastRoundEventSeq(0)
+    , recordState(RecordState::Recording)
 {
     // The heartbeat interval is written in three places and this is the only one a change is made
     // in: the server drops a signed-in peer after three of these (heartbeatSilenceTimeout, 90
@@ -116,6 +146,8 @@ ClientP::ClientP(ClientConfiguration clientConfiguration, Client *q)
     reconnectTimer->setSingleShot(true);
     connect(reconnectTimer, &QTimer::timeout, this, &ClientP::reconnectTimeout);
 }
+
+ClientP::~ClientP() = default;
 
 void ClientP::initSelfAgent()
 {
@@ -980,6 +1012,11 @@ void ClientP::socketPacketReceived(const QMdmmCore::Packet &packet)
     if (socket == nullptr)
         return;
 
+    // Recorded before the packet is judged, the same way the server's side records it: what the
+    // record holds is what this connection carried, including a packet that is about to get the
+    // server dropped for it.
+    recordPacket(packet);
+
     if (packet.type() == QMdmmCore::Protocol::TypeRequest) {
         currentRequest = packet.requestId();
         void (ClientP::*call)(const QJsonValue &) = requestCallbacks().value(packet.requestId(), nullptr);
@@ -1012,6 +1049,45 @@ void ClientP::socketPacketReceived(const QMdmmCore::Packet &packet)
     // A reply or an invalid/unknown packet type from the server is abnormal: replies only
     // originate from the client (D-025).
     socket->setError({.code = Socket::ProtocolError, .errorString = {}});
+}
+
+void ClientP::recordPacket(const QMdmmCore::Packet &packet)
+{
+    if (recordState != RecordState::Recording)
+        return;
+
+    if (transcript == nullptr) {
+        // The record begins at the configuration the room hands this player on joining, not at the
+        // connection: the version notice and the sign-in that answers it are the two ends talking
+        // before there is a game, and a replay of this file would start by signing in again. The
+        // room sends that configuration ahead of everything else it tells a joining player --
+        // before the notices about who is in the room and before the game start (LogicRunner adds
+        // an agent by handing it the configuration, then announcing it, then starting the game) --
+        // so this line opens the game in both directions, and it is the line the server's own
+        // record of this view opens at.
+        if (packet.type() != QMdmmCore::Protocol::TypeNotify || packet.notifyId() != QMdmmCore::Protocol::NotifyConfiguration)
+            return;
+
+        transcript = std::make_unique<TranscriptWriterP>(transcriptFilePath(q->objectName()));
+    }
+
+    if (!transcript->append(packet.serialize())) {
+        // Nothing is retried after a refusal: a file that cannot be written is not a reason to stop
+        // playing, and the reason has been reported once here rather than once per packet.
+        recordState = RecordState::Refused;
+        qWarning().noquote() << u"the record of "_s + q->objectName() + u" stops here: "_s + transcript->errorString();
+        return;
+    }
+
+    // The game over is the last thing the record holds, so the file is closed when that line is in
+    // it rather than when the connection goes away. On this side the two are all but the same
+    // moment -- the game over is what tears the connection down -- but the record's end is a fact
+    // about the game, and it is kept where the packets are written rather than where the teardown
+    // happens to be.
+    if (packet.type() == QMdmmCore::Protocol::TypeNotify && packet.notifyId() == QMdmmCore::Protocol::NotifyGameOver) {
+        transcript->close();
+        recordState = RecordState::Complete;
+    }
 }
 
 // NOLINTNEXTLINE(readability-make-member-function-const)
@@ -1072,6 +1148,12 @@ bool ClientP::connectSocket()
     connect(socket, &Socket::socketDisconnected, this, &ClientP::socketDisconnected);
     connect(socket, &Socket::socketErrorOccurred, this, &ClientP::socketErrorOccurred);
     connect(socket, &Socket::packetReceived, this, &ClientP::socketPacketReceived);
+    // The up-link half of this client's record of the game: the send slots put their packets out
+    // through this one signal rather than writing to the socket themselves, so a connection here
+    // is the whole of what leaves this end. A client that reconnects mid-game gets a new socket and
+    // therefore this connection again, and goes on writing into the same record: the record is of
+    // the game, not of the connection.
+    connect(socket, &Socket::sendPacket, this, &ClientP::recordPacket);
     if (socket->connectToHost(host)) {
         connected = true;
         // Arm the heartbeat: while the client has a connection, NotifyPingServer goes out every

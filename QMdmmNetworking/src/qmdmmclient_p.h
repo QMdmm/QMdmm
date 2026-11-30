@@ -17,11 +17,16 @@
 #include <QTcpSocket>
 #include <QTimer>
 
+#include <cstdint>
+#include <memory>
+
 // NOLINTBEGIN(misc-non-private-member-variables-in-classes): This is private header
 
 namespace QMdmmNetworking {
 
 namespace p {
+
+class TranscriptWriterP;
 
 class QMDMMNETWORKING_PRIVATE_EXPORT ClientP final : public QObject
 {
@@ -34,7 +39,12 @@ public:
     static const QHash<QMdmmCore::Protocol::RequestId, void (ClientP::*)(const QJsonValue &)> &requestCallbacks();
     static const QHash<QMdmmCore::Protocol::NotifyId, void (ClientP::*)(const QJsonValue &)> &notifyCallbacks();
 
+    Q_DISABLE_COPY_MOVE(ClientP)
+
     ClientP(ClientConfiguration clientConfiguration, Client *q);
+    // Out of line, in the translation unit that has the record's writer: what this class holds of
+    // it is a pointer, and a destructor the compiler writes here would need the whole type.
+    ~ClientP() override;
 
     // Create and register this client's own Agent (name = the client's objectName), so the
     // operation side (GUI / Bot) always has an Agent to drive.
@@ -148,6 +158,33 @@ public slots: // NOLINT(readability-redundant-access-specifiers)
     // it carries to the server, which owns the agent state and reports a change of it to the room.
     // Mirrors Agent::setManaged.
     void sendAgentStateChanged(QMdmmCore::Data::AgentState state);
+
+private:
+    // Adds one packet to this client's own record of the game: everything it received and
+    // everything it sent, in the order they went over the wire, one packet to a line. The record
+    // is this player's view and no one else's -- the up-link lines in it are the ones this client
+    // sent, never another player's.
+    //
+    // The file is created by the first packet of the game and closed once the game over has been
+    // written into it, after which the record takes nothing more. It begins at the configuration
+    // the room hands this player on joining rather than at the connection: the version notice and
+    // the sign-in are the two ends talking before there is a game, and a replay would start by
+    // signing in again.
+    void recordPacket(const QMdmmCore::Packet &packet);
+
+    std::unique_ptr<TranscriptWriterP> transcript;
+
+    // How far the record has got. The writer answers for whether a line can be written; this is
+    // the client's own answer to whether the line still belongs to the game, which the writer
+    // cannot give: it reopens the file on the next append, so a packet that arrived while the
+    // session was being torn down would be put into a record that already ended.
+    enum class RecordState : uint8_t
+    {
+        Recording, // the game is going on and its packets are the record
+        Complete, // the game over is in the file and the file is closed
+        Refused, // the writer turned a line down; the reason was reported once
+    };
+    RecordState recordState;
 };
 } // namespace p
 } // namespace QMdmmNetworking
