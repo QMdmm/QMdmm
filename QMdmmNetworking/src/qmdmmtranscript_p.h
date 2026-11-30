@@ -78,6 +78,34 @@ private:
     QString error;
 };
 
+// Where a game's records are kept: the runtime data directory, beside the logs, as data a run
+// produced rather than something an operator configures. The server writes one file per connection
+// here; this end's own record of a game it played goes under `client/` inside it, so that the two
+// ends of a game played on one machine do not write into the same directory -- the writer appends
+// rather than truncates, and a shared name there would mean one end went on writing into the record
+// the other one had begun.
+//
+// Created if it does not exist, so that a caller which only wants to say where records live does not
+// have to remember to make the directory first.
+QMDMMNETWORKING_PRIVATE_EXPORT QString recordsDirectory();
+
+// The name a record of @p view is written under: the instant the record began, then the player whose
+// view it is, then the suffix. The view is percent-encoded -- it comes from the wire, and a name
+// holding a path separator, or a character a platform forbids in a file name, would otherwise land
+// the file outside the directory or fail to open it at all, while the encoding leaves no name
+// unrepresentable and maps no two names to the same file. Two records of one game begin at the same
+// instant, so the view is what tells them apart.
+QMDMMNETWORKING_PRIVATE_EXPORT QString recordFileName(const QString &view);
+
+// The view a record of that name holds, or an empty string when the name is not one recordFileName()
+// writes.
+//
+// Which view a record is of is not in its bytes: every line of it is a packet, and the game those
+// packets make carries no notion of the seat it is being watched from. The name is where it is
+// written, so the name is where it is read back. The instant in it is fixed width, which is what
+// lets the rest be taken as the view whatever it spells.
+QMDMMNETWORKING_PRIVATE_EXPORT QString recordView(const QString &fileName);
+
 } // namespace p
 } // namespace QMdmmNetworking
 

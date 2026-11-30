@@ -112,6 +112,17 @@ public:
     Q_INVOKABLE void connectOnline(const QString &host, const QString &playerName);
     Q_INVOKABLE void disconnectAll();
 
+    // Show the game a record holds instead of playing one: the window becomes the seat the record is
+    // the view of, and the scene comes up on the room as the game left it. No connection and no
+    // server take part (see QMdmmNetworking::Client::replay), so this works with nothing else
+    // running.
+    //
+    // A record whose name does not say whose view it is is refused rather than shown with nobody
+    // marked as the player -- the bridge would have no seat to hold (see Client::viewOfRecord) --
+    // and so is a record whose lines are not all packets, rather than shown as far as it reads.
+    // Either refusal is reported on the strip and leaves the window on the start scene.
+    Q_INVOKABLE bool openRecord(const QString &filePath);
+
     // Request replies (for the human player)
     Q_INVOKABLE void replyRps(int rps);
     Q_INVOKABLE void replyActionOrder(const QVariantList &orders);

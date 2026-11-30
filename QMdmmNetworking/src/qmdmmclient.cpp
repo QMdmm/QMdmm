@@ -2,10 +2,12 @@
 
 #include "qmdmmclient.h"
 #include "qmdmmclient_p.h"
+#include "qmdmmtranscript_p.h"
 
 #include <QMdmmRoom>
 
 #include <QDateTime>
+#include <QFileInfo>
 #include <QJsonArray>
 
 #include <random>
@@ -303,10 +305,50 @@ const Agent *Client::agent() const
  * speech and pings, and the server's version notice and pongs: the answers carry no state, the
  * declarations are already in the file as the broadcasts they produced, and a pong answers a ping
  * no replay sends.
+ *
+ * Which seat the game is watched from is not something the record holds -- its lines are the whole
+ * room's packets -- so it is not something a replay can set either; see @c viewOfRecord for where
+ * that is written instead.
  */
 bool Client::replay(const QString &filePath)
 {
     return d->replay(filePath);
+}
+
+/**
+ * @brief the directory the records of games are kept in
+ * @return the path of that directory
+ *
+ * One file per connection is written there by the server, and this end's own record of a game it
+ * played goes under @c client/ inside it (see @c replay for what a record holds). The directory is
+ * created if it is not there.
+ *
+ * It is part of the public surface because what deals in records from outside this module -- a
+ * program's entry for opening one, the cases that write one to read back -- would otherwise spell the
+ * path out itself, and a record that moved would leave them looking in a directory that is empty.
+ */
+QString Client::recordsDirectory()
+{
+    return p::recordsDirectory();
+}
+
+/**
+ * @brief the view a record holds
+ * @param filePath the file the record of a game is kept in
+ * @return the player whose view the record is, or an empty string when its name is not one this
+ * module writes
+ *
+ * A record's bytes do not say which seat it is the view of: every line is a packet, and the game
+ * those packets make is the whole room. The name the file is written under says it (see @c replay and
+ * @c recordsDirectory), and this is the reading of it -- an operation side that opens a record needs
+ * it to know whose seat the window it fills is.
+ *
+ * The answer is read off the name alone rather than off the file, so a path that leads nowhere still
+ * says which view it would have been.
+ */
+QString Client::viewOfRecord(const QString &filePath)
+{
+    return p::recordView(QFileInfo(filePath).fileName());
 }
 
 /**

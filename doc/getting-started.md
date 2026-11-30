@@ -213,6 +213,16 @@ The start menu's "Start game" screen plays a full match: a local game starts a
 the other seats with `QMdmmBot` processes; an online game connects to a running
 `QMdmmServer`.
 
+### Watching a recorded match
+
+Every game a client plays is also written out as a record: one file per player's
+view, holding the packets of that game, under the runtime data directory (the
+server writes one for each connection it served; the client writes its own under
+`client/` inside that directory). "File > Open record..." shows one of them
+again - the whole match, from the seat the record was written for, with no server
+and no connection behind it. Opening the record of another seat in another window
+is how the same game is watched from the other side.
+
 ### The programs a local game runs
 
 A local game runs the two command-line programs, and `--server <path>` and

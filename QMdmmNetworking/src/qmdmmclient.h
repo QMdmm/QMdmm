@@ -78,6 +78,10 @@ public:
 
     bool replay(const QString &filePath);
 
+    [[nodiscard]] static QString recordsDirectory();
+
+    [[nodiscard]] static QString viewOfRecord(const QString &filePath);
+
 signals:
     void socketConnectionLost(const QString &errorString, QPrivateSignal);
 

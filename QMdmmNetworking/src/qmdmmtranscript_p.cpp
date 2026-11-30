@@ -2,10 +2,69 @@
 
 #include "qmdmmtranscript_p.h"
 
+#include <QMdmmCoreGlobal>
+
+#include <QDateTime>
+#include <QDir>
+#include <QRegularExpression>
+#include <QUrl>
+
 using namespace Qt::StringLiterals;
 
 namespace QMdmmNetworking {
 namespace p {
+
+namespace {
+// The instant a record began, in the shape it is written in and read back out of. Fixed width is
+// what makes the view the rest of the name: nothing after the stamp is looked at to find where the
+// stamp ends.
+constexpr auto recordStampFormat = "yyyyMMdd-HHmmss-zzz";
+
+// Counted off the format above rather than measured: "yyyyMMdd" + '-' + "HHmmss" + '-' + "zzz".
+constexpr qsizetype recordStampLength = 19;
+
+constexpr auto recordSuffix = ".txt";
+
+// Whether the opening of a name is a stamp: digits where the format has digits and the format's own
+// separators where it has those. A file whose name merely ends in the suffix is not a record.
+bool startsWithAStamp(const QString &text)
+{
+    static const QRegularExpression shape(uR"(^\d{8}-\d{6}-\d{3}$)"_s);
+    return shape.match(text).hasMatch();
+}
+} // namespace
+
+QString recordsDirectory()
+{
+    const QString directory = QMdmmCore::Global::runtimeDataDirectory() + u"/transcript"_s;
+    QDir().mkpath(directory);
+    return directory;
+}
+
+QString recordFileName(const QString &view)
+{
+    const QString stamp = QDateTime::currentDateTime().toString(QString::fromLatin1(recordStampFormat));
+    const QString encoded = QString::fromLatin1(QUrl::toPercentEncoding(view));
+    return stamp + u'-' + encoded + QString::fromLatin1(recordSuffix);
+}
+
+QString recordView(const QString &fileName)
+{
+    const QString suffix = QString::fromLatin1(recordSuffix);
+    if (!fileName.endsWith(suffix))
+        return {};
+
+    const QString stem = fileName.chopped(suffix.size());
+    if (stem.size() <= recordStampLength + 1 || stem.at(recordStampLength) != u'-')
+        return {};
+    if (!startsWithAStamp(stem.left(recordStampLength)))
+        return {};
+
+    // The view is in the same encoding the writer put it in, which is over the bytes of the name
+    // rather than over the QString: an encoded name spells its bytes, so a name that never had to be
+    // encoded comes back as it went in.
+    return QUrl::fromPercentEncoding(stem.mid(recordStampLength + 1).toUtf8());
+}
 
 TranscriptWriterP::TranscriptWriterP(const QString &filePath)
     : path(filePath)

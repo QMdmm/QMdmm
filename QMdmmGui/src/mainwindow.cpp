@@ -4,10 +4,15 @@
 
 #include "gameclient.h"
 
+#include <QMdmmClient>
 #include <QMdmmPlayer>
 #include <QMdmmSettings>
 
+#include <QAction>
 #include <QCloseEvent>
+#include <QFileDialog>
+#include <QMenu>
+#include <QMenuBar>
 #include <QQuickWidget>
 #include <QUrl>
 #include <QtQml>
@@ -34,6 +39,7 @@ constexpr int minimumWindowHeight = 700;
 MainWindow::MainWindow(const QString &serverProgram, const QString &botProgram, QWidget *parent)
     : QMainWindow(parent)
     , m_view(nullptr)
+    , m_game(nullptr)
 {
     setWindowTitle(QObject::tr("QMdmm"));
 
@@ -62,6 +68,7 @@ MainWindow::MainWindow(const QString &serverProgram, const QString &botProgram, 
     qmlRegisterUncreatableType<QMdmmCore::Player>("QMdmm.Core", 1, 0, "Player", u"Player is created by the engine"_s);
 
     QMdmmGameClient *game = new QMdmmGameClient(this);
+    m_game = game;
 
     // Where the local game starts its server and its bots from, as given on the
     // command line; the client resolves the rest and holds on to both paths until
@@ -84,6 +91,26 @@ MainWindow::MainWindow(const QString &serverProgram, const QString &botProgram, 
     qw->setSource(QUrl(u"qrc:///qt/qml/QMdmm/Gui/qml/main.qml"_s));
 
     setCentralWidget(qw);
+
+    // The window's own entry, rather than a button of the scene: what it opens is not part of a
+    // game, and the scene is the game. It is the one thing this window offers besides the game
+    // itself, so it gets a menu of its own with the one entry in it.
+    QMenu *fileMenu = menuBar()->addMenu(tr("&File"));
+    QAction *openRecord = fileMenu->addAction(tr("Open record..."));
+    connect(openRecord, &QAction::triggered, this, &MainWindow::openRecord);
+}
+
+// Where the records are is this side's own convention, not the user's: the program writes them
+// there (see QMdmmNetworking::Client::recordsDirectory), so that is where the dialog opens. It is
+// allowed to lead nowhere -- a run that never played a game left no record -- and a dialog that
+// opens somewhere else is a dialog the user can still use.
+void MainWindow::openRecord()
+{
+    const QString filePath = QFileDialog::getOpenFileName(this, tr("Open record"), QMdmmNetworking::Client::recordsDirectory(), tr("Recorded games (*.txt)"));
+    if (filePath.isEmpty())
+        return;
+
+    m_game->openRecord(filePath);
 }
 
 // Where the size goes for the next run to open at. setValue() fills the specified instance

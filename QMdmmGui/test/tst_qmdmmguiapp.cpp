@@ -3,6 +3,10 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QMenu>
+#include <QMenuBar>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QRegularExpression>
@@ -11,7 +15,10 @@
 #include <QStringList>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QUrl>
 
+#include <QMdmmLogicConfiguration>
+#include <QMdmmProtocol>
 #include <QMdmmSettings>
 
 #include "gameclient.h"
@@ -87,7 +94,6 @@ struct RunResult
     QString standardOutput;
     QString standardError;
 };
-
 // Runs the executable under test with @p arguments and collects what it printed.
 //
 // The runs made here end on their own: the usage prints and exits, and a probe run leaves
@@ -126,6 +132,45 @@ RunResult runGui(const QStringList &arguments, int timeoutMs = 60000)
     return result;
 }
 
+// The name a record of a game is written under: the instant it began, then the player whose view it
+// is, percent-encoded, then the suffix (see QMdmmNetworking::Client::viewOfRecord, which is the
+// reading of it). Spelled out here rather than asked of the code that writes it: a case that took
+// the name from the writer would go on passing for a reader that had stopped agreeing with it.
+QString recordPathFor(const QString &directory, const QString &view)
+{
+    const QString stamp = u"20261201-030000-000"_s;
+    return QDir(directory).filePath(stamp + u'-' + QString::fromLatin1(QUrl::toPercentEncoding(view)) + u".txt"_s);
+}
+
+// A game as a record holds it: the rules the room hands a joining player, each seat as it joined, the
+// start and the verdict, one packet per line. Nothing in those lines says which seat the file is
+// being watched from -- a room broadcasts to everyone, so one game reads the same in either seat's
+// record, and the name the file is written under is what tells them apart.
+QByteArray recordOfAGame(const QString &view, const QString &other)
+{
+    const QMdmmCore::Packet configuration {QMdmmCore::Protocol::NotifyConfiguration, QJsonObject(QMdmmCore::LogicConfiguration::defaults())};
+    const QMdmmCore::Packet firstSeat {QMdmmCore::Protocol::NotifyPlayerAdded, QJsonObject {{u"playerName"_s, view}, {u"screenName"_s, u"Alice"_s}, {u"agentState"_s, 0}}};
+    const QMdmmCore::Packet secondSeat {QMdmmCore::Protocol::NotifyPlayerAdded, QJsonObject {{u"playerName"_s, other}, {u"screenName"_s, u"Bob"_s}, {u"agentState"_s, 0}}};
+    const QMdmmCore::Packet start {QMdmmCore::Protocol::NotifyGameStart, QJsonObject {}};
+    const QMdmmCore::Packet verdict {QMdmmCore::Protocol::NotifyGameOver, QJsonArray {view}};
+
+    QByteArray lines;
+    for (const QMdmmCore::Packet &packet : {configuration, firstSeat, secondSeat, start, verdict}) {
+        lines += packet.serialize();
+        lines += '\n';
+    }
+    return lines;
+}
+
+// Writes @p contents at @p path, and says whether it did.
+bool writeFile(const QString &path, const QByteArray &contents)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        return false;
+    return file.write(contents) == contents.size();
+}
+
 } // namespace
 
 // The command line and the window are the two things the smoke test next to this file
@@ -162,6 +207,8 @@ private slots:
     void theWindow_opensAtTheSizeTheLastRunWasClosedAt();
     void theStartup_reachesTheViewWithoutWarningsFromTheBindings();
     void theScene_givesEveryTextItsSize();
+    void theWindow_offersItsRecordEntry();
+    void theWindow_showsTheSeatItsRecordWasWrittenFrom();
 
 private:
     // The home this process resolves, which is where a window that is closed leaves its size.
@@ -350,6 +397,99 @@ void tst_QMdmmGuiApp::theScene_givesEveryTextItsSize()
         problems += textsWithoutASize(file.absoluteFilePath());
 
     QVERIFY2(problems.isEmpty(), qPrintable(problems.join(u'\n')));
+}
+
+// Opening a record is the window's own entry rather than a button of the scene -- what it opens is
+// not part of a game, and the scene is the game. The dialog behind the entry cannot be driven from
+// here (it is modal, and a case that opened one would wait for a user), so what is held is that the
+// entry is there: one menu, and the one action in it.
+void tst_QMdmmGuiApp::theWindow_offersItsRecordEntry()
+{
+    MainWindow window(u""_s, u""_s);
+
+    QMenuBar *bar = window.menuBar();
+    QVERIFY(bar != nullptr);
+
+    const QList<QAction *> menus = bar->actions();
+    QCOMPARE(menus.size(), 1);
+    QVERIFY(menus.constFirst()->menu() != nullptr);
+
+    const QList<QAction *> entries = menus.constFirst()->menu()->actions();
+    QCOMPARE(entries.size(), 1);
+    QCOMPARE(entries.constFirst()->text(), u"Open record..."_s);
+}
+
+// A record is a game's packets, one per line (see QMdmmNetworking::Client::replay), and the seat it
+// was watched from is in its name rather than in its lines (see Client::viewOfRecord). The window
+// takes the file and fills the scene with the game it holds, that seat marked as the player's own --
+// which is the whole of what "watch a game from one side" means here: one window per record, and no
+// switching inside a window.
+//
+// The scene is not loaded in this target (see the note above the class), so what each window ends
+// on is read off the bridge behind it, which is the object the scene binds to.
+void tst_QMdmmGuiApp::theWindow_showsTheSeatItsRecordWasWrittenFrom()
+{
+    const QString seatA = u"Seat A"_s;
+    const QString seatB = u"Seat B"_s;
+
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+
+    const QByteArray game = recordOfAGame(seatA, seatB);
+    const QString recordA = recordPathFor(directory.path(), seatA);
+    const QString recordB = recordPathFor(directory.path(), seatB);
+    QVERIFY2(writeFile(recordA, game), qPrintable(recordA));
+    QVERIFY2(writeFile(recordB, game), qPrintable(recordB));
+
+    // A window over each record of the one game.
+    MainWindow firstWindow(u""_s, u""_s);
+    MainWindow secondWindow(u""_s, u""_s);
+
+    auto *first = firstWindow.findChild<QMdmmGameClient *>();
+    QVERIFY(first != nullptr);
+    auto *second = secondWindow.findChild<QMdmmGameClient *>();
+    QVERIFY(second != nullptr);
+
+    QVERIFY(first->openRecord(recordA));
+    QVERIFY(second->openRecord(recordB));
+
+    // Each window is the seat its own record was written from, and the other seat's card is not the
+    // player's own. A reading that took the seat from anywhere but the name would have every window
+    // answering the same one.
+    QCOMPARE(first->localName(), seatA);
+    QCOMPARE(second->localName(), seatB);
+
+    QCOMPARE(first->isYou(seatA), true);
+    QCOMPARE(first->isYou(seatB), false);
+    QCOMPARE(second->isYou(seatA), false);
+    QCOMPARE(second->isYou(seatB), true);
+
+    // A window shows the game the record holds: the same seats, the display names the record
+    // announced, and the verdict it ends on -- what differs between the windows is which seat is
+    // theirs.
+    for (QMdmmGameClient *window : {first, second}) {
+        QCOMPARE(window->gameState(), u"gameover"_s);
+        QCOMPARE(window->players().size(), qsizetype(2));
+        QCOMPARE(window->screenName(seatA), u"Alice"_s);
+        QCOMPARE(window->screenName(seatB), u"Bob"_s);
+    }
+
+    // A file whose name does not say whose view it is leaves the window where it was: there is no
+    // seat to show the game from, and a window with no seat marked would read as a game nobody is
+    // sitting in.
+    const QString nameless = directory.filePath(u"a-game.txt"_s);
+    QVERIFY2(writeFile(nameless, game), qPrintable(nameless));
+    QVERIFY(!second->openRecord(nameless));
+    QVERIFY(second->localName().isEmpty());
+    QCOMPARE(second->gameState(), u"start"_s);
+
+    // And a record whose lines are not packets is refused as a whole rather than shown as far as it
+    // reads: the room it would leave half-built is not a game.
+    const QString damaged = recordPathFor(directory.path(), u"Damaged"_s);
+    QVERIFY2(writeFile(damaged, QByteArrayLiteral("this line is not a packet\n")), qPrintable(damaged));
+    QVERIFY(!second->openRecord(damaged));
+    QVERIFY(second->localName().isEmpty());
+    QCOMPARE(second->gameState(), u"start"_s);
 }
 
 QTEST_MAIN(tst_QMdmmGuiApp)

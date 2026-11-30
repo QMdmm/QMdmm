@@ -7,11 +7,9 @@
 #include <QMdmmProtocol>
 
 #include <QDateTime>
-#include <QDir>
 #include <QJsonArray>
 #include <QRandomGenerator>
 #include <QTimer>
-#include <QUrl>
 
 using namespace Qt::StringLiterals;
 
@@ -72,29 +70,19 @@ constexpr int heartbeatSilenceTimeout = 90;
 
 // Where the record of this connection's game is kept, and what it is called.
 //
-// The directory is the runtime data one, beside the logs: a game's packets are data the run
-// produced, not something an operator configures. The name carries the instant the record began
-// and the name of the player whose view it is. The latter is what tells one player's record from
-// another's in the same directory, which the instant cannot do: they begin at the same moment.
+// The directory is the records one (see recordsDirectory): a game's packets are data the run
+// produced, not something an operator configures, and one file per connection there is what makes
+// each file a single view of the game. The name is the one a record of a view is given everywhere
+// (see recordFileName); the view is the player this connection signed in as.
 //
 // The record begins with the configuration the room hands this player on joining, not at the
 // game's start: the room sends that configuration to each player before it tells anyone the game
 // has begun, including the player whose arrival filled it. So the instant in the name is the one
 // the file's own first line was written at, not the one the room filled at.
-//
-// The player name is written percent-encoded. It comes from the peer, and a name that happened to
-// hold a path separator, or a character one platform forbids in a file name, would otherwise land
-// the file somewhere other than this directory or fail to open it at all; the encoding leaves no
-// name unrepresentable and maps no two names to the same file.
 QString transcriptFilePath(const QString &playerName)
 {
-    const QString directory = QMdmmCore::Global::runtimeDataDirectory() + u"/transcript"_s;
-    QDir().mkpath(directory);
-
-    const QString openedAt = QDateTime::currentDateTime().toString(u"yyyyMMdd-HHmmss-zzz"_s);
-    const QString view = QString::fromLatin1(QUrl::toPercentEncoding(playerName));
-
-    return directory + u'/' + openedAt + u'-' + view + u".txt"_s;
+    const QString directory = recordsDirectory();
+    return directory + u'/' + recordFileName(playerName);
 }
 
 } // namespace

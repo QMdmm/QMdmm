@@ -8,6 +8,7 @@
 
 class QCloseEvent;
 class QQuickWidget;
+class QMdmmGameClient;
 
 class MainWindow : public QMainWindow
 {
@@ -32,9 +33,19 @@ protected:
     void closeEvent(QCloseEvent *event) override;
 
 private:
+    // The scene's entry for a record: a file dialog over the records this and other runs left
+    // behind (see QMdmmNetworking::Client::recordsDirectory), and what it is picked from is handed
+    // to the bridge to show (see QMdmmGameClient::openRecord). Cancelling the dialog is a window
+    // that stays as it was.
+    void openRecord();
+
     // The view of the scene, held so that the destructor can take it down first; the order
     // is what the comments at both ends of it are about.
     QQuickWidget *m_view;
+
+    // The bridge behind the view, held for the menu: the scene reaches it through a context
+    // property, which is not a way for the window's own code to find it.
+    QMdmmGameClient *m_game;
 };
 
 #endif // MAINWINDOW_H

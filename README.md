@@ -53,14 +53,16 @@ config-gated (`enableLetMove`).
 | `QMdmmCore` | Game rules engine (players / rooms / round state machine / config) | Usable, tested |
 | `QMdmmNetworking` | Network layer (server / client / signaling) | Main flow + reconnect work; spectate / lobby missing |
 | `QMdmmServer` | Standalone server program | Runs; full CLI configuration |
-| `QMdmmGui` | Graphical client (QML) | Playable: a local game (a spawned `QMdmmServer` process + `QMdmmBot` processes) or an online one |
+| `QMdmmGui` | Graphical client (QML) | Playable: a local game (a spawned `QMdmmServer` process + `QMdmmBot` processes) or an online one; a recorded match can be opened and watched |
 | `QMdmmBot` | Scripted client that plays automatically via a bot strategy | Runs; `knifePreferred` / `horsePreferred` implemented, `rl` not implemented (exits at startup) |
 | `QMdmmCtl` | Operator tool (asks a running server for its status) | Runs; `status` implemented, service management not implemented |
 
 In other words: the GUI plays full games now. A local game starts a `QMdmmServer`
 process of its own and joins it over a local socket, and fills the other seats by
 starting `QMdmmBot` processes pointed at that socket; an online game connects to
-a running `QMdmmServer` over TCP or WebSocket.
+a running `QMdmmServer` over TCP or WebSocket. A game it played is also kept as a
+record, one file per player's view, and the GUI's File menu opens one of them
+again without a server.
 
 ## Documentation
 

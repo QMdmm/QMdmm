@@ -647,6 +647,54 @@ void QMdmmGameClient::disconnectAll()
     setStatusMessage(tr("Disconnected"));
 }
 
+bool QMdmmGameClient::openRecord(const QString &filePath)
+{
+    reset();
+    // What was on screen belonged to whatever was open before, and that is gone with the client. A
+    // record that turns out to be one this window cannot show leaves it here, on the scene a run
+    // starts on, rather than on the last game's.
+    setGameState(GameState::Start);
+
+    // Whose seat this window is, before the record is read: a record's lines are the whole room's
+    // packets, and none of them says which of the seats is the one it was watched from (see
+    // Client::viewOfRecord). Without it the scene would come up with no card marked as the player's
+    // own, which reads as a game nobody is sitting in rather than as the view it is.
+    const QString view = QMdmmNetworking::Client::viewOfRecord(filePath);
+    if (view.isEmpty()) {
+        setStatusMessage(tr("That file is not the record of a game, so there is nothing to show"));
+        return false;
+    }
+
+    QMdmmNetworking::ClientConfiguration hc;
+    m_human = new QMdmmNetworking::Client(hc, this);
+    // Not the client's own objectName, which is a name this end would have signed in under: the
+    // client never signs in for a record, and the seat is the one the record was written from. The
+    // display name of that seat is not set here either -- it arrives with the record, as the
+    // announcement the room made when the player joined.
+    m_localName = view;
+    m_room = m_human->room();
+    wireClient(m_human);
+
+    emit localNameChanged();
+
+    // The state the scene needs while the record is read line by line: the notifications in it move
+    // the bridge the same way the wire does, so the game start and the end of the match are reported
+    // as they are replayed. What the scene ends on is where the game did.
+    setGameState(GameState::Lobby);
+
+    if (!m_human->replay(filePath)) {
+        // A record that could not be read whole is not a game to show half of: the room it left
+        // behind is given up with the client, and the window goes back to where it started.
+        reset();
+        setGameState(GameState::Start);
+        setStatusMessage(tr("The record could not be replayed"));
+        return false;
+    }
+
+    setStatusMessage(tr("Showing a recorded game"));
+    return true;
+}
+
 bool QMdmmGameClient::requestIsForTheHuman()
 {
     // A managed (entrusted) player does not answer for itself: the request is given up on its

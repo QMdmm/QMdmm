@@ -108,6 +108,7 @@ private slots:
     void server_keepsOneFilePerConnection();
     void client_keepsItsOwnRecordOfTheGame();
     void client_rebuildsTheGameFromTheNotifiesItRecorded();
+    void viewOfRecord_readsTheViewOutOfTheName();
 };
 
 // A room that is not full has not started a game yet: a dropped socket removes the player
@@ -3979,7 +3980,9 @@ void tst_QMdmmNetworking::client_keepsItsOwnRecordOfTheGame()
 // what it is supposed to.
 void tst_QMdmmNetworking::client_rebuildsTheGameFromTheNotifiesItRecorded()
 {
-    const QString directory = QMdmmCore::Global::runtimeDataDirectory() + u"/transcript/client"_s;
+    // Read the directory off the module rather than spelling it out: it is where the client writes,
+    // and a case that keeps its own copy would go on looking after the writer moved.
+    const QString directory = Client::recordsDirectory() + u"/client"_s;
     QSet<QString> before;
     for (const QString &entry : QDir(directory).entryList(QDir::Files))
         before.insert(entry);
@@ -4077,6 +4080,11 @@ void tst_QMdmmNetworking::client_rebuildsTheGameFromTheNotifiesItRecorded()
             recordName = name;
     }
     QVERIFY2(!recordName.isEmpty(), "the game left no record of the view it is replayed from");
+
+    // The name the record was written under and the reading of it back have to agree: the view is
+    // kept in the name, so a file whose name is no longer read as the seat it was written from is a
+    // record nobody can say whose view it is. p1 is the seat the file was written for.
+    QCOMPARE(Client::viewOfRecord(QDir(directory).absoluteFilePath(recordName)), p1->objectName());
 
     QList<QByteArray> lines;
     {
@@ -4201,6 +4209,36 @@ void tst_QMdmmNetworking::client_rebuildsTheGameFromTheNotifiesItRecorded()
     Client replayedWithoutTheSlash(ClientConfiguration {}, nullptr);
     QVERIFY(replayedWithoutTheSlash.replay(dir.filePath(u"without-the-slash.txt"_s)));
     QVERIFY2(mirrorOf(replayedWithoutTheSlash.room()) != asPlayed, "a record without the slash rebuilt the game it was taken from");
+}
+
+// Which seat a record is watched from is not in its packets but in the file's name: every line of the
+// record is a packet, and the game those packets make is the whole room. So the name is what an
+// operation side reads to say whose seat a window it fills is -- and a window with no seat is a game
+// nobody is sitting in. The names below hold the shape the writers put there (see
+// Client::recordsDirectory, and transcriptFilePath as the client and a server connection each write
+// it), read from the outside.
+void tst_QMdmmNetworking::viewOfRecord_readsTheViewOutOfTheName()
+{
+    const QString directory = u"/a/directory"_s;
+
+    // The stamp is the opening of the name and fixed width, so the view is whatever follows it --
+    // here a name as it comes off the wire, one with a space in it, and one that needed no encoding.
+    QCOMPARE(Client::viewOfRecord(directory + u"/20261201-030000-000-abcXYZ.txt"_s), u"abcXYZ"_s);
+    QCOMPARE(Client::viewOfRecord(directory + u"/20261201-030000-000-Seat%20A.txt"_s), u"Seat A"_s);
+    QCOMPARE(Client::viewOfRecord(directory + u"/20261201-030000-000-Bot%201.txt"_s), u"Bot 1"_s);
+
+    // An encoded separator is a character of a name, not a directory: the writing end encodes it for
+    // exactly this, and the reading end hands the name back whole.
+    QCOMPARE(Client::viewOfRecord(directory + u"/20261201-030000-000-a%2Fb.txt"_s), u"a/b"_s);
+
+    // Not a name either writer produces. A file whose name merely ends in the suffix is not a record
+    // of a view, and neither is one whose opening is not a stamp nor one with no view at all.
+    QVERIFY(Client::viewOfRecord(directory + u"/a-game.txt"_s).isEmpty());
+    QVERIFY(Client::viewOfRecord(directory + u"/2026-12-01-030000-000-abc.txt"_s).isEmpty());
+    QVERIFY(Client::viewOfRecord(directory + u"/20261201-030000-abc.txt"_s).isEmpty());
+    QVERIFY(Client::viewOfRecord(directory + u"/20261201-030000-000-abc.json"_s).isEmpty());
+    QVERIFY(Client::viewOfRecord(directory + u"/20261201-030000-000-.txt"_s).isEmpty());
+    QVERIFY(Client::viewOfRecord(u""_s).isEmpty());
 }
 
 namespace {
