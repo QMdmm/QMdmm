@@ -309,10 +309,75 @@ const Agent *Client::agent() const
  * Which seat the game is watched from is not something the record holds -- its lines are the whole
  * room's packets -- so it is not something a replay can set either; see @c viewOfRecord for where
  * that is written instead.
+ *
+ * The whole record goes in before this returns. A caller that has to show the game as it plays --
+ * or stop it partway -- takes the same record with @c beginReplay instead and hands its packets
+ * over itself.
  */
 bool Client::replay(const QString &filePath)
 {
     return d->replay(filePath);
+}
+
+/**
+ * @brief take a recorded game to be played one packet at a time
+ * @param filePath the file the record of a game is kept in
+ * @return @c true if the record was taken, @c false otherwise
+ *
+ * The same record @c replay takes, held instead of played: the file is read and checked whole, and
+ * nothing of it reaches the room until the packets are handed over -- by @c stepReplay one at a
+ * time, or by @c setReplayInterval for a pace. The refusals are @c replay's refusals too: a client
+ * on a connection cannot take a record, and a client that has already taken one cannot take a
+ * second.
+ *
+ * A caller that wants the whole game at once calls @c replay rather than this; this is for a
+ * caller that shows the game and needs to drive it -- a window with pause, step and speed.
+ */
+bool Client::beginReplay(const QString &filePath)
+{
+    return d->beginReplay(filePath);
+}
+
+/**
+ * @brief set how long a replay waits between one packet and the next
+ * @param milliseconds the wait, or 0 to stop playing and leave the packets to the caller
+ *
+ * A pace of zero is not a fast one: it stops the replay where it has got to, so that packets go
+ * in only when @c stepReplay hands them over. That is what pausing is. A pace set before a record
+ * is taken (@c beginReplay) is honoured from the first packet.
+ *
+ * The wait is measured between packets and not from the record: a record holds the packets of a
+ * game and nothing about when they were played (see @c replay), so the pace is the clock a replay
+ * runs on.
+ */
+void Client::setReplayInterval(int milliseconds)
+{
+    d->setReplayInterval(milliseconds);
+}
+
+/**
+ * @brief hand the next packet of the record to this client
+ * @return @c true if a packet was handed over, @c false if the record is spent
+ *
+ * One call, one packet: the room has taken exactly what that packet says by the time this returns,
+ * which is what a step of a replay is. A packet the client has no handler for is reported and
+ * counts as the end of the record.
+ */
+bool Client::stepReplay()
+{
+    return d->stepReplay();
+}
+
+/**
+ * @brief whether a replay has handed over every packet of its record
+ * @return @c true when there is nothing left to hand over
+ *
+ * True for a client that was never given a record as well, which is the same statement: nothing is
+ * left to play.
+ */
+bool Client::replayFinished() const
+{
+    return d->replayFinished();
 }
 
 /**

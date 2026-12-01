@@ -386,6 +386,7 @@ private slots:
     void server_keepsOneFilePerConnection();
     void client_keepsItsOwnRecordOfTheGame();
     void client_rebuildsTheGameFromTheNotifiesItRecorded();
+    void client_playsARecordOnePacketAtATime();
     void logic_reachesTheVerdictTheRecordingHolds();
     void viewOfRecord_readsTheViewOutOfTheName();
 };
@@ -4488,6 +4489,102 @@ void tst_QMdmmNetworking::client_rebuildsTheGameFromTheNotifiesItRecorded()
     Client replayedWithoutTheSlash(ClientConfiguration {}, nullptr);
     QVERIFY(replayedWithoutTheSlash.replay(dir.filePath(u"without-the-slash.txt"_s)));
     QVERIFY2(mirrorOf(replayedWithoutTheSlash.room()) != asPlayed, "a record without the slash rebuilt the game it was taken from");
+}
+
+// A record played a packet at a time rather than whole. What each packet moves is read off the room
+// after that packet and no further, so "one packet a turn" is a fact about the room rather than a
+// count the case keeps for itself.
+//
+// The record is written here rather than played first: a record is a file of packets, and building
+// a room takes the configuration the room is handed plus one packet per player who joins it. A game
+// is not what a step is about.
+void tst_QMdmmNetworking::client_playsARecordOnePacketAtATime()
+{
+    // A value the room does not start with, so the packet carrying the rules is visible in the room
+    // rather than equal to what it held before that packet.
+    constexpr int pacedHp = 7;
+    constexpr int intervalMs = 100;
+    // The record played at 100 ms a packet is over well inside half a second on a build tree. Ten
+    // times that is the bound: no runner has read this case yet, so the number is an estimate to
+    // correct rather than a derivation.
+    constexpr int playbackFinishesWithinMs = 4000;
+
+    LogicConfiguration conf = LogicConfiguration::defaults();
+    conf.setInitialMaxHp(pacedHp);
+
+    const QStringList joined {u"paced-a"_s, u"paced-b"_s, u"paced-c"_s};
+    QList<QByteArray> lines;
+    lines << Packet(Protocol::NotifyConfiguration, QJsonObject(conf)).serialize();
+    for (const QString &name : joined) {
+        QJsonObject added;
+        added.insert(u"playerName"_s, name);
+        added.insert(u"screenName"_s, name);
+        added.insert(u"agentState"_s, static_cast<int>(Data::StateOnline));
+        lines << Packet(Protocol::NotifyPlayerAdded, added).serialize();
+    }
+
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(u"paced.txt"_s);
+    {
+        QFile file(path);
+        QVERIFY2(file.open(QIODevice::WriteOnly | QIODevice::Truncate), qPrintable(file.errorString()));
+        for (const QByteArray &line : lines) {
+            QVERIFY(file.write(line) == static_cast<qint64>(line.size()));
+            QVERIFY(file.write("\n") == 1);
+        }
+    }
+
+    // Taken, not played: the room is still the one the client was made with.
+    Client stepped(ClientConfiguration {}, nullptr);
+    QVERIFY(stepped.beginReplay(path));
+    QVERIFY(!stepped.replayFinished());
+    QVERIFY(stepped.room()->playerNames().isEmpty());
+    QVERIFY(stepped.room()->logicConfiguration().initialMaxHp() != pacedHp);
+
+    // One call, one packet: the rules land and the players do not, because the packets that would
+    // put them there are the ones still to come.
+    QVERIFY(stepped.stepReplay());
+    QCOMPARE(stepped.room()->logicConfiguration().initialMaxHp(), pacedHp);
+    QVERIFY(stepped.room()->playerNames().isEmpty());
+
+    // The negative control: with no pace set, nothing advances by itself. A stepwise replay that
+    // went on feeding would be a replay that plays, and the reading above would be of a race
+    // rather than of the packet.
+    QTest::qWait(4 * intervalMs);
+    QVERIFY(stepped.room()->playerNames().isEmpty());
+
+    for (const QString &name : joined) {
+        QVERIFY(stepped.stepReplay());
+        QVERIFY2(stepped.room()->player(name) != nullptr, qPrintable(u"%1 was not in the room after the packet that adds it"_s.arg(name)));
+        QCOMPARE(stepped.room()->playerNames().size(), joined.indexOf(name) + 1);
+    }
+    QVERIFY(stepped.replayFinished());
+    QVERIFY2(!stepped.stepReplay(), "a spent record handed over another packet");
+
+    // Played: the same record at a pace, with no step of the caller's in it. Every packet but the
+    // one the pace starts from waits out a whole interval, so the record cannot be over in fewer
+    // intervals than it has gaps.
+    Client paced(ClientConfiguration {}, nullptr);
+    QVERIFY(paced.beginReplay(path));
+    QElapsedTimer elapsed;
+    elapsed.start();
+    paced.setReplayInterval(intervalMs);
+    QTRY_VERIFY_WITH_TIMEOUT(paced.replayFinished(), playbackFinishesWithinMs);
+    const qint64 tookMs = elapsed.elapsed();
+    QVERIFY2(tookMs >= (lines.size() - 1) * intervalMs, qPrintable(u"the record went by in %1 ms at %2 ms a packet"_s.arg(tookMs).arg(intervalMs)));
+    QVERIFY(paced.room()->player(joined.last()) != nullptr);
+
+    // A pace of zero is not a fast one: it stops the record where it has got to, and what it has
+    // taken stays.
+    Client stopped(ClientConfiguration {}, nullptr);
+    QVERIFY(stopped.beginReplay(path));
+    stopped.setReplayInterval(intervalMs);
+    QTRY_COMPARE_WITH_TIMEOUT(stopped.room()->playerNames().size(), qsizetype(1), playbackFinishesWithinMs);
+    stopped.setReplayInterval(0);
+    const qsizetype held = stopped.room()->playerNames().size();
+    QTest::qWait(4 * intervalMs);
+    QCOMPARE(stopped.room()->playerNames().size(), held);
 }
 
 // The game a record holds, fed back into a fresh Logic rather than into a room: the rules it was

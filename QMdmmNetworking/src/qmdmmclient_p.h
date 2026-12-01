@@ -54,6 +54,15 @@ public:
     // the wire would have fed. Refused on a client that is connected or has already replayed one.
     bool replay(const QString &filePath);
 
+    // The same, taken one packet at a time: the record is read and held here, nothing is fed, and
+    // the packets are handed over by stepReplay() or by the pacer setReplayInterval() starts.
+    // Refused on the same clients replay() refuses: one on a connection, and one that holds a
+    // record already.
+    bool beginReplay(const QString &filePath);
+    void setReplayInterval(int milliseconds);
+    bool stepReplay();
+    bool replayFinished() const;
+
     Client *q;
     ClientConfiguration clientConfiguration;
     QPointer<Socket> socket;
@@ -69,6 +78,13 @@ public:
     QTimer *heartbeatTimer;
     QTimer *pongDeadline;
     QTimer *reconnectTimer;
+    // The clock of a stepwise replay, single-shot and re-armed after every packet so that a new
+    // interval takes effect from the next one rather than after a whole old one. Named for the
+    // reason the heartbeat and the pong deadline above are: a test that changes a client's timers
+    // has to say which one it means. Interval 0 is not a fast pacer but no pacer at all -- the
+    // packets are then the caller's to hand over (see stepReplay).
+    QTimer *replayPacer;
+    int replayInterval;
     QString host;
     int reconnectAttempts;
     bool reconnectInProgress;
@@ -175,6 +191,22 @@ private:
     // the sign-in are the two ends talking before there is a game, and a replay would start by
     // signing in again.
     void recordPacket(const QMdmmCore::Packet &packet);
+
+    // Read a record whole and hold it, feeding nothing and setting no pace. False leaves the room
+    // as it was, because nothing is fed until the file has been parsed to its end.
+    bool takeRecord(const QString &filePath);
+    // Hand the next packet of a held record to the handler the wire would have fed, and say
+    // whether one was handed over: false once the record is spent, and also on a line this client
+    // has no handler for (which is reported and stops the pacer).
+    bool feedOneRecordedPacket();
+    void replayPacerTimeout();
+
+    // The held record and how much of it has been fed, filled in takeRecord. The path is kept
+    // beside the packets because a line the client cannot hand over is reported from where it is
+    // fed, one packet at a time, rather than from where the file was read.
+    QList<QMdmmCore::Packet> replayPackets;
+    qsizetype replayIndex;
+    QString replayPath;
 
     std::unique_ptr<TranscriptWriterP> transcript;
 

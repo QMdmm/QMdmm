@@ -78,6 +78,11 @@ public:
 
     bool replay(const QString &filePath);
 
+    bool beginReplay(const QString &filePath);
+    void setReplayInterval(int milliseconds);
+    bool stepReplay();
+    [[nodiscard]] bool replayFinished() const;
+
     [[nodiscard]] static QString recordsDirectory();
 
     [[nodiscard]] static QString viewOfRecord(const QString &filePath);
