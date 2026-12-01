@@ -61,7 +61,7 @@ public:
     bool beginReplay(const QString &filePath);
     void setReplayInterval(int milliseconds);
     bool stepReplay();
-    bool replayFinished() const;
+    [[nodiscard]] bool replayFinished() const;
 
     Client *q;
     ClientConfiguration clientConfiguration;
