@@ -6,6 +6,7 @@
 #include <QMdmmClient>
 #include <QMdmmCoreGlobal>
 #include <QMdmmData>
+#include <QMdmmLogic>
 #include <QMdmmLogicConfiguration>
 #include <QMdmmLogicRunner>
 #include <QMdmmPlayer>
@@ -34,6 +35,8 @@
 #include <QVariant>
 #include <QWebSocket>
 
+#include <optional>
+
 // NOLINTBEGIN
 // Exempt from clang-tidy by policy; see AGENTS.md.
 
@@ -41,6 +44,281 @@ using namespace QMdmmCore;
 using namespace QMdmmNetworking;
 
 using namespace Qt::StringLiterals;
+
+// A recorded game as one Logic needs it: the setup one record carries, and the answers the players
+// gave -- kept apart, because they come from different places.
+//
+// No one file of a game holds the whole game. A record is one connection's packets, so a request
+// addressed to one player is in that player's file alone: the action and upgrade requests go to one
+// connection each, while the request for rock-paper-scissors goes to every player. The files share
+// no ordering key either -- a line is a packet, and a packet carries neither a sequence number nor a
+// time -- so they cannot be merged into one request sequence. What they do say, each for itself, is
+// which answer followed which request, and that is what the answers are read as: per player, in the
+// order that player gave them.
+struct RecordedGame
+{
+    struct Answer
+    {
+        Protocol::RequestId requestId = Protocol::RequestInvalid;
+        QJsonValue value;
+    };
+
+    // Read off the one file the whole reading is anchored on: the rules, who played, how many rounds
+    // began and ended, and what the game over named.
+    LogicConfiguration configuration;
+    QStringList players;
+    int roundsBegan = 0;
+    int roundsEnded = 0;
+    QStringList winners;
+
+    // The answers one view gave, in the order that view gave them.
+    QHash<QString, QList<Answer>> answers;
+};
+
+// Reads the records at @p paths into @p game. The first path is the one the setup is read from; every
+// path contributes its own view's answers.
+bool readRecordedGame(const QStringList &paths, RecordedGame *game, QString *problem)
+{
+    if (paths.isEmpty()) {
+        *problem = u"there is no record to replay"_s;
+        return false;
+    }
+
+    for (qsizetype path = 0; path < paths.size(); ++path) {
+        const QString view = Client::viewOfRecord(paths.at(path));
+        if (view.isEmpty()) {
+            *problem = u"%1 is not named like a record"_s.arg(paths.at(path));
+            return false;
+        }
+
+        QFile file(paths.at(path));
+        if (!file.open(QIODevice::ReadOnly)) {
+            *problem = u"%1: %2"_s.arg(paths.at(path), file.errorString());
+            return false;
+        }
+        const QByteArray contents = file.readAll();
+        QList<QByteArray> lines = contents.split('\n');
+        if (contents.endsWith('\n'))
+            lines.removeLast();
+
+        for (const QByteArray &line : lines) {
+            QString errorString;
+            const Packet packet = Packet::fromJson(line);
+            if (packet.hasError(&errorString)) {
+                *problem = u"%1: %2"_s.arg(paths.at(path), errorString);
+                return false;
+            }
+
+            if (packet.type() == Protocol::TypeReply) {
+                game->answers[view].append({packet.requestId(), packet.value()});
+                continue;
+            }
+            if (packet.type() != Protocol::TypeNotify || path != 0)
+                continue;
+
+            switch (packet.notifyId()) {
+            case Protocol::NotifyConfiguration: {
+                LogicConfiguration configuration;
+                if (!configuration.deserialize(packet.value())) {
+                    *problem = u"%1: the rules in the record are not a configuration"_s.arg(paths.at(path));
+                    return false;
+                }
+                game->configuration = configuration;
+                break;
+            }
+            case Protocol::NotifyPlayerAdded: {
+                const QString name = packet.value().toObject().value(u"playerName"_s).toString();
+                if (!game->players.contains(name))
+                    game->players << name;
+                break;
+            }
+            case Protocol::NotifyRoundStart:
+                ++game->roundsBegan;
+                break;
+            case Protocol::NotifyRoundOver:
+                ++game->roundsEnded;
+                break;
+            case Protocol::NotifyGameOver: {
+                const QJsonArray named = packet.value().toArray();
+                game->winners.clear();
+                for (qsizetype i = 0; i < named.size(); ++i)
+                    game->winners << named.at(i).toString();
+                break;
+            }
+            default:
+                break;
+            }
+        }
+    }
+
+    if (game->players.isEmpty()) {
+        *problem = u"the record names no players"_s;
+        return false;
+    }
+    return true;
+}
+
+// What one replay came to: every result the game reported, in the order it reported them, plus the
+// verdict those add up to.
+struct Replay
+{
+    QStringList reading;
+    QStringList winners;
+    int roundsEnded = 0;
+    bool gameOver = false;
+
+    // A request the recording could not answer. The game then stops where the answers ran out, which
+    // is a reading of the record rather than a failure of the replay -- unless the record was meant
+    // to answer it.
+    QStringList unanswered;
+};
+
+// Feeds a recorded game back into a fresh Logic and reports what came out.
+//
+// The requests are not walked: Logic asks for each answer as it needs it, and the answer handed back
+// is the next one that player gave. What follows is asserted rather than assumed -- the next answer
+// must answer the request that asked for it, and a record that has run out of answers is reported
+// instead of inventing one.
+Replay replayRecordedGame(const RecordedGame &game)
+{
+    Replay replay;
+
+    Logic logic(game.configuration);
+
+    QHash<QString, qsizetype> given;
+
+    // The next answer @p player gave, held against the request it is answering.
+    const auto answer = [&game, &given, &replay](const QString &player, Protocol::RequestId requestId) -> std::optional<QJsonValue> {
+        const QList<RecordedGame::Answer> queue = game.answers.value(player);
+        qsizetype &cursor = given[player];
+        if (cursor >= queue.size()) {
+            replay.unanswered << u"%1 gave no answer to request %2"_s.arg(player).arg(static_cast<int>(requestId));
+            return {};
+        }
+        const RecordedGame::Answer &recorded = queue.at(cursor);
+        if (recorded.requestId != requestId) {
+            replay.unanswered
+                << u"%1's next answer is to request %2, but the game asked request %3"_s.arg(player).arg(static_cast<int>(recorded.requestId)).arg(static_cast<int>(requestId));
+            return {};
+        }
+        ++cursor;
+        // A reply with no value is the protocol's give-up, and the server answers it with a default.
+        // Standing in for the server is not what this replay is, so it says so instead of guessing.
+        if (recorded.value.isNull()) {
+            replay.unanswered << u"%1 gave up on request %2, which the server answers for"_s.arg(player).arg(static_cast<int>(requestId));
+            return {};
+        }
+        return recorded.value;
+    };
+
+    const auto answerRps = [&logic, &answer](const QStringList &players) {
+        for (const QString &player : players) {
+            const std::optional<QJsonValue> value = answer(player, Protocol::RequestRockPaperScissors);
+            if (!value.has_value())
+                return;
+            logic.rpsReply(player, static_cast<Data::RockPaperScissors>(value->toInt()));
+        }
+    };
+
+    QObject::connect(&logic, &Logic::requestRpsForAction, &logic, [&answerRps](const QStringList &players) { answerRps(players); });
+    QObject::connect(&logic, &Logic::requestRpsForActionOrder, &logic, [&answerRps](const QStringList &players, int) { answerRps(players); });
+
+    QObject::connect(&logic, &Logic::requestActionOrder, &logic, [&logic, &answer](const QString &player, const QList<int> &, int, int) {
+        const std::optional<QJsonValue> value = answer(player, Protocol::RequestActionOrder);
+        if (!value.has_value())
+            return;
+        const QJsonArray entries = value->toArray();
+        QList<int> orders;
+        for (qsizetype i = 0; i < entries.size(); ++i)
+            orders << entries.at(i).toInt();
+        logic.actionOrderReply(player, orders);
+    });
+
+    QObject::connect(&logic, &Logic::requestAction, &logic, [&logic, &answer](const QString &player, int) {
+        const std::optional<QJsonValue> value = answer(player, Protocol::RequestAction);
+        if (!value.has_value())
+            return;
+        const QJsonObject reply = value->toObject();
+        const auto action = static_cast<Data::Action>(reply.value(u"action"_s).toInt());
+        logic.actionReply(player, action, reply.value(u"toPlayer"_s).toString(), reply.value(u"toPlace"_s).toInt());
+    });
+
+    QObject::connect(&logic, &Logic::requestUpgrade, &logic, [&logic, &answer](const QString &player, int) {
+        const std::optional<QJsonValue> value = answer(player, Protocol::RequestUpgrade);
+        if (!value.has_value())
+            return;
+        const QJsonArray entries = value->toArray();
+        QList<Data::UpgradeItem> items;
+        for (qsizetype i = 0; i < entries.size(); ++i)
+            items << static_cast<Data::UpgradeItem>(entries.at(i).toInt());
+        logic.upgradeReply(player, items);
+    });
+
+    // The results, as the game reports them. Sorted wherever the source is a hash: the order a hash
+    // hands its entries out is not part of what the game came to.
+    QObject::connect(&logic, &Logic::rpsResult, &logic, [&replay](const QHash<QString, Data::RockPaperScissors> &replies) {
+        QStringList entries;
+        for (auto it = replies.constBegin(); it != replies.constEnd(); ++it)
+            entries << u"%1=%2"_s.arg(it.key()).arg(static_cast<int>(it.value()));
+        entries.sort();
+        replay.reading << u"rps: "_s + entries.join(u", "_s);
+    });
+
+    QObject::connect(&logic, &Logic::actionOrderResult, &logic, [&replay](const QHash<int, QString> &result) {
+        QStringList entries;
+        for (auto it = result.constBegin(); it != result.constEnd(); ++it)
+            entries << u"%1=%2"_s.arg(it.key()).arg(it.value());
+        entries.sort();
+        replay.reading << u"order: "_s + entries.join(u", "_s);
+    });
+
+    QObject::connect(&logic, &Logic::actionResult, &logic, [&replay](const QString &player, Data::Action action, const QString &toPlayer, int toPlace) {
+        replay.reading << u"action: %1 %2 %3 %4"_s.arg(player).arg(static_cast<int>(action)).arg(toPlayer).arg(toPlace);
+    });
+
+    QObject::connect(&logic, &Logic::roundOver, &logic, [&replay] {
+        ++replay.roundsEnded;
+        replay.reading << u"round over"_s;
+    });
+
+    QObject::connect(&logic, &Logic::upgradeResult, &logic, [&replay](const QHash<QString, QList<Data::UpgradeItem>> &upgrades) {
+        QStringList entries;
+        for (auto it = upgrades.constBegin(); it != upgrades.constEnd(); ++it) {
+            QStringList items;
+            for (Data::UpgradeItem item : it.value())
+                items << QString::number(static_cast<int>(item));
+            entries << u"%1=[%2]"_s.arg(it.key(), items.join(u" "_s));
+        }
+        entries.sort();
+        replay.reading << u"upgrade: "_s + entries.join(u", "_s);
+    });
+
+    QObject::connect(&logic, &Logic::gameOver, &logic, [&replay](const QStringList &winners) {
+        replay.gameOver = true;
+        replay.winners = winners;
+        replay.winners.sort();
+        replay.reading << u"game over: "_s + replay.winners.join(u", "_s);
+    });
+
+    for (const QString &player : game.players) {
+        if (!logic.addPlayer(player)) {
+            replay.unanswered << u"%1 could not be seated in a game that has not begun"_s.arg(player);
+            return replay;
+        }
+    }
+
+    // Every round the record says began is begun here; a whole round runs inside one call, because
+    // each answer is handed back while the request that asked for it is still on the stack. The last
+    // round is the one the game ends on, or the answers run out before it does.
+    for (int round = 0; round < game.roundsBegan && !replay.gameOver; ++round) {
+        if (!logic.roundStart()) {
+            replay.unanswered << u"the game would not begin round %1"_s.arg(round + 1);
+            break;
+        }
+    }
+
+    return replay;
+}
 
 class tst_QMdmmNetworking : public QObject
 {
@@ -108,6 +386,7 @@ private slots:
     void server_keepsOneFilePerConnection();
     void client_keepsItsOwnRecordOfTheGame();
     void client_rebuildsTheGameFromTheNotifiesItRecorded();
+    void logic_reachesTheVerdictTheRecordingHolds();
     void viewOfRecord_readsTheViewOutOfTheName();
 };
 
@@ -4209,6 +4488,209 @@ void tst_QMdmmNetworking::client_rebuildsTheGameFromTheNotifiesItRecorded()
     Client replayedWithoutTheSlash(ClientConfiguration {}, nullptr);
     QVERIFY(replayedWithoutTheSlash.replay(dir.filePath(u"without-the-slash.txt"_s)));
     QVERIFY2(mirrorOf(replayedWithoutTheSlash.room()) != asPlayed, "a record without the slash rebuilt the game it was taken from");
+}
+
+// The game a record holds, fed back into a fresh Logic rather than into a room: the rules it was
+// played by, the players it was played by, and every answer they gave, in the order they gave them.
+// What comes out is the game's own account of itself -- each result it reported, then the verdict --
+// and the verdict is held against the one the record closed with.
+//
+// This is the half of #31-8 that does not need a window: it reads the server's own files, so every
+// player's answers are there and no client is involved. The record is a game that ends in its first
+// round (the same one the cases above play), because what a replay has to rebuild does not depend on
+// how long the game runs.
+void tst_QMdmmNetworking::logic_reachesTheVerdictTheRecordingHolds()
+{
+    // The server's records, beside the client's own: this case reads the server's, one per
+    // connection, and skips the subdirectory the client writes into.
+    const QString directory = Client::recordsDirectory();
+    QSet<QString> before;
+    for (const QString &entry : QDir(directory).entryList(QDir::Files))
+        before.insert(entry);
+
+    // A game that is over after one round. The knife has a single upgrade left in it, and the horse's
+    // damage and the hit points are at their maximum already, so the one kill this round can produce
+    // gives the killer exactly one point to spend, and spending it leaves that player with nothing
+    // left to upgrade: the room is over as soon as the upgrade phase has been answered.
+    LogicConfiguration conf = LogicConfiguration::defaults();
+    conf.setInitialMaxHp(1);
+    conf.setMaximumMaxHp(1);
+    conf.setInitialKnifeDamage(1);
+    conf.setMaximumKnifeDamage(2);
+    conf.setInitialHorseDamage(1);
+    conf.setMaximumHorseDamage(1);
+    conf.setPunishHpModifier(0); // no self-punish for slashing, so the killer survives its own round
+
+    ServerConfiguration serverConf = ServerConfiguration::defaults();
+    serverConf.setPlayerNumPerRoom(2);
+    serverConf.setTcpPort(16383);
+    serverConf.setLocalEnabled(false);
+    serverConf.setWebsocketEnabled(false);
+    serverConf.setRequestTimeout(60);
+
+    Server server(serverConf, conf);
+    QVERIFY(server.listen());
+
+    const QString host = u"qmdmm://localhost:16383"_s;
+
+    // Each player answers the requests that are not its move, so the round runs to its end
+    // unattended. The picks differ: the same pick on every side is a tie, and a round of ties is a
+    // round that never gets anywhere.
+    auto wireAnAutoPlayer = [&server](Client *player, Data::RockPaperScissors pick) {
+        Agent *agent = player->agent();
+        connect(agent, &Agent::rockPaperScissorsRequested, &server, [agent, pick]() { agent->rockPaperScissors(pick); });
+        connect(agent, &Agent::actionOrderRequested, &server, [agent](const QList<int> &remainedOrders, int, int selectionNum) {
+            QList<int> order;
+            for (int i = 0; i < selectionNum && i < remainedOrders.size(); ++i)
+                order << remainedOrders.at(i);
+            agent->actionOrder(order);
+        });
+        connect(agent, &Agent::upgradeRequested, &server, [player, agent](int remainingTimes) {
+            QList<Data::UpgradeItem> items;
+            Room *room = player->room();
+            Player *me = room != nullptr ? room->player(player->objectName()) : nullptr;
+            const int knifeLeft = me != nullptr ? me->upgradeKnifeRemainingTimes() : 0;
+            for (int i = 0; i < remainingTimes && i < knifeLeft; ++i)
+                items << Data::UpgradeKnife;
+            agent->upgrade(items);
+        });
+    };
+
+    auto *p1 = new Client(ClientConfiguration(), &server);
+    auto *p2 = new Client(ClientConfiguration(), &server);
+    wireAnAutoPlayer(p1, Data::Rock);
+    wireAnAutoPlayer(p2, Data::Scissors);
+
+    // p1 wins every rock-paper-scissors, so it is the only player who acts, and its round is the one
+    // the game ends on: buy a knife, walk to the city, walk to p2's place, slash it.
+    int step = 0;
+    connect(p1->agent(), &Agent::actionRequested, &server, [p1, p2, &step](int) {
+        switch (++step) {
+        case 1:
+            p1->agent()->action(Data::BuyKnife, {}, 0);
+            break;
+        case 2:
+            p1->agent()->action(Data::Move, {}, Data::Village);
+            break;
+        case 3:
+            p1->agent()->action(Data::Move, {}, p1->room()->player(p2->objectName())->place());
+            break;
+        case 4:
+            p1->agent()->action(Data::Slash, p2->objectName(), 0);
+            break;
+        default:
+            p1->agent()->action(Data::DoNothing, {}, 0);
+            break;
+        }
+    });
+    connect(p2->agent(), &Agent::actionRequested, &server, [p2](int) { p2->agent()->action(Data::DoNothing, {}, 0); });
+
+    bool over = false;
+    connect(p1->agent(), &Agent::gameOverNotified, &server, [&over](const QStringList &) { over = true; });
+
+    QVERIFY(p1->connectToHost(host, Data::StateOnline));
+    QVERIFY(p2->connectToHost(host, Data::StateOnline));
+
+    // The bound on the whole round, both players answering from this process's event loop. A local
+    // run deals the round in a fraction of a second -- this case costs the suite well under a second
+    // of its run -- and the same round on a CI runner is the estimate of several times that; 15 s is
+    // what the cases around this one give the same wait.
+    constexpr int roundFinishesWithinMs = 15000;
+    QTRY_VERIFY_WITH_TIMEOUT(over, roundFinishesWithinMs);
+
+    QStringList records;
+    for (const QString &name : QDir(directory).entryList(QDir::Files)) {
+        if (!before.contains(name))
+            records << QDir(directory).absoluteFilePath(name);
+    }
+    QCOMPARE(records.size(), 2);
+
+    RecordedGame recorded;
+    QString problem;
+    QVERIFY2(readRecordedGame(records, &recorded, &problem), qPrintable(problem));
+
+    // The verdict as the record states it, not as this case arranged for it: the names the game over
+    // carried and the rounds that ended before it.
+    QStringList recordedWinners = recorded.winners;
+    recordedWinners.sort();
+
+    const Replay replayed = replayRecordedGame(recorded);
+    QVERIFY2(replayed.unanswered.isEmpty(), qPrintable(replayed.unanswered.join(u"\n"_s)));
+    QVERIFY2(replayed.gameOver, "the replay never reached the end of the game");
+    QCOMPARE(replayed.winners, recordedWinners);
+    QCOMPARE(replayed.roundsEnded, recorded.roundsEnded);
+
+    const QString reading = replayed.reading.join(u"\n"_s);
+    QVERIFY(!reading.isEmpty());
+
+    // The same record, again and again: a replay that reached for the clock, the hash seed or
+    // anything else outside the record would drift over these runs.
+    for (int run = 1; run < 20; ++run) {
+        const Replay again = replayRecordedGame(recorded);
+        QVERIFY2(again.unanswered.isEmpty(), qPrintable(again.unanswered.join(u"\n"_s)));
+        QCOMPARE(again.reading.join(u"\n"_s), reading);
+    }
+
+    // The answer the game turns on: the slash that takes the last hit point off the other player.
+    // Read out of the record by what it does rather than by where it sits, because the position is
+    // the very thing this case is about.
+    QString slashing;
+    qsizetype slash = -1;
+    for (auto it = recorded.answers.constBegin(); it != recorded.answers.constEnd(); ++it) {
+        for (qsizetype i = 0; i < it.value().size(); ++i) {
+            const RecordedGame::Answer &candidate = it.value().at(i);
+            if (candidate.requestId != Protocol::RequestAction)
+                continue;
+            if (candidate.value.toObject().value(u"action"_s).toInt() == Data::Slash) {
+                slashing = it.key();
+                slash = i;
+            }
+        }
+    }
+    QVERIFY2(slash >= 0, "the record holds no slash, so there is nothing to take out of it");
+
+    // The negative control: the same record with that one answer taken out. The game then asks for an
+    // answer the record does not have -- the player goes on to spend its point, not to slash -- so the
+    // replay stops short of a verdict. That is what makes the readings above readings of the packets
+    // rather than of a game the replay would have reached anyway.
+    RecordedGame withoutTheSlash = recorded;
+    withoutTheSlash.answers[slashing].removeAt(slash);
+
+    const Replay cutShort = replayRecordedGame(withoutTheSlash);
+    QVERIFY2(!cutShort.unanswered.isEmpty(), "the record answered a request it held no answer for");
+    QVERIFY2(!cutShort.gameOver, "a record without the slash still reached the end of the game");
+    QCOMPARE(cutShort.roundsEnded, 0);
+
+    // And the other half of the same reading: the answers are read in the order the view gave them,
+    // not as a bag of answers the game may take in any order it likes. The turn's actions are given
+    // one place earlier, which puts the purchase at the end of the run-up to the slash instead of at
+    // its start. Every answer stays playable -- the rules in the record let a knife be bought
+    // wherever the player stands short of the village -- so the record's verdict still comes out and
+    // only the road to it moves.
+    //
+    // Only the answers to the action requests move, not the entries they sit in: a turn asks for
+    // rock-paper-scissors before each of its actions, and those answers belong to the requests that
+    // asked for them.
+    RecordedGame exchanged = recorded;
+    QList<RecordedGame::Answer> &queue = exchanged.answers[slashing];
+
+    QList<qsizetype> turn;
+    for (qsizetype i = 0; i < queue.size(); ++i) {
+        if (queue.at(i).requestId == Protocol::RequestAction)
+            turn << i;
+    }
+    QVERIFY2(turn.size() >= 3, "the record holds fewer than three actions to give in another order");
+
+    const RecordedGame::Answer purchased = queue.at(turn.at(0));
+    queue[turn.at(0)] = queue.at(turn.at(1));
+    queue[turn.at(1)] = queue.at(turn.at(2));
+    queue[turn.at(2)] = purchased;
+
+    const Replay swapped = replayRecordedGame(exchanged);
+    QVERIFY2(swapped.unanswered.isEmpty(), qPrintable(swapped.unanswered.join(u"\n"_s)));
+    QVERIFY2(swapped.gameOver, "giving the turn's answers in another order cost the replay the verdict the record holds");
+    QCOMPARE(swapped.winners, recordedWinners);
+    QVERIFY2(swapped.reading.join(u"\n"_s) != reading, "giving the turn's answers in another order left the reading as it was");
 }
 
 // Which seat a record is watched from is not in its packets but in the file's name: every line of the
