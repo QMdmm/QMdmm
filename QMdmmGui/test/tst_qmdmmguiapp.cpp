@@ -192,8 +192,8 @@ bool writeFile(const QString &path, const QByteArray &contents)
 // pins is the window the constructor builds -- its title, its content widget and the two
 // paths it hands to the client -- while what the scenes paint is the smoke test's own
 // subject. What the startup has to say about the view is a reading of its own, and it is
-// taken from a run of the program: the probe switch ends such a run once the window is up
-// (see main), and the log it leaves behind is what
+// taken from a run of the program: the --qmdmminternal-probe switch ends such a run once the
+// window is up (see main), and the log it leaves behind is what
 // theStartup_reachesTheViewWithoutWarningsFromTheBindings reads.
 class tst_QMdmmGuiApp : public QObject
 {
@@ -351,7 +351,7 @@ void tst_QMdmmGuiApp::theWindow_opensAtTheSizeTheLastRunWasClosedAt()
 // halves are read here -- the case is about what a whole run says, not about one end of it.
 void tst_QMdmmGuiApp::theStartup_reachesTheViewWithoutWarningsFromTheBindings()
 {
-    const RunResult result = runGui({u"--probe"_s});
+    const RunResult result = runGui({u"--qmdmminternal-probe"_s});
 
     QVERIFY(result.exitStatus == QProcess::NormalExit);
     QCOMPARE(result.exitCode, 0);

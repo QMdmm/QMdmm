@@ -28,7 +28,10 @@ int main(int argc, char *argv[])
     // Leaves as soon as the window is up (see the end of main), for the test that reads
     // what the startup wrote to the log. Out of the usage text: it is not a way to use
     // the client, it is a way to end a run of it that would otherwise only end by hand.
-    QCommandLineOption probeOption(u"probe"_s, u"Leave as soon as the window is up."_s);
+    // The prefix marks it as internal in the name itself, so someone reaching for an
+    // option they remember does not have to have read a page that sorts the options meant
+    // for users from the rest.
+    QCommandLineOption probeOption(u"qmdmminternal-probe"_s, u"Leave as soon as the window is up."_s);
     probeOption.setFlags(QCommandLineOption::HiddenFromHelp);
     parser.addOption(probeOption);
     parser.process(a);
