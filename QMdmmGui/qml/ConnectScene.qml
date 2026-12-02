@@ -2,8 +2,25 @@
 
 import QtQuick 6.5
 
+// The connect scene: what the player fills in before a game starts.
+//
+// Everything sits in one column inside the panel, and the panel is as tall as that column, so a
+// wording longer than the one this was written against makes the panel taller instead of pushing
+// the lower half of the form out of it. The captions are given the column's width to wrap in,
+// which is what keeps them inside the panel: they used to have no width at all, so a caption
+// wider than the panel was drawn past its edge, and the online half was placed at a fixed
+// distance from the top rather than below the local half, so the two could land on each other.
+//
+// `maximumPanelWidth` is not the size the content has to fit -- it caps how long a line may get
+// on a wide window, now that the captions wrap instead of running on.
 Item {
     id: scene
+
+    readonly property int controlHeight: 56
+    readonly property int gutter: 24
+    readonly property int maximumPanelWidth: 720
+    readonly property int panelPadding: 32
+    readonly property int stepButtonSize: 48
 
     signal back
     signal connectOnline(string host, string name)
@@ -17,179 +34,180 @@ Item {
         color: "#66000000"
     }
 
-    Item {
+    Rectangle {
+        id: panel
+
         anchors.centerIn: parent
-        height: 560
-        width: 720
+        border.color: "#555"
+        color: "#1b1b1b"
+        height: content.implicitHeight + 2 * scene.panelPadding
+        // Named for the case in tst_scene.qml that measures what this form draws against it.
+        objectName: "panel"
+        radius: 12
+        width: Math.min(parent.width - 2 * scene.gutter, scene.maximumPanelWidth)
 
-        Rectangle {
-            anchors.fill: parent
-            border.color: "#555"
-            color: "#1b1b1b"
-            radius: 12
-        }
+        Column {
+            id: content
 
-        Text {
-            id: title
+            spacing: 20
+            width: parent.width - 2 * scene.panelPadding
+            x: scene.panelPadding
+            y: scene.panelPadding
 
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.top: parent.top
-            anchors.topMargin: 24
-            color: "white"
-            font.pixelSize: 40
-            text: qsTr("Connect Game")
-        }
-
-        Text {
-            anchors.left: parent.left
-            anchors.leftMargin: 60
-            anchors.top: title.bottom
-            anchors.topMargin: 24
-            color: "#ccc"
-            font.pixelSize: game.fontSizeBody
-            text: qsTr("Your name")
-        }
-
-        Rectangle {
-            id: nameBox
-
-            anchors.left: parent.left
-            anchors.leftMargin: 60
-            anchors.top: title.bottom
-            anchors.topMargin: 56
-            border.color: "#666"
-            color: "#000"
-            height: 56
-            radius: 6
-            width: 600
-
-            TextInput {
-                id: nameInput
-
-                anchors.fill: parent
-                anchors.margins: 8
+            Text {
                 color: "white"
-                font.pixelSize: 28
-                text: "You"
-                verticalAlignment: TextInput.AlignVCenter
+                font.pixelSize: 40
+                horizontalAlignment: Text.AlignHCenter
+                text: qsTr("Connect Game")
+                width: parent.width
             }
-        }
 
-        // Local mode
-        Text {
-            anchors.left: parent.left
-            anchors.leftMargin: 60
-            anchors.top: nameBox.bottom
-            anchors.topMargin: 28
-            color: "#ccc"
-            font.pixelSize: game.fontSizeBody
-            text: qsTr("Local play (in-process server + bots fill the room)")
-        }
+            Column {
+                id: nameSection
 
-        Text {
-            anchors.left: parent.left
-            anchors.leftMargin: 60
-            anchors.top: nameBox.bottom
-            anchors.topMargin: 64
-            color: "white"
-            font.pixelSize: 28
-            text: qsTr("Players: ") + game.playerCount
-        }
+                spacing: 8
+                width: parent.width
 
-        Button {
-            anchors.left: parent.left
-            anchors.leftMargin: 200
-            anchors.top: nameBox.bottom
-            anchors.topMargin: 56
-            height: 48
-            text: "-"
-            width: 48
+                Text {
+                    color: "#ccc"
+                    font.pixelSize: game.fontSizeBody
+                    text: qsTr("Your name")
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                }
 
-            onClicked: game.playerCount = Math.max(1, game.playerCount - 1)
-        }
+                Rectangle {
+                    id: nameBox
 
-        Button {
-            anchors.left: parent.left
-            anchors.leftMargin: 260
-            anchors.top: nameBox.bottom
-            anchors.topMargin: 56
-            height: 48
-            text: "+"
-            width: 48
+                    border.color: "#666"
+                    color: "#000"
+                    height: scene.controlHeight
+                    radius: 6
+                    width: parent.width
 
-            onClicked: game.playerCount = Math.min(6, game.playerCount + 1)
-        }
+                    TextInput {
+                        id: nameInput
 
-        Button {
-            anchors.right: parent.right
-            anchors.rightMargin: 60
-            anchors.top: nameBox.bottom
-            anchors.topMargin: 52
-            height: 56
-            text: qsTr("Start local game")
-            width: 220
-
-            onClicked: scene.startLocal(nameInput.text)
-        }
-
-        // Online mode
-        Text {
-            anchors.left: parent.left
-            anchors.leftMargin: 60
-            anchors.top: parent.top
-            anchors.topMargin: 300
-            color: "#ccc"
-            font.pixelSize: game.fontSizeBody
-            text: qsTr("Online mode (connect to an external server, e.g. qmdmm://host:6366)")
-        }
-
-        Rectangle {
-            id: hostBox
-
-            anchors.left: parent.left
-            anchors.leftMargin: 60
-            anchors.top: parent.top
-            anchors.topMargin: 332
-            border.color: "#666"
-            color: "#000"
-            height: 48
-            radius: 6
-            width: 420
-
-            TextInput {
-                id: hostInput
-
-                anchors.fill: parent
-                anchors.margins: 8
-                color: "white"
-                font.pixelSize: game.fontSizeBody
-                text: "qmdmm://localhost:6366"
-                verticalAlignment: TextInput.AlignVCenter
+                        anchors.fill: parent
+                        anchors.margins: 8
+                        color: "white"
+                        font.pixelSize: 28
+                        text: "You"
+                        verticalAlignment: TextInput.AlignVCenter
+                    }
+                }
             }
-        }
 
-        Button {
-            anchors.right: parent.right
-            anchors.rightMargin: 60
-            anchors.top: parent.top
-            anchors.topMargin: 328
-            height: 56
-            text: qsTr("Connect")
-            width: 180
+            Column {
+                id: localSection
 
-            onClicked: scene.connectOnline(hostInput.text, nameInput.text)
-        }
+                spacing: 12
+                width: parent.width
 
-        Button {
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: 16
-            anchors.left: parent.left
-            anchors.leftMargin: 60
-            height: 48
-            text: qsTr("Back")
-            width: 120
+                Text {
+                    color: "#ccc"
+                    font.pixelSize: game.fontSizeBody
+                    text: qsTr("Local play (in-process server + bots fill the room)")
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                }
 
-            onClicked: scene.back()
+                Row {
+                    spacing: 16
+
+                    Button {
+                        height: scene.stepButtonSize
+                        text: "-"
+                        width: scene.stepButtonSize
+
+                        onClicked: game.playerCount = Math.max(1, game.playerCount - 1)
+                    }
+
+                    Button {
+                        height: scene.stepButtonSize
+                        text: "+"
+                        width: scene.stepButtonSize
+
+                        onClicked: game.playerCount = Math.min(6, game.playerCount + 1)
+                    }
+
+                    Text {
+                        color: "white"
+                        font.pixelSize: 28
+                        height: scene.stepButtonSize
+                        text: qsTr("Players: ") + game.playerCount
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                }
+
+                Button {
+                    height: scene.controlHeight
+                    text: qsTr("Start local game")
+                    width: localSection.width
+
+                    onClicked: scene.startLocal(nameInput.text)
+                }
+            }
+
+            Column {
+                id: onlineSection
+
+                spacing: 12
+                width: parent.width
+
+                Text {
+                    color: "#ccc"
+                    font.pixelSize: game.fontSizeBody
+                    text: qsTr("Online mode (connect to an external server, e.g. qmdmm://host:6366)")
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                }
+
+                Row {
+                    id: onlineRow
+
+                    spacing: 16
+
+                    Rectangle {
+                        id: hostBox
+
+                        border.color: "#666"
+                        color: "#000"
+                        height: scene.controlHeight
+                        radius: 6
+                        width: onlineSection.width - connectButton.width - onlineRow.spacing
+
+                        TextInput {
+                            id: hostInput
+
+                            anchors.fill: parent
+                            anchors.margins: 8
+                            color: "white"
+                            font.pixelSize: game.fontSizeBody
+                            text: "qmdmm://localhost:6366"
+                            verticalAlignment: TextInput.AlignVCenter
+                        }
+                    }
+
+                    Button {
+                        id: connectButton
+
+                        height: scene.controlHeight
+                        text: qsTr("Connect")
+                        width: 180
+
+                        onClicked: scene.connectOnline(hostInput.text, nameInput.text)
+                    }
+                }
+            }
+
+            Button {
+                height: 48
+                text: qsTr("Back")
+                width: 120
+
+                onClicked: scene.back()
+            }
         }
     }
 }
