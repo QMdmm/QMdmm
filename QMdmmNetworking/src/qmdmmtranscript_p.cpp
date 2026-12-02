@@ -18,12 +18,12 @@ namespace {
 // The instant a record began, in the shape it is written in and read back out of. Fixed width is
 // what makes the view the rest of the name: nothing after the stamp is looked at to find where the
 // stamp ends.
-constexpr auto recordStampFormat = "yyyyMMdd-HHmmss-zzz";
+constexpr char recordStampFormat[] = "yyyyMMdd-HHmmss-zzz";
 
 // Counted off the format above rather than measured: "yyyyMMdd" + '-' + "HHmmss" + '-' + "zzz".
 constexpr qsizetype recordStampLength = 19;
 
-constexpr auto recordSuffix = ".txt";
+constexpr char recordSuffix[] = ".txt";
 
 // Whether the opening of a name is a stamp: digits where the format has digits and the format's own
 // separators where it has those. A file whose name merely ends in the suffix is not a record.
