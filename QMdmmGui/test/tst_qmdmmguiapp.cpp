@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+#include <QAction>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -146,19 +147,30 @@ QString recordPathFor(const QString &directory, const QString &view)
 // start and the verdict, one packet per line. Nothing in those lines says which seat the file is
 // being watched from -- a room broadcasts to everyone, so one game reads the same in either seat's
 // record, and the name the file is written under is what tells them apart.
-QByteArray recordOfAGame(const QString &view, const QString &other)
+//
+// @p chatLines packets of speech are put between the start and the verdict, which is what a match
+// that went on for a while holds. A record is played a packet per beat (see
+// QMdmmGameClient::openRecord), so a record with more of them is one a speed has room to show on.
+QByteArray recordOfAGame(const QString &view, const QString &other, int chatLines = 0)
 {
     const QMdmmCore::Packet configuration {QMdmmCore::Protocol::NotifyConfiguration, QJsonObject(QMdmmCore::LogicConfiguration::defaults())};
     const QMdmmCore::Packet firstSeat {QMdmmCore::Protocol::NotifyPlayerAdded, QJsonObject {{u"playerName"_s, view}, {u"screenName"_s, u"Alice"_s}, {u"agentState"_s, 0}}};
     const QMdmmCore::Packet secondSeat {QMdmmCore::Protocol::NotifyPlayerAdded, QJsonObject {{u"playerName"_s, other}, {u"screenName"_s, u"Bob"_s}, {u"agentState"_s, 0}}};
     const QMdmmCore::Packet start {QMdmmCore::Protocol::NotifyGameStart, QJsonObject {}};
+    const QMdmmCore::Packet spoken {QMdmmCore::Protocol::NotifySpoken, QJsonObject {{u"playerName"_s, view}, {u"content"_s, u"aGVsbG8="_s}}};
     const QMdmmCore::Packet verdict {QMdmmCore::Protocol::NotifyGameOver, QJsonArray {view}};
 
     QByteArray lines;
-    for (const QMdmmCore::Packet &packet : {configuration, firstSeat, secondSeat, start, verdict}) {
+    for (const QMdmmCore::Packet &packet : {configuration, firstSeat, secondSeat, start}) {
         lines += packet.serialize();
         lines += '\n';
     }
+    for (int i = 0; i < chatLines; ++i) {
+        lines += spoken.serialize();
+        lines += '\n';
+    }
+    lines += verdict.serialize();
+    lines += '\n';
     return lines;
 }
 
@@ -170,6 +182,31 @@ bool writeFile(const QString &path, const QByteArray &contents)
         return false;
     return file.write(contents) == contents.size();
 }
+
+// The entry of @p menu that reads @p text, or nullptr when it has none. A case drives the window
+// through these rather than through the bridge behind it: what is being held is that the entries are
+// wired to the bridge, and a call made past them would pass for a window whose menus do nothing.
+QAction *entryOf(QMenu *menu, const QString &text)
+{
+    const QList<QAction *> entries = menu->actions();
+    for (QAction *entry : entries) {
+        if (entry->text() == text)
+            return entry;
+    }
+    return nullptr;
+}
+
+// How long a stopped record is left alone before it is read again: a few beats of the pace a record
+// starts at (see QMdmmGameClient::openRecord), which is long enough that one still running would
+// have moved on. The length does not track the machine -- a slower runner cannot make a stopped
+// record move -- so it owes no reading from a runner.
+constexpr int RecordStoppedForMs = 300;
+
+// How long the two records of the pace case get to play out. The one at the pace a record starts at
+// carries more packets than a short one and is over in about a second and a half on this machine; a
+// runner is several times slower, and thirty seconds is the estimate for it. What the case asserts
+// is which of the two finishes first, not how long either took.
+constexpr int RecordPlaysWithinMs = 30000;
 
 } // namespace
 
@@ -209,6 +246,7 @@ private slots:
     void theScene_givesEveryTextItsSize();
     void theWindow_offersItsRecordEntry();
     void theWindow_showsTheSeatItsRecordWasWrittenFrom();
+    void theWindow_drivesThePaceOfARecord();
 
 private:
     // The home this process resolves, which is where a window that is closed leaves its size.
@@ -402,7 +440,10 @@ void tst_QMdmmGuiApp::theScene_givesEveryTextItsSize()
 // Opening a record is the window's own entry rather than a button of the scene -- what it opens is
 // not part of a game, and the scene is the game. The dialog behind the entry cannot be driven from
 // here (it is modal, and a case that opened one would wait for a user), so what is held is that the
-// entry is there: one menu, and the one action in it.
+// entry is there: a File menu, and the one action in it.
+//
+// Driving a record is the other menu, and it is there only while a record is open: a window that is
+// showing a game has no playback to stop, step or speed up.
 void tst_QMdmmGuiApp::theWindow_offersItsRecordEntry()
 {
     MainWindow window(u""_s, u""_s);
@@ -411,12 +452,27 @@ void tst_QMdmmGuiApp::theWindow_offersItsRecordEntry()
     QVERIFY(bar != nullptr);
 
     const QList<QAction *> menus = bar->actions();
-    QCOMPARE(menus.size(), 1);
-    QVERIFY(menus.constFirst()->menu() != nullptr);
+    QCOMPARE(menus.size(), 2);
+    QCOMPARE(menus.at(0)->text(), u"&File"_s);
+    QCOMPARE(menus.at(1)->text(), u"&Playback"_s);
+    QVERIFY(menus.at(0)->menu() != nullptr);
+    QVERIFY(menus.at(1)->menu() != nullptr);
 
-    const QList<QAction *> entries = menus.constFirst()->menu()->actions();
+    const QList<QAction *> entries = menus.at(0)->menu()->actions();
     QCOMPARE(entries.size(), 1);
     QCOMPARE(entries.constFirst()->text(), u"Open record..."_s);
+
+    const QList<QAction *> playback = menus.at(1)->menu()->actions();
+    QCOMPARE(playback.at(0)->text(), u"Pause"_s);
+    QCOMPARE(playback.at(1)->text(), u"Continue"_s);
+    QCOMPARE(playback.at(2)->text(), u"Step forward"_s);
+    QCOMPARE(playback.at(3)->text(), u"Speed"_s);
+    QVERIFY(playback.at(3)->menu() != nullptr);
+    QCOMPARE(playback.at(3)->menu()->actions().size(), 3);
+
+    // A window nobody has opened a record in has nothing for those entries to drive.
+    QVERIFY(menus.at(0)->isVisible());
+    QVERIFY(!menus.at(1)->isVisible());
 }
 
 // A record is a game's packets, one per line (see QMdmmNetworking::Client::replay), and the seat it
@@ -464,6 +520,15 @@ void tst_QMdmmGuiApp::theWindow_showsTheSeatItsRecordWasWrittenFrom()
     QCOMPARE(second->isYou(seatA), false);
     QCOMPARE(second->isYou(seatB), true);
 
+    // A window plays a record rather than showing it all at once (see QMdmmGameClient::openRecord),
+    // so where the game ends is reached by handing it the rest of the packets rather than by waiting
+    // for a beat to carry each of them in.
+    for (QMdmmGameClient *window : {first, second}) {
+        window->pauseRecord();
+        while (window->stepRecord()) {
+        }
+    }
+
     // A window shows the game the record holds: the same seats, the display names the record
     // announced, and the verdict it ends on -- what differs between the windows is which seat is
     // theirs.
@@ -490,6 +555,105 @@ void tst_QMdmmGuiApp::theWindow_showsTheSeatItsRecordWasWrittenFrom()
     QVERIFY(!second->openRecord(damaged));
     QVERIFY(second->localName().isEmpty());
     QCOMPARE(second->gameState(), u"start"_s);
+}
+
+// A record is played at a beat rather than shown whole (see QMdmmGameClient::openRecord), and the
+// playback entries are what a viewer drives that beat with: stop it, go on from where it stopped, or
+// move it on by one packet, and how fast it runs. Each of them is held here, the speed on two windows
+// playing the same record -- which of the two is over first is a comparison between those two runs,
+// not a claim about how fast the machine they ran on is.
+void tst_QMdmmGuiApp::theWindow_drivesThePaceOfARecord()
+{
+    const QString seat = u"Seat A"_s;
+
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString record = recordPathFor(directory.path(), seat);
+    QVERIFY2(writeFile(record, recordOfAGame(seat, u"Seat B"_s)), qPrintable(record));
+
+    MainWindow window(u""_s, u""_s);
+    auto *bridge = window.findChild<QMdmmGameClient *>();
+    QVERIFY(bridge != nullptr);
+    QVERIFY(bridge->openRecord(record));
+
+    // A record is open now, and the entries that drive one are there for it.
+    QVERIFY(bridge->recordOpen());
+    QMenuBar *bar = window.menuBar();
+    QVERIFY(bar != nullptr);
+    QVERIFY(bar->actions().at(1)->isVisible());
+    QMenu *playback = bar->actions().at(1)->menu();
+    QVERIFY(playback != nullptr);
+
+    QAction *pause = entryOf(playback, u"Pause"_s);
+    QAction *goOn = entryOf(playback, u"Continue"_s);
+    QAction *step = entryOf(playback, u"Step forward"_s);
+    QVERIFY(pause != nullptr);
+    QVERIFY(goOn != nullptr);
+    QVERIFY(step != nullptr);
+
+    // Nothing of the record is in the room yet: the first packet goes in one beat after the record
+    // was taken, which is what makes the beat something a viewer can stop.
+    QCOMPARE(bridge->players().size(), qsizetype(0));
+
+    pause->trigger();
+    QTest::qWait(RecordStoppedForMs);
+    QCOMPARE(bridge->players().size(), qsizetype(0));
+    QVERIFY(bridge->logicConfiguration().isEmpty());
+
+    // One step, one packet: a record opens with the rules the room hands a joining player, and those
+    // land in the configuration rather than in the room.
+    step->trigger();
+    QVERIFY(!bridge->logicConfiguration().isEmpty());
+    QCOMPARE(bridge->players().size(), qsizetype(0));
+
+    // Then the seats as they joined, one each.
+    step->trigger();
+    QCOMPARE(bridge->players().size(), qsizetype(1));
+    QCOMPARE(bridge->localName(), seat);
+    step->trigger();
+    QCOMPARE(bridge->players().size(), qsizetype(2));
+
+    // Going on from where it stopped plays the rest of the record out, up to the verdict.
+    goOn->trigger();
+    QTRY_COMPARE_WITH_TIMEOUT(bridge->gameState(), u"gameover"_s, RecordPlaysWithinMs);
+    QCOMPARE(bridge->players().size(), qsizetype(2));
+
+    // A step past the last line has nothing to hand over.
+    QVERIFY(!bridge->stepRecord());
+
+    // The same game once more, with the chatter a match that went on for a while holds: a beat is
+    // per packet, so the difference between two speeds is counted in packets.
+    const QString paced = recordPathFor(directory.path(), u"Seat C"_s);
+    QVERIFY2(writeFile(paced, recordOfAGame(u"Seat C"_s, u"Seat D"_s, 10)), qPrintable(paced));
+
+    MainWindow slowWindow(u""_s, u""_s);
+    MainWindow fastWindow(u""_s, u""_s);
+    auto *slow = slowWindow.findChild<QMdmmGameClient *>();
+    auto *fast = fastWindow.findChild<QMdmmGameClient *>();
+    QVERIFY(slow != nullptr);
+    QVERIFY(fast != nullptr);
+
+    QVERIFY(slow->openRecord(paced));
+    QVERIFY(fast->openRecord(paced));
+
+    // The speed is asked for before any beat has gone by: the calls here are made one after another,
+    // with no event loop running in between, so no packet has been handed over yet.
+    QMenu *fastPlayback = fastWindow.menuBar()->actions().at(1)->menu();
+    QVERIFY(fastPlayback != nullptr);
+    QAction *speed = entryOf(fastPlayback, u"Speed"_s);
+    QVERIFY(speed != nullptr);
+    QVERIFY(speed->menu() != nullptr);
+    QAction *faster = entryOf(speed->menu(), u"4x"_s);
+    QVERIFY(faster != nullptr);
+    faster->trigger();
+
+    QTRY_COMPARE_WITH_TIMEOUT(fast->gameState(), u"gameover"_s, RecordPlaysWithinMs);
+    // A higher speed is not a shorter record: with the fast one played out, the slow one is still in
+    // the middle of it.
+    QVERIFY(slow->gameState() != u"gameover"_s);
+
+    QTRY_COMPARE_WITH_TIMEOUT(slow->gameState(), u"gameover"_s, RecordPlaysWithinMs);
+    QCOMPARE(slow->players().size(), qsizetype(2));
 }
 
 QTEST_MAIN(tst_QMdmmGuiApp)

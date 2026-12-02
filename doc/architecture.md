@@ -119,8 +119,9 @@ socket, and replays the round events the client missed so its mirror converges
   `QMdmmServer` process of its own, connects to it over a local socket and fills
   the other seats with `QMdmmBot` processes started against that socket; an
   online game connects to a running `QMdmmServer` over TCP or WebSocket. Its
-  File menu also opens a recorded match, which is shown from the seat the record
-  was written for without a connection or a server behind it (see `replay`).
+  File menu also plays a recorded match back, from the seat the record was
+  written for, with no connection or a server behind it, at a pace its Playback
+  menu stops, steps and speeds up (see `beginReplay`).
 - **`QMdmmBot`** — a scripted client. It reuses `Client` and `Agent` like
   `QMdmmGui`, but drives them with a bot strategy (chosen with `-s`:
   `knifePreferred` / `horsePreferred` / `rl`) instead of a human.

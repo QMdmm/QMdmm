@@ -51,6 +51,13 @@ constexpr int REQUEST_TIMEOUT_SECONDS = 20;
 constexpr int ProcessStartTimeoutMs = 5000;
 constexpr int ProcessShutdownTimeoutMs = 5000;
 
+// The beat a record is played at when the viewer has asked for no other, in milliseconds per
+// packet, handed out by QMdmmGameClient::setRecordSpeed. It is this side's own number rather than
+// the record's: a record is a game's packets and nothing about when they were played (see
+// QMdmmNetworking::Client::beginReplay), so somebody has to choose a beat, and this is one a round
+// can be followed at. The speeds the window offers are divisions of it.
+constexpr int RecordPaceMs = 100;
+
 // The two programs a local game runs as child processes, named the way the build tree and the
 // packages lay them out. The number in each name is the Qt major version, as in the target
 // names; the executable it points at may carry a version suffix of its own.
@@ -84,6 +91,9 @@ QMdmmGameClient::QMdmmGameClient(QObject *parent)
     , m_room(nullptr)
     , m_state(GameState::Start)
     , m_playerCount(3)
+    , m_recordOpen(false)
+    , m_recordPaused(false)
+    , m_recordSpeed(1)
 {
 }
 
@@ -105,6 +115,15 @@ void QMdmmGameClient::reset()
 
     delete m_human;
     m_human = nullptr;
+
+    // A record went with the client that held it, so there is no pace left to drive. Said before
+    // the rest of the teardown rather than after it: what reads this is a menu, and a menu entry
+    // for a replay that is already gone is the state this is here to avoid.
+    if (m_recordOpen) {
+        m_recordOpen = false;
+        m_recordPaused = false;
+        emit recordOpenChanged();
+    }
 
     stopLocalServer();
 
@@ -682,7 +701,16 @@ bool QMdmmGameClient::openRecord(const QString &filePath)
     // as they are replayed. What the scene ends on is where the game did.
     setGameState(GameState::Lobby);
 
-    if (!m_human->replay(filePath)) {
+    // The record is played rather than shown whole, and the beat is set before the record is taken
+    // so that the first packet waits for it like every other (see pauseRecord). A record that turns
+    // out to be unreadable leaves nothing to drive: beginReplay's refusal is the same one replay's
+    // is, and the teardown below says the pace is gone again.
+    m_recordOpen = true;
+    m_recordPaused = false;
+    emit recordOpenChanged();
+    m_human->setReplayInterval(RecordPaceMs / m_recordSpeed);
+
+    if (!m_human->beginReplay(filePath)) {
         // A record that could not be read whole is not a game to show half of: the room it left
         // behind is given up with the client, and the window goes back to where it started.
         reset();
@@ -693,6 +721,54 @@ bool QMdmmGameClient::openRecord(const QString &filePath)
 
     setStatusMessage(tr("Showing a recorded game"));
     return true;
+}
+
+void QMdmmGameClient::pauseRecord()
+{
+    if (m_human == nullptr)
+        return;
+
+    // Nothing is handed over while the record is stopped, which is what a pace of zero means to a
+    // replay: it is not a fast one (see QMdmmNetworking::Client::setReplayInterval).
+    m_recordPaused = true;
+    m_human->setReplayInterval(0);
+}
+
+void QMdmmGameClient::resumeRecord()
+{
+    if (m_human == nullptr)
+        return;
+
+    m_recordPaused = false;
+    m_human->setReplayInterval(RecordPaceMs / m_recordSpeed);
+}
+
+bool QMdmmGameClient::stepRecord()
+{
+    // A step while the record is playing is one packet on top of the pace rather than instead of
+    // it: the two are the same hand-over, and a viewer who asks for one asks for the next packet
+    // now.
+    return m_human != nullptr && m_human->stepReplay();
+}
+
+void QMdmmGameClient::setRecordSpeed(int speed)
+{
+    // The speeds the window offers, and no others: a beat from elsewhere would be one no entry in
+    // the menu could stand for.
+    if (speed != 1 && speed != 2 && speed != 4)
+        return;
+
+    m_recordSpeed = speed;
+
+    // Asked for while the record is stopped, this is the speed it goes on at; asked for while it
+    // plays, it takes effect from the next packet.
+    if (m_recordOpen && !m_recordPaused)
+        m_human->setReplayInterval(RecordPaceMs / m_recordSpeed);
+}
+
+bool QMdmmGameClient::recordOpen() const
+{
+    return m_recordOpen;
 }
 
 bool QMdmmGameClient::requestIsForTheHuman()

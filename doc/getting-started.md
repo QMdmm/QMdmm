@@ -218,10 +218,17 @@ the other seats with `QMdmmBot` processes; an online game connects to a running
 Every game a client plays is also written out as a record: one file per player's
 view, holding the packets of that game, under the runtime data directory (the
 server writes one for each connection it served; the client writes its own under
-`client/` inside that directory). "File > Open record..." shows one of them
+`client/` inside that directory). "File > Open record..." plays one of them
 again - the whole match, from the seat the record was written for, with no server
 and no connection behind it. Opening the record of another seat in another window
 is how the same game is watched from the other side.
+
+The match is played back rather than shown at once, and the "Playback" menu drives
+that playing: "Pause" stops it where it has got to, "Continue" goes on from there,
+"Step forward" hands it one packet, and "Speed" divides the beat it runs at (1x,
+2x and 4x). The menu is there while a record is open and not otherwise; a match
+that is played out is still on screen, and stepping past its last packet does
+nothing.
 
 ### The programs a local game runs
 

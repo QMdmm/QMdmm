@@ -9,6 +9,7 @@
 #include <QMdmmSettings>
 
 #include <QAction>
+#include <QActionGroup>
 #include <QCloseEvent>
 #include <QFileDialog>
 #include <QMenu>
@@ -98,6 +99,31 @@ MainWindow::MainWindow(const QString &serverProgram, const QString &botProgram, 
     QMenu *fileMenu = menuBar()->addMenu(tr("&File"));
     QAction *openRecord = fileMenu->addAction(tr("Open record..."));
     connect(openRecord, &QAction::triggered, this, &MainWindow::openRecord);
+
+    // Driving a record is the other side of opening one, and it has a menu of its own for the same
+    // reason: none of it belongs to a game. The whole menu is there only while a record is open --
+    // a window showing a game has no replay to stop, step or speed up (see QMdmmGameClient's
+    // playback entries for what each of these moves).
+    QMenu *playback = menuBar()->addMenu(tr("&Playback"));
+    connect(playback->addAction(tr("Pause")), &QAction::triggered, game, &QMdmmGameClient::pauseRecord);
+    connect(playback->addAction(tr("Continue")), &QAction::triggered, game, &QMdmmGameClient::resumeRecord);
+    connect(playback->addAction(tr("Step forward")), &QAction::triggered, game, &QMdmmGameClient::stepRecord);
+
+    // One pace, divided: each of these is the factor the pace is divided by, and the one a record
+    // starts at is 1x, which is the entry checked here.
+    QMenu *speed = playback->addMenu(tr("Speed"));
+    QActionGroup *speeds = new QActionGroup(playback);
+    speeds->setExclusive(true);
+    for (const int factor : {1, 2, 4}) {
+        QAction *choice = speed->addAction(tr("%1x").arg(factor));
+        choice->setCheckable(true);
+        choice->setChecked(factor == 1);
+        speeds->addAction(choice);
+        connect(choice, &QAction::triggered, game, [game, factor]() { game->setRecordSpeed(factor); });
+    }
+
+    playback->menuAction()->setVisible(game->recordOpen());
+    connect(game, &QMdmmGameClient::recordOpenChanged, playback->menuAction(), [playback, game]() { playback->menuAction()->setVisible(game->recordOpen()); });
 }
 
 // Where the records are is this side's own convention, not the user's: the program writes them

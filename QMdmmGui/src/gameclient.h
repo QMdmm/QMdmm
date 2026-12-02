@@ -30,6 +30,7 @@ class QMdmmGameClient : public QObject
     Q_PROPERTY(int playerCount READ playerCount WRITE setPlayerCount NOTIFY playerCountChanged)
     Q_PROPERTY(QString serverProgram READ serverProgram NOTIFY programPathsChanged)
     Q_PROPERTY(QString botProgram READ botProgram NOTIFY programPathsChanged)
+    Q_PROPERTY(bool recordOpen READ recordOpen NOTIFY recordOpenChanged)
     Q_PROPERTY(int stateMaskOnline READ stateMaskOnline CONSTANT)
     Q_PROPERTY(int stateMaskBot READ stateMaskBot CONSTANT)
     Q_PROPERTY(int stateMaskTrust READ stateMaskTrust CONSTANT)
@@ -113,8 +114,9 @@ public:
     Q_INVOKABLE void disconnectAll();
 
     // Show the game a record holds instead of playing one: the window becomes the seat the record is
-    // the view of, and the scene comes up on the room as the game left it. No connection and no
-    // server take part (see QMdmmNetworking::Client::replay), so this works with nothing else
+    // the view of, and the scene follows the game as it is played back rather than landing on the
+    // room as the game left it -- see pauseRecord for the pace that runs on. No connection and no
+    // server take part (see QMdmmNetworking::Client::beginReplay), so this works with nothing else
     // running.
     //
     // A record whose name does not say whose view it is is refused rather than shown with nobody
@@ -122,6 +124,25 @@ public:
     // and so is a record whose lines are not all packets, rather than shown as far as it reads.
     // Either refusal is reported on the strip and leaves the window on the start scene.
     Q_INVOKABLE bool openRecord(const QString &filePath);
+
+    // A record is played rather than shown all at once, and what a viewer asks of that playing is
+    // to stop it, to go on from where it stopped, or to move it on by a single packet (see
+    // openRecord for what starts one, and QMdmmNetworking::Client::beginReplay for the pace it runs
+    // on). None of them does anything while no record is open.
+    //
+    // The interval between packets is not something a record holds -- it is a game's packets and
+    // nothing about when they were played -- so it is this side's to choose: setRecordSpeed divides
+    // the pace a record starts at, and a paused record is one that is handed nothing rather than one
+    // that is handed slowly. A record that has played out is still open, since the window goes on
+    // showing it: an entry asked for then has nothing left to hand over, rather than being gone.
+    Q_INVOKABLE void pauseRecord();
+    Q_INVOKABLE void resumeRecord();
+    Q_INVOKABLE bool stepRecord();
+    Q_INVOKABLE void setRecordSpeed(int speed);
+
+    // Whether a record is open. What the window's playback entries hang on: a record is what this
+    // window shows instead of a game, and a window showing a game has no pace to drive.
+    [[nodiscard]] bool recordOpen() const;
 
     // Request replies (for the human player)
     Q_INVOKABLE void replyRps(int rps);
@@ -163,6 +184,7 @@ signals:
     void statusMessageChanged(const QString &);
     void playerCountChanged();
     void programPathsChanged();
+    void recordOpenChanged();
 
     void requestRockPaperScissors(const QStringList &playerNames, int strivedOrder);
     void requestActionOrder(const QList<int> &remainedOrders, int maximumOrder, int selectionNum);
@@ -224,6 +246,11 @@ private:
     QVariantMap m_logicConfiguration;
     QString m_status;
     int m_playerCount;
+    // How a record is played (see pauseRecord): whether one is open at all, whether it is running,
+    // and the factor the pace it runs at is divided by.
+    bool m_recordOpen;
+    bool m_recordPaused;
+    int m_recordSpeed;
     QString m_serverProgram;
     QString m_botProgram;
 
