@@ -167,11 +167,27 @@ struct Replay
     int roundsEnded = 0;
     bool gameOver = false;
 
+    // What the seats were left with. Kept apart from the reading: a record says what each player
+    // did, and this is what those actions came to, read off the game rather than off the record.
+    QStringList hitPoints;
+
     // A request the recording could not answer. The game then stops where the answers ran out, which
     // is a reading of the record rather than a failure of the replay -- unless the record was meant
     // to answer it.
     QStringList unanswered;
 };
+
+// The hit points of every seat in @p room, named, in name order.
+QStringList hitPointsOfEverySeat(const Room *room)
+{
+    QStringList names = room->playerNames();
+    names.sort();
+
+    QStringList seats;
+    for (const QString &name : names)
+        seats << u"%1 hp=%2"_s.arg(name).arg(room->player(name)->hp());
+    return seats;
+}
 
 // Feeds a recorded game back into a fresh Logic and reports what came out.
 //
@@ -316,6 +332,11 @@ Replay replayRecordedGame(const RecordedGame &game)
             break;
         }
     }
+
+    // Where the hit points are read: Logic plays in a room it holds as a child object, and the room
+    // is what its players are in.
+    if (const Room *room = logic.findChild<Room *>(); room != nullptr)
+        replay.hitPoints = hitPointsOfEverySeat(room);
 
     return replay;
 }
@@ -4589,13 +4610,16 @@ void tst_QMdmmNetworking::client_playsARecordOnePacketAtATime()
 
 // The game a record holds, fed back into a fresh Logic rather than into a room: the rules it was
 // played by, the players it was played by, and every answer they gave, in the order they gave them.
-// What comes out is the game's own account of itself -- each result it reported, then the verdict --
-// and the verdict is held against the one the record closed with.
+// What comes out is the game's own account of itself -- each result it reported, then the verdict
+// and the hit points the seats were left with. The verdict is held against the one the record closed
+// with, the hit points against the game that was played.
 //
 // This is the half of #31-8 that does not need a window: it reads the server's own files, so every
-// player's answers are there and no client is involved. The record is a game that ends in its first
-// round (the same one the cases above play), because what a replay has to rebuild does not depend on
-// how long the game runs.
+// player's answers are there and the replay is fed from the record alone. What the game ended on is
+// read off the room a client keeps of it, which is the public view of that game.
+//
+// The record is a game that ends in its first round (the same one the cases above play), because
+// what a replay has to rebuild does not depend on how long the game runs.
 void tst_QMdmmNetworking::logic_reachesTheVerdictTheRecordingHolds()
 {
     // The server's records, beside the client's own: this case reads the server's, one per
@@ -4717,6 +4741,14 @@ void tst_QMdmmNetworking::logic_reachesTheVerdictTheRecordingHolds()
     QCOMPARE(replayed.winners, recordedWinners);
     QCOMPARE(replayed.roundsEnded, recorded.roundsEnded);
 
+    // The seats the game leaves behind, hit points included: the record states what each player did
+    // and the hit points are what those actions came to, so the game the record was taken from is
+    // read off the room p1 keeps of it -- a client applies the actions it is told about by the same
+    // rules the replay has just applied.
+    const QStringList asPlayed = hitPointsOfEverySeat(p1->room());
+    QVERIFY2(!replayed.hitPoints.isEmpty(), "the replay left no seats to read");
+    QCOMPARE(replayed.hitPoints, asPlayed);
+
     const QString reading = replayed.reading.join(u"\n"_s);
     QVERIFY(!reading.isEmpty());
 
@@ -4726,6 +4758,7 @@ void tst_QMdmmNetworking::logic_reachesTheVerdictTheRecordingHolds()
         const Replay again = replayRecordedGame(recorded);
         QVERIFY2(again.unanswered.isEmpty(), qPrintable(again.unanswered.join(u"\n"_s)));
         QCOMPARE(again.reading.join(u"\n"_s), reading);
+        QCOMPARE(again.hitPoints, asPlayed);
     }
 
     // The answer the game turns on: the slash that takes the last hit point off the other player.
