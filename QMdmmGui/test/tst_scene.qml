@@ -161,24 +161,34 @@ TestCase {
         var scene = makeConnectScene(1024, 700);
 
         var caption = null;
-        var oneLine = 0;
+        var linesTheEnglishTakes = 0;
         var texts = collectTexts(scene, []);
         for (var i = 0; i < texts.length; ++i) {
             if (String(texts[i].text).indexOf("Online mode") !== 0)
                 continue;
             caption = texts[i];
-            oneLine = texts[i].contentHeight;
+            linesTheEnglishTakes = texts[i].lineCount;
         }
         verify(caption !== null, "the online caption should be there");
 
-        caption.text = "A wording longer than the panel is wide stands in for a translation that " + "outgrew the English it replaced, and the form has to hold it.";
-        wait(50);
+        caption.text = "A wording longer than the panel is wide stands in for a translation that outgrew "
+                + "the English it replaced, and the form has to hold what it wrapped into without " + "letting it run on past the edge of the panel it is drawn on.";
+
+        // The form re-places its sections on the frame after the caption grows: until that frame
+        // the caption is already as tall as what it wrapped into while the row below it still sits
+        // where the old height put it. So the frame is the thing to wait for, and holding that long
+        // is enough -- one frame is what the re-placing takes, on any machine.
+        verify(waitForRendering(caption), "the caption should reach the screen");
 
         verifyTheFormFitsInsideThePanel(scene);
 
         // What it wrapped into is still one caption: the outline check above would also hold for a
         // caption that was cut short, which is not the same thing as one that was given room.
-        verify(caption.contentHeight > oneLine * 1.5, "the caption should have wrapped rather than run on");
+        // The reading is the line count against the English's, not a multiple of its height: how
+        // much room a line takes and where this wording falls over are for the platform's fonts to
+        // say, so the count is what carries from one of them to the next.
+        verify(caption.lineCount > linesTheEnglishTakes, "the longer wording should wrap into more lines than the one it replaced: " + caption.lineCount + " against "
+               + linesTheEnglishTakes);
     }
 
     // `enabled` is Item's own -- the button does not carry a flag of its own name -- and a
@@ -274,7 +284,7 @@ TestCase {
 
         var missing = replaceCaptionsWithChinese(scene);
         compare(missing, 0, missing + " wording(s) the table carries are not in the form");
-        wait(50);
+        verify(waitForRendering(scene), "the re-worded form should reach the screen");
 
         verifyTheFormFitsInsideThePanel(scene);
     }
