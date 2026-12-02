@@ -1912,11 +1912,15 @@ void tst_QMdmmBot::fullGame_theTwoStylesPlayAWholeMatchToTheEnd()
     // other.
 
     // A bot has its answer ready as soon as it is asked, so a request still
-    // unanswered a couple of seconds later is one that is never going to be
+    // unanswered well after it was put to the bot is one that is never going to be
     // answered. The server would hold such a request open for its own grace
     // period before treating the timeout as a disconnect; what catches a stalled
-    // bot here is the match deadline below, well before that.
-    serverConfiguration.setRequestTimeout(2);
+    // bot here is the match deadline below, well before that. The value is the
+    // shortest one a configuration may carry: it travels to the clients in the
+    // session half of the configuration notify, and a deadline below the floor is
+    // one their parser refuses -- which would cost every seat its connection
+    // rather than exercise the timer.
+    serverConfiguration.setRequestTimeout(15);
 
     QMdmmNetworking::Server server {serverConfiguration, rules};
     QVERIFY(server.listen());

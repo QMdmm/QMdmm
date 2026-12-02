@@ -118,9 +118,15 @@ bool readRecordedGame(const QStringList &paths, RecordedGame *game, QString *pro
 
             switch (packet.notifyId()) {
             case Protocol::NotifyConfiguration: {
+                // The same pair the client reads, read the same way: the rules under "logic", the
+                // session settings under "session". A record is held to the shape on the wire rather
+                // than to whatever the client happens to accept, so a record of one shape is not
+                // read as a game of another.
+                const QJsonObject pair = packet.value().toObject();
                 LogicConfiguration configuration;
-                if (!configuration.deserialize(packet.value())) {
-                    *problem = u"%1: the rules in the record are not a configuration"_s.arg(paths.at(path));
+                SessionConfiguration session;
+                if (!configuration.deserialize(pair.value(u"logic"_s)) || !session.deserialize(pair.value(u"session"_s))) {
+                    *problem = u"%1: the configuration in the record is not the pair a game opens with"_s.arg(paths.at(path));
                     return false;
                 }
                 game->configuration = configuration;
@@ -369,6 +375,8 @@ private slots:
     void client_disconnectsOnAbnormalPacket();
     void client_dropsOnAnUnparseablePacket_data();
     void client_dropsOnAnUnparseablePacket();
+    void client_dropsOnAConfigurationThatIsNotAPair_data();
+    void client_dropsOnAConfigurationThatIsNotAPair();
     void server_doesNotDropServerBoundNotify();
     void client_disconnectFromHostStopsAutoReconnect();
     void client_sendsHeartbeatPings();
@@ -953,11 +961,16 @@ void tst_QMdmmNetworking::client_reportsAgentStatesThroughOneSignal()
     QCOMPARE(reportedUntrusted.value(p2->objectName()), 0);
 }
 
-// The logic configuration is broadcast when a player joins a room, and the receiving client must
-// route it out through its selfAgent's configurationNotified signal -- filling the mirror
-// room's configuration alone only reaches whatever reads the room model directly. The operation
-// side (GUI, Bot) learns that the rules are in place from that signal, exactly like it learns
-// about a player joining or leaving.
+// The configuration is broadcast when a player joins a room, and the receiving client must route it
+// out through its selfAgent's configurationNotified signal -- filling the mirror room's
+// configuration alone only reaches whatever reads the room model directly. The operation side (GUI,
+// Bot) learns that the rules are in place from that signal, exactly like it learns about a player
+// joining or leaving.
+//
+// The payload is a pair, and both halves are read off the mirror afterwards: the rules and the
+// session settings beside them. Every value below differs from the default the receiver would fall
+// back to if it read the payload wrongly, which is what makes the readings say "these are the values
+// the server holds" rather than "these are the values nobody set".
 void tst_QMdmmNetworking::client_routesLogicConfigurationToSelfAgent()
 {
     LogicConfiguration conf = LogicConfiguration::defaults();
@@ -971,6 +984,7 @@ void tst_QMdmmNetworking::client_routesLogicConfigurationToSelfAgent()
     serverConf.setLocalEnabled(false);
     serverConf.setWebsocketEnabled(false);
     serverConf.setRequestTimeout(60);
+    serverConf.setSignInTimeout(8);
 
     Server server(serverConf, conf);
     QVERIFY(server.listen());
@@ -984,11 +998,14 @@ void tst_QMdmmNetworking::client_routesLogicConfigurationToSelfAgent()
     QVERIFY(p1->connectToHost(u"qmdmm://localhost:16379"_s, Data::StateOnline));
     QTRY_VERIFY_WITH_TIMEOUT(configRouted >= 1, 5000);
 
-    // What the signal announces has to be readable: it carries no payload, so the rules the
-    // server sent are the ones the mirror room now holds, field for field.
+    // What the signal announces has to be readable: it carries no payload, so the configuration the
+    // server sent is the one the mirror room now holds, field for field.
     QCOMPARE(p1->room()->logicConfiguration().initialMaxHp(), conf.initialMaxHp());
     QCOMPARE(p1->room()->logicConfiguration().maximumMaxHp(), conf.maximumMaxHp());
     QCOMPARE(p1->room()->logicConfiguration().enableLetMove(), conf.enableLetMove());
+    QCOMPARE(p1->room()->sessionConfiguration().requestTimeout(), serverConf.requestTimeout());
+    QCOMPARE(p1->room()->sessionConfiguration().signInTimeout(), serverConf.signInTimeout());
+    QCOMPARE(p1->room()->sessionConfiguration().playerNumPerRoom(), serverConf.playerNumPerRoom());
 }
 
 // The runtime managed toggle (D-021): the operation side flips the client's own agent with
@@ -2565,6 +2582,95 @@ void tst_QMdmmNetworking::client_dropsOnAnUnparseablePacket()
         // listener above would have heard it -- this is what tells the two apart.
         QVERIFY(!connectionLost);
     }
+}
+
+// The configuration notify is a pair -- the rules under "logic", the session settings under
+// "session" -- and a receiver handed anything else must commit neither half. A flat payload is the
+// shape this client accepted before the pair landed: its rules parser skips the keys it does not
+// know and answers the rest from defaults, so the game would be played by default rules on the
+// client while the server played by the ones it configured, and nothing on the wire would say so.
+// The guard turns that into a reported protocol error instead, which is what the connection drop in
+// the row carrying one flat object is.
+//
+// Written onto a raw TCP server's accepted socket for the same reason the case above does: only a
+// peer that skips the protocol layer can put a shape on the wire that the server never builds. Every
+// row is the same packet in the shape it is about, so what differs between them is the shape. The
+// row carrying the pair is the positive control for the others -- it reads the mirror and finds both
+// halves there, which a receiver that dropped every configuration would not -- and the row carrying
+// the rules without the session is what tells "read both, then commit" from "commit as one goes":
+// the rules under their key parse on their own, so a receiver that committed before reading the
+// second half would leave them in the mirror.
+void tst_QMdmmNetworking::client_dropsOnAConfigurationThatIsNotAPair_data()
+{
+    QTest::addColumn<bool>("asAPair");
+    QTest::addColumn<bool>("flat");
+
+    QTest::newRow("the pair") << true << false;
+    QTest::newRow("one flat object") << false << true;
+    QTest::newRow("the rules without the session") << false << false;
+}
+
+void tst_QMdmmNetworking::client_dropsOnAConfigurationThatIsNotAPair()
+{
+    QFETCH(bool, asAPair);
+    QFETCH(bool, flat);
+
+    // Values the receiver does not start with, so the reading is of what the packet carried rather
+    // than of what the room held before it.
+    LogicConfiguration conf = LogicConfiguration::defaults();
+    conf.setInitialMaxHp(7);
+
+    SessionConfiguration session = SessionConfiguration::defaults();
+    session.setPlayerNumPerRoom(4);
+
+    QJsonObject payload;
+    if (asAPair) {
+        payload.insert(u"logic"_s, QJsonObject(conf));
+        payload.insert(u"session"_s, QJsonObject(session));
+    } else if (flat) {
+        // The rules on their own, which is the shape this receiver used to be handed.
+        payload = QJsonObject(conf);
+    } else {
+        payload.insert(u"logic"_s, QJsonObject(conf));
+    }
+    const Packet packet(Protocol::NotifyConfiguration, payload);
+
+    QTcpServer rawServer;
+    QVERIFY(rawServer.listen(QHostAddress::LocalHost, 0));
+
+    bool sent = false;
+    QObject::connect(&rawServer, &QTcpServer::newConnection, &rawServer, [&rawServer, &sent, &packet]() {
+        QTcpSocket *sock = rawServer.nextPendingConnection();
+        if (sent)
+            return;
+        sent = true;
+        sock->write(packet.serialize().append('\n'));
+        sock->flush();
+    });
+
+    const QString host = u"qmdmm://127.0.0.1:%1"_s.arg(rawServer.serverPort());
+
+    auto *client = new Client(ClientConfiguration(), &rawServer);
+    bool connectionLost = false;
+    connect(client, &Client::socketConnectionLost, &rawServer, [&connectionLost](const QString &) { connectionLost = true; });
+
+    QVERIFY(client->connectToHost(host, Data::StateOnline));
+
+    if (!asAPair) {
+        QVERIFY2(QTest::qWaitFor([&connectionLost]() { return connectionLost; }, 5000), "the client kept the connection after a configuration that is not a pair");
+        // Neither half is committed: the room still answers what it answered before, so a payload the
+        // guard turns away cannot leave the mirror playing by half of it.
+        QVERIFY(client->room()->logicConfiguration().initialMaxHp() != conf.initialMaxHp());
+        QVERIFY(client->room()->sessionConfiguration().playerNumPerRoom() != session.playerNumPerRoom());
+        return;
+    }
+
+    // The pair lands whole: both halves are in the mirror, and the connection is still up.
+    QVERIFY2(QTest::qWaitFor([client, &conf]() { return client->room()->logicConfiguration().initialMaxHp() == conf.initialMaxHp(); }, 5000),
+             "the rules never reached the mirror room");
+    QCOMPARE(client->room()->sessionConfiguration().playerNumPerRoom(), session.playerNumPerRoom());
+    QVERIFY(!connectionLost);
+    QVERIFY(client->isConnected());
 }
 
 // A client that neither replies nor gives up is treated as gone: when a request goes out, the
@@ -4535,7 +4641,10 @@ void tst_QMdmmNetworking::client_playsARecordOnePacketAtATime()
 
     const QStringList joined {u"paced-a"_s, u"paced-b"_s, u"paced-c"_s};
     QList<QByteArray> lines;
-    lines << Packet(Protocol::NotifyConfiguration, QJsonObject(conf)).serialize();
+    QJsonObject configuration;
+    configuration.insert(u"logic"_s, QJsonObject(conf));
+    configuration.insert(u"session"_s, QJsonObject(SessionConfiguration::defaults()));
+    lines << Packet(Protocol::NotifyConfiguration, configuration).serialize();
     for (const QString &name : joined) {
         QJsonObject added;
         added.insert(u"playerName"_s, name);

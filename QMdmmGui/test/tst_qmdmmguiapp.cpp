@@ -20,6 +20,7 @@
 
 #include <QMdmmLogicConfiguration>
 #include <QMdmmProtocol>
+#include <QMdmmSessionConfiguration>
 #include <QMdmmSettings>
 
 #include "gameclient.h"
@@ -153,7 +154,12 @@ QString recordPathFor(const QString &directory, const QString &view)
 // QMdmmGameClient::openRecord), so a record with more of them is one a speed has room to show on.
 QByteArray recordOfAGame(const QString &view, const QString &other, int chatLines = 0)
 {
-    const QMdmmCore::Packet configuration {QMdmmCore::Protocol::NotifyConfiguration, QJsonObject(QMdmmCore::LogicConfiguration::defaults())};
+    // The rules and the session settings travel as one payload, each under its own member, so a
+    // record opens with the pair rather than with the rules alone.
+    QJsonObject configuration;
+    configuration.insert(u"logic"_s, QJsonObject(QMdmmCore::LogicConfiguration::defaults()));
+    configuration.insert(u"session"_s, QJsonObject(QMdmmCore::SessionConfiguration::defaults()));
+    const QMdmmCore::Packet configurationPacket {QMdmmCore::Protocol::NotifyConfiguration, configuration};
     const QMdmmCore::Packet firstSeat {QMdmmCore::Protocol::NotifyPlayerAdded, QJsonObject {{u"playerName"_s, view}, {u"screenName"_s, u"Alice"_s}, {u"agentState"_s, 0}}};
     const QMdmmCore::Packet secondSeat {QMdmmCore::Protocol::NotifyPlayerAdded, QJsonObject {{u"playerName"_s, other}, {u"screenName"_s, u"Bob"_s}, {u"agentState"_s, 0}}};
     const QMdmmCore::Packet start {QMdmmCore::Protocol::NotifyGameStart, QJsonObject {}};
@@ -161,7 +167,7 @@ QByteArray recordOfAGame(const QString &view, const QString &other, int chatLine
     const QMdmmCore::Packet verdict {QMdmmCore::Protocol::NotifyGameOver, QJsonArray {view}};
 
     QByteArray lines;
-    for (const QMdmmCore::Packet &packet : {configuration, firstSeat, secondSeat, start}) {
+    for (const QMdmmCore::Packet &packet : {configurationPacket, firstSeat, secondSeat, start}) {
         lines += packet.serialize();
         lines += '\n';
     }

@@ -4,6 +4,7 @@
 #define QMDMMROOM_H
 
 #include "qmdmmcoreglobal.h"
+#include "qmdmmsessionconfiguration.h"
 
 #include <QJsonObject>
 #include <QList>
@@ -112,6 +113,14 @@ public:
 
     [[nodiscard]] const LogicConfiguration &logicConfiguration() const;
     void setLogicConfiguration(const LogicConfiguration &logicConfiguration);
+
+    // The session settings that came with the rules -- how long the server waits for a reply, how
+    // long a peer may take to sign in, and how many players this room seats. A client's room is a
+    // mirror: it holds what the server last told the client, which is what this answers. A room the
+    // server built for itself holds the defaults, because the sizing that server plays by is
+    // QMdmmNetworking::ServerConfiguration's and is not this object's to answer for.
+    [[nodiscard]] const SessionConfiguration &sessionConfiguration() const;
+    void setSessionConfiguration(const SessionConfiguration &sessionConfiguration);
 
     Player *addPlayer(const QString &playerName);
     bool removePlayer(const QString &playerName);

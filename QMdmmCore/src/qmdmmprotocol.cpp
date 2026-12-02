@@ -134,14 +134,17 @@ namespace v0 {
 
 /**
  * @var Protocol::NotifyId Protocol::NotifyConfiguration
- * @brief A notify from agent of logic configuration
+ * @brief A notify from agent of the room's configuration
  *
- * Wire format: broadcast, @c object (see QMdmmCore::LogicConfiguration in qmdmmroom.h).
+ * Wire format: broadcast, @c object holding two sub-objects -- @c {"logic": object, "session": object}
+ * (see @c QMdmmCore::LogicConfiguration in qmdmmroom.h and @c QMdmmCore::SessionConfiguration in
+ * qmdmmsessionconfiguration.h). Two members rather than one flat object, so that a key added to either
+ * side cannot land on one the other already has.
  *
- * Keys absent from the object fall back to the receiver's own @c LogicConfiguration::defaults(), so a
- * partial object -- or an empty one, meaning "all defaults" -- is accepted; a present key must still be
- * valid, otherwise the receiver ignores the notify and keeps its previous configuration. An empty object
- * is what a server started without any explicit logic configuration broadcasts, i.e. the default case.
+ * Both members must be present and readable. Inside each, a key that is absent falls back to the
+ * receiver's own defaults, so a partial sub-object -- or an empty one -- is accepted; a present key must
+ * still be valid. A payload missing a member, or holding a value that is not valid, is a protocol error:
+ * the receiver keeps the configuration it had and drops the connection, rather than committing half of it.
  */
 
 /**

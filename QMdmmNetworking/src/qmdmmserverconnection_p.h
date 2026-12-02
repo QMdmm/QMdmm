@@ -7,6 +7,7 @@
 #include "qmdmmsocket.h"
 
 #include <QMdmmLogicConfiguration>
+#include <QMdmmSessionConfiguration>
 
 #include <QPointer>
 #include <QTimer>
@@ -41,7 +42,8 @@ class QMDMMNETWORKING_PRIVATE_EXPORT ServerConnectionP : public QObject
 public:
     Q_DISABLE_COPY_MOVE(ServerConnectionP)
 
-    ServerConnectionP(Agent *agent, const QMdmmCore::LogicConfiguration &logicConfiguration, int requestTimeout, QObject *parent = nullptr);
+    ServerConnectionP(Agent *agent, const QMdmmCore::LogicConfiguration &logicConfiguration, const QMdmmCore::SessionConfiguration &sessionConfiguration,
+                      QObject *parent = nullptr);
     ~ServerConnectionP() override;
 
     void setSocket(Socket *_socket);
@@ -49,6 +51,12 @@ public:
     QPointer<Socket> socket;
     Agent *agent;
     QMdmmCore::LogicConfiguration conf;
+
+    // The half of the configuration a client is told about that is not a rule: how long the server
+    // waits for a reply, how long a peer may take to sign in, and how many players a room seats. It
+    // goes out in the same notification as the rules (see sendConfigurationNotified), and the
+    // request timer below runs on the deadline it carries.
+    QMdmmCore::SessionConfiguration sessionConf;
 
     QMdmmCore::Protocol::RequestId currentRequest;
     QJsonValue currentRequestValue;

@@ -31,8 +31,9 @@ namespace v0 {
  * @brief Contains configurations of logic
  *
  * A set of game-rule parameters (knife / horse damage, maximum HP, punish HP and a few behavior toggles)
- * stored as a @c QJsonObject, one key per field. It is sent to clients as @c NotifyConfiguration and
- * parsed on the receiving side by @c LogicConfiguration::deserialize(). Two canned presets are provided:
+ * stored as a @c QJsonObject, one key per field. It travels to clients inside @c NotifyConfiguration, as the
+ * member the payload names @c logic (the session settings that travel beside it are that payload's other
+ * member), and is parsed on the receiving side by @c LogicConfiguration::deserialize(). Two canned presets are provided:
  * @c LogicConfiguration::defaults() matches MDMM Version 2 rules and @c LogicConfiguration::v1() matches the
  * legacy Version 1 rules.
  */
@@ -499,6 +500,29 @@ const LogicConfiguration &Room::logicConfiguration() const
 void Room::setLogicConfiguration(const LogicConfiguration &logicConfiguration)
 {
     d->logicConfiguration = logicConfiguration;
+}
+
+/**
+ * @brief Get the session configuration the room was told about
+ * @return current session configuration
+ *
+ * The settings that travel beside the rules rather than being one of them: how long the server
+ * waits for a reply, how long a peer may take to sign in, and how many players a room seats. On a
+ * client this is the mirror of what the server sent on joining; a room the server built for itself
+ * answers the defaults, since the sizing that server plays by lives in its own configuration.
+ */
+const SessionConfiguration &Room::sessionConfiguration() const
+{
+    return d->sessionConfiguration;
+}
+
+/**
+ * @brief Set the session configuration of the room
+ * @param sessionConfiguration updated session configuration
+ */
+void Room::setSessionConfiguration(const SessionConfiguration &sessionConfiguration)
+{
+    d->sessionConfiguration = sessionConfiguration;
 }
 
 /**

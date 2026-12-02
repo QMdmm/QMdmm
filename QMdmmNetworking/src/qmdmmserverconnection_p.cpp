@@ -87,12 +87,14 @@ QString transcriptFilePath(const QString &playerName)
 
 } // namespace
 
-ServerConnectionP::ServerConnectionP(Agent *agent, const QMdmmCore::LogicConfiguration &logicConfiguration, int requestTimeout, QObject *parent)
+ServerConnectionP::ServerConnectionP(Agent *agent, const QMdmmCore::LogicConfiguration &logicConfiguration, const QMdmmCore::SessionConfiguration &sessionConfiguration,
+                                     QObject *parent)
     : QObject(parent)
     , agent(agent)
     , conf(logicConfiguration)
+    , sessionConf(sessionConfiguration)
     , currentRequest(QMdmmCore::Protocol::RequestInvalid)
-    , requestTimeoutEnabled(requestTimeout > 0)
+    , requestTimeoutEnabled(sessionConfiguration.requestTimeout() > 0)
     , requestTimer(new QTimer(this))
     , heartbeatDeadline(new QTimer(this))
     , recordState(RecordState::Recording)
@@ -105,7 +107,7 @@ ServerConnectionP::ServerConnectionP(Agent *agent, const QMdmmCore::LogicConfigu
 
     // The interval only matters when the timer is armed at all: at 0 it is never started, so the
     // value set here goes unused.
-    requestTimer->setInterval((requestTimeout + requestTimeoutGracePeriod) * 1000);
+    requestTimer->setInterval((sessionConfiguration.requestTimeout() + requestTimeoutGracePeriod) * 1000);
     requestTimer->setSingleShot(true);
     // Named for the same reason the deadline below is: a reader that wants this timer can ask for
     // it by name. Taking it as whatever is left once the silence deadline is set aside works only
@@ -570,7 +572,14 @@ void ServerConnectionP::sendUpgradeRequested(int remainingTimes)
 
 void ServerConnectionP::sendConfigurationNotified()
 {
-    emit sendPacket(QMdmmCore::Packet(QMdmmCore::Protocol::NotifyConfiguration, conf));
+    // The pair, not one flat object: the rules and the session settings have no key in common
+    // today, and a field added to either side later would land on top of the other one's if they
+    // were written side by side. Each type keeps reading its own object whole, and the reader that
+    // receives this needs the payload whole -- half of it leaves it with nothing it can commit.
+    QJsonObject ob;
+    ob.insert(u"logic"_s, conf);
+    ob.insert(u"session"_s, sessionConf);
+    emit sendPacket(QMdmmCore::Packet(QMdmmCore::Protocol::NotifyConfiguration, ob));
 }
 
 void ServerConnectionP::sendAgentStateChangeNotified(const QString &playerName, const QMdmmCore::Data::AgentState &agentState)

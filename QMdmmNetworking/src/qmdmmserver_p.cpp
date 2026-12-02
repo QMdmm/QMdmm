@@ -42,6 +42,16 @@ ServerP::ServerP(ServerConfiguration serverConfiguration_, QMdmmCore::LogicConfi
     , c(nullptr)
     , current(nullptr)
 {
+    // What a client is told about the session is a projection of the server's own configuration:
+    // the same keys, under the type the wire carries them in. Spelled out here rather than in
+    // the send path so that one place decides what a client is told, and so that a value that never
+    // reaches a client -- the ports, the packet size, the room limit -- has nowhere to be written
+    // by mistake. Nothing is clamped on the way out: the receiving side parses this with the bounds
+    // a configuration file is held to, so a session built in code is expected to keep them.
+    sessionConfiguration.setRequestTimeout(serverConfiguration.requestTimeout());
+    sessionConfiguration.setSignInTimeout(serverConfiguration.signInTimeout());
+    sessionConfiguration.setPlayerNumPerRoom(serverConfiguration.playerNumPerRoom());
+
     // Tcp
     if (serverConfiguration.tcpEnabled()) {
         t = new QTcpServer(this);
@@ -179,7 +189,7 @@ void ServerP::signIn(Socket *socket, const QJsonValue &packetValue)
         Agent *agent = new Agent(playerName, current);
         agent->setScreenName(screenName);
         agent->setState(agentState);
-        p::ServerConnectionP *conn = new p::ServerConnectionP(agent, logicConfiguration, serverConfiguration.requestTimeout(), agent);
+        p::ServerConnectionP *conn = new p::ServerConnectionP(agent, logicConfiguration, sessionConfiguration, agent);
         conn->setSocket(socket);
 
         if (current->addAgent(agent) == nullptr)

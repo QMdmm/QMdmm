@@ -7,6 +7,7 @@
 #include <QMdmmCoreGlobal>
 #include <QMdmmLogicConfiguration>
 #include <QMdmmPlayer>
+#include <QMdmmSessionConfiguration>
 
 #include <QDateTime>
 #include <QDir>
@@ -402,11 +403,26 @@ void ClientP::notifyConfiguration(const QJsonValue &value)
 {
     ONERRPRINTJSON(value);
 
+    // The payload is a pair -- the rules under "logic", the session settings under "session" -- and
+    // each half is read by the type that knows its keys. Reading the whole object as rules is what
+    // this receiver used to do: that parser skips the keys it does not know and answers the rest
+    // from defaults, so a payload carrying the pair would be accepted as a room playing by default
+    // rules, silently, while the server played by the ones it configured.
+    const QJsonObject ob = value.toObject();
+
     QMdmmCore::LogicConfiguration conf;
-    if (!conf.deserialize(value))
+    if (!conf.deserialize(ob.value(u"logic"_s)))
         return;
 
+    QMdmmCore::SessionConfiguration sessionConf;
+    if (!sessionConf.deserialize(ob.value(u"session"_s)))
+        return;
+
+    // Nothing is committed until the payload has been read whole: one half unreadable leaves the
+    // mirror as it was rather than half-updated, and the guard above reports the packet as a
+    // protocol error.
     room->setLogicConfiguration(conf);
+    room->setSessionConfiguration(sessionConf);
     // Route it out to the operation side like every other notification: the mirror room now
     // holds the rules, but reading them off the room is not the same as learning that they are
     // there. The signal carries no payload by design -- the rules are read from the mirror.

@@ -18,6 +18,7 @@ struct QMDMMCORE_PRIVATE_EXPORT RoomP final
 {
     std::map<QString, Player *> players;
     LogicConfiguration logicConfiguration;
+    SessionConfiguration sessionConfiguration;
 };
 
 } // namespace p

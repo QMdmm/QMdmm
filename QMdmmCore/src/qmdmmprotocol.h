@@ -45,7 +45,7 @@ enum NotifyId : uint16_t
     NotifyVersion, // string versionNumber, int protocolVersion
 
     NotifyFromAgentMask = 0x2000,
-    NotifyConfiguration, // broadcast, object (see QMdmmCore::LogicConfiguration in qmdmmroom.h)
+    NotifyConfiguration, // broadcast, object { object logic, object session } (see qmdmmroom.h / qmdmmsessionconfiguration.h)
     NotifyAgentStateChanged, // string playerName, int (AgentState) agentState
     NotifyPlayerAdded, // string playerName, string screenName, int(AgentState) agentState
     NotifyPlayerRemoved, // string playerName

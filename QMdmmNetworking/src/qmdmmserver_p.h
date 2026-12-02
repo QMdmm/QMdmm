@@ -8,6 +8,7 @@
 #include "qmdmmsocket.h"
 
 #include <QMdmmPacket>
+#include <QMdmmSessionConfiguration>
 
 #include <QHash>
 #include <QIODevice>
@@ -64,6 +65,10 @@ public: // NOLINT(readability-redundant-access-specifiers)
     // variables
     ServerConfiguration serverConfiguration;
     QMdmmCore::LogicConfiguration logicConfiguration;
+    // The settings that are not rules, spelled as the type a client is told about them in.
+    // Projected from serverConfiguration once, when the server is built, so every connection hands
+    // out the same object and none of them reads the server's own configuration at send time.
+    QMdmmCore::SessionConfiguration sessionConfiguration;
     Server *q;
     QTcpServer *t;
     QLocalServer *l;
