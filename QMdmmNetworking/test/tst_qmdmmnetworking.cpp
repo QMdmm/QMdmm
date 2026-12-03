@@ -4273,16 +4273,26 @@ void tst_QMdmmNetworking::client_keepsItsOwnRecordOfTheGame()
     });
     connect(p2->agent(), &Agent::actionRequested, &server, [p2](int) { p2->agent()->action(Data::DoNothing, {}, 0); });
 
-    bool over = false;
-    connect(p1->agent(), &Agent::gameOverNotified, &server, [&over](const QStringList &) { over = true; });
+    // Both views are read below, so both records have to be closed before either is read: a client
+    // closes its own record when it is told the game is over, and one player can be told while the
+    // other's packets are still on their way to it. A case that waits on one player alone reads the
+    // other's record at the round over that came before the game over -- which is what this one did
+    // on a CI runner (run 47171367843, where the record ended at `NotifyRoundOver`).
+    bool p1Over = false;
+    bool p2Over = false;
+    connect(p1->agent(), &Agent::gameOverNotified, &server, [&p1Over](const QStringList &) { p1Over = true; });
+    connect(p2->agent(), &Agent::gameOverNotified, &server, [&p2Over](const QStringList &) { p2Over = true; });
 
     QVERIFY(p1->connectToHost(host, Data::StateOnline));
     QVERIFY(watch(p1) != nullptr);
     QVERIFY(p2->connectToHost(host, Data::StateOnline));
     QVERIFY(watch(p2) != nullptr);
 
+    // The bound on the whole round, both players answering from this process's event loop. A local
+    // run deals the round in a fraction of a second; the same round on a CI runner is the estimate
+    // of several times that, and 15 s is what the cases around this one give the same wait.
     constexpr int roundFinishesWithinMs = 15000;
-    QTRY_VERIFY_WITH_TIMEOUT(over, roundFinishesWithinMs);
+    QTRY_VERIFY_WITH_TIMEOUT(p1Over && p2Over, roundFinishesWithinMs);
 
     QSet<QString> written;
     for (const QString &name : recordsIn(directory)) {
@@ -4815,8 +4825,13 @@ void tst_QMdmmNetworking::logic_reachesTheVerdictTheRecordingHolds()
     });
     connect(p2->agent(), &Agent::actionRequested, &server, [p2](int) { p2->agent()->action(Data::DoNothing, {}, 0); });
 
-    bool over = false;
-    connect(p1->agent(), &Agent::gameOverNotified, &server, [&over](const QStringList &) { over = true; });
+    // Both players' records are read below, so both have to be closed before either is read: a
+    // client closes its own record when it is told the game is over, and one player can be told
+    // while the other's packets are still on their way to it.
+    bool p1Over = false;
+    bool p2Over = false;
+    connect(p1->agent(), &Agent::gameOverNotified, &server, [&p1Over](const QStringList &) { p1Over = true; });
+    connect(p2->agent(), &Agent::gameOverNotified, &server, [&p2Over](const QStringList &) { p2Over = true; });
 
     QVERIFY(p1->connectToHost(host, Data::StateOnline));
     QVERIFY(p2->connectToHost(host, Data::StateOnline));
@@ -4826,7 +4841,7 @@ void tst_QMdmmNetworking::logic_reachesTheVerdictTheRecordingHolds()
     // of its run -- and the same round on a CI runner is the estimate of several times that; 15 s is
     // what the cases around this one give the same wait.
     constexpr int roundFinishesWithinMs = 15000;
-    QTRY_VERIFY_WITH_TIMEOUT(over, roundFinishesWithinMs);
+    QTRY_VERIFY_WITH_TIMEOUT(p1Over && p2Over, roundFinishesWithinMs);
 
     QStringList records;
     for (const QString &name : QDir(directory).entryList(QDir::Files)) {
