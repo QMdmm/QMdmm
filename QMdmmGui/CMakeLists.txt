@@ -20,6 +20,7 @@ set(QMDMMGUI_QML_FILES
     qml/Battlefield.qml
     qml/GameScene.qml
     qml/PlayerCard.qml
+    qml/PlayerToken.qml
     qml/StatusBar.qml
 )
 set(QMDMMGUI_RESOURCES

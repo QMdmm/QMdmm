@@ -220,6 +220,15 @@ Item {
         return [hp + " | " + knife + " | " + horse, punish + " | " + death + " | " + letMove + " | " + buy];
     }
 
+    // What each player is called on screen, keyed by the internal name the room keeps: the field
+    // writes that name on the token it draws for the seat.
+    function screenNames() {
+        const names = ({});
+        for (let i = 0; i < game.players.length; ++i)
+            names[game.players[i].objectName] = game.screenName(game.players[i].objectName);
+        return names;
+    }
+
     // The seats in the order the room keeps them, which is what a seat number means: the room holds
     // its players in the order of their names, so a position in this list is the seat and the ring
     // is drawn off it. Reading that order rather than the order people sat down is the point.
@@ -348,6 +357,8 @@ Item {
         objectName: "battlefield"
         placeNames: scene.placeNames()
         playerNames: scene.seatNames()
+        players: game.players
+        screenNames: scene.screenNames()
         // What is left of the dock, which is fixed at the right edge with its own margin: the
         // star's centre and radius are read off this width.
         width: parent.width - scene.dockWidth - scene.dockRightMargin

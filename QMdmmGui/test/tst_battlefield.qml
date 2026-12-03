@@ -4,12 +4,17 @@ import QtQuick 2.15
 import QtTest 1.2
 
 // Guards the star the match is played on: one city node per seat around the village, at the angles
-// the design fixes (issue #33). The seat this side holds lands on its count's base angle, and the
-// rest follow one step of a full turn apart.
+// the design fixes (issue #33), and a token for each seat on the place that seat holds. The seat
+// this side holds lands on its count's base angle, and the rest follow one step of a full turn
+// apart.
 //
 // The nodes are read off the objects -- where each one was placed -- and the angle is recovered
 // from that position with the inverse of the mapping, so the mapping itself is on trial and not
 // just the arithmetic behind it.
+//
+// The tokens read the seats out of the room mirror rather than out of objects made up here: what a
+// token shows has to follow a seat that moves or loses health, and only something that announces its
+// own changes can tell a binding that follows from one that never moves.
 //
 // The field is built at the size the window's logical layer gives it at the design's reference
 // size (1280x720): 1820 wide in logical units, less the dock and its margin, and 1024 tall.
@@ -70,7 +75,41 @@ TestCase {
         return found;
     }
 
-    function makeField(count, mineSeat) {
+    // The bridge drives the engine's own client (`game`, shared with the other cases), so a room it
+    // filled is left behind: nothing of this file's is to be still connected for the next one.
+    function cleanup() {
+        game.disconnectAll();
+    }
+
+    // A room of real seats, written into the mirror the way a server would have left it by the time
+    // it asks this side to act: one seat per city, and this side in the village. False when the
+    // bridge has no room to fill.
+    function fillRoom(seats) {
+        game.connectOnline("QMdmmUnstartedServer", "Tester");
+        return bridgeDriver.fillRoom(game, seats);
+    }
+
+    function findByObjectName(root, name) {
+        for (let i = 0; i < root.children.length; ++i) {
+            const child = root.children[i];
+            if (child.objectName === name)
+                return child;
+            const found = findByObjectName(child, name);
+            if (found !== null)
+                return found;
+        }
+        return null;
+    }
+
+    // How much of the bar the health fills, read off the bar itself: what the token shows, not what
+    // it was handed.
+    function healthFractionOf(token) {
+        const fill = findByObjectName(token, "tokenHealthFill");
+        verify(fill !== null, "the token carries a health bar");
+        return fill.width / fill.parent.width;
+    }
+
+    function makeField(count, mineSeat, seats, host) {
         const comp = Qt.createComponent(Qt.resolvedUrl("../qml/Battlefield.qml"));
         tryCompare(comp, "status", Component.Ready);
         verify(comp.status === Component.Ready, "Battlefield should load");
@@ -82,11 +121,12 @@ TestCase {
             places.push("City " + i);
         }
 
-        const field = createTemporaryObject(comp, testCase, {
+        const field = createTemporaryObject(comp, host === undefined ? testCase : host, {
                                                 "height": fieldHeight,
                                                 "myName": mineSeat === undefined ? "" : names[mineSeat - 1],
                                                 "placeNames": places,
                                                 "playerNames": names,
+                                                "players": seats === undefined ? [] : seats,
                                                 "width": fieldWidth
                                             });
         verify(field !== null, "Battlefield should instantiate");
@@ -111,6 +151,46 @@ TestCase {
         const field = makeField(0);
         compare(cityNodes(field).length, 0, "no seats, no cities");
         verify(villageOf(field) !== null, "the village is still the centre of the field");
+    }
+
+    function test_aTokenCarriesTheNameTheSeatIsCalledOnScreen() {
+        // The token stands for a player rather than for a seat number, so it says what the room
+        // calls that player. A name the scene has not filled in reads as the internal one, which is
+        // what the room itself calls the seat.
+        verify(fillRoom(4), "the bridge has a room to fill");
+        const field = makeField(4, 1, game.players);
+
+        field.screenNames = {
+            "Seat 2": "Player Two"
+        };
+        const named = tokenOf(field, "Seat 2");
+        verify(named !== null, "the second seat has a token");
+        tryVerify(function () {
+            return named.label === "Player Two";
+        }, 5000, "the token says what the seat is called on screen");
+
+        compare(tokenOf(field, "Seat 3").label, "Seat 3", "a seat with no name of its own reads as the one the room gave it");
+    }
+
+    function test_aTokenFollowsTheSeatToThePlaceItMovesTo() {
+        // Where a token stands is the place its seat holds, not the place it was drawn at: a seat
+        // that moves is drawn on the node it moved to, and the node it left is empty. The city this
+        // side would hold is the one place nobody stands on -- this side is in the village -- so the
+        // seat that moves there is the only one on it and lands on its centre.
+        verify(fillRoom(4), "the bridge has a room to fill");
+        const field = makeField(4, 1, game.players);
+        const token = tokenOf(field, "Seat 2");
+        verify(token !== null, "Seat 2 has a token");
+        const start = centreOf(nodeOfSeat(cityNodes(field), 2));
+        near(centreOf(token).x, start.x, 0.000001, "the seat starts in its own city across");
+        near(centreOf(token).y, start.y, 0.000001, "and down");
+
+        token.player.place = 1;
+        tryVerify(function () {
+            const target = centreOf(nodeOfSeat(cityNodes(field), 1));
+            return Math.abs(centreOf(token).x - target.x) < 0.000001 && Math.abs(centreOf(token).y - target.y) < 0.000001;
+        }, 5000, "the token is drawn on the city the seat moved to");
+        verify(Math.abs(centreOf(token).x - start.x) > 1, "and no longer on the one it left");
     }
 
     function test_everyCountGetsOneNodePerSeatAndOneVillage() {
@@ -141,6 +221,27 @@ TestCase {
         }
     }
 
+    function test_everySeatStandsOnThePlaceItHolds() {
+        // One token per seat, each on the node of the place that seat holds: the seat this side
+        // holds is in the village and every other seat is in the city its seat names. The node is
+        // read off the field, so a token placed by its own arithmetic instead of the ring's would
+        // be red here.
+        verify(fillRoom(4), "the bridge has a room to fill");
+        const field = makeField(4, 1, game.players);
+        const tokens = tokensOf(field);
+        compare(tokens.length, 4, "one token per seat");
+
+        const village = centreOf(villageOf(field));
+        const cities = cityNodes(field);
+        for (let i = 0; i < tokens.length; ++i) {
+            const place = tokens[i].player.place;
+            const node = place === 0 ? village : centreOf(nodeOfSeat(cities, place));
+            const centre = centreOf(tokens[i]);
+            near(centre.x, node.x, 0.000001, "seat " + tokens[i].player.objectName + " stands across its place");
+            near(centre.y, node.y, 0.000001, "seat " + tokens[i].player.objectName + " stands down its place");
+        }
+    }
+
     function test_noNodeOverlapsAnotherOrLeavesTheField() {
         // What the count can break: nodes that grow until they touch, and a ring so wide the
         // rightmost node runs into the dock's strip. Each is read off the placed nodes, not off the
@@ -163,6 +264,69 @@ TestCase {
                 }
             }
         }
+    }
+
+    function test_theBadgesFollowTheKit() {
+        // The kit is a badge per item, as the card carries it: one appears when the seat takes the
+        // item and goes when it loses it, and the badge of an item it never had is not invented.
+        // A badge is read by whether it is shown, and an item reads as shown only while the items
+        // above it do -- the test case is not on screen, so the field is drawn in a window.
+        verify(fillRoom(4), "the bridge has a room to fill");
+        const win = createTemporaryObject(windowComponent, testCase);
+        verify(win !== null, "the host window should be created");
+        verify(waitForRendering(win.contentItem), "the window should reach the screen");
+        const host = createTemporaryObject(hostComponent, win.contentItem);
+        verify(host !== null, "the host item should be created");
+
+        const field = makeField(4, 1, game.players, host);
+        const token = tokenOf(field, "Seat 2");
+        verify(token !== null, "Seat 2 has a token");
+        const player = token.player;
+        const knife = findByObjectName(token, "tokenKnife");
+        const horse = findByObjectName(token, "tokenHorse");
+        verify(knife !== null && horse !== null, "the token carries a badge for each item");
+
+        player.hasKnife = false;
+        player.hasHorse = false;
+        verify(!knife.visible && !horse.visible, "a seat with nothing carries no badge");
+
+        player.hasKnife = true;
+        tryVerify(function () {
+            return knife.visible;
+        }, 5000, "a knife on the seat is a badge on the token");
+        verify(!horse.visible, "and the horse badge is not invented");
+
+        player.hasKnife = false;
+        player.hasHorse = true;
+        tryVerify(function () {
+            return horse.visible;
+        }, 5000, "a horse on the seat is a badge on the token");
+        verify(!knife.visible, "and the knife badge goes with the knife");
+    }
+
+    function test_theHealthBarFollowsTheHealth() {
+        // The fraction the bar fills and the colour it is read in, read off the bar rather than off
+        // the player: a token that was handed a number once would keep it when the health moved.
+        verify(fillRoom(4), "the bridge has a room to fill");
+        const field = makeField(4, 1, game.players);
+        const token = tokenOf(field, "Seat 2");
+        verify(token !== null, "Seat 2 has a token");
+        const player = token.player;
+
+        player.hp = player.maxHp;
+        tryVerify(function () {
+            return Math.abs(healthFractionOf(token) - 1) < 0.000001;
+        }, 5000, "a seat at full health fills the bar");
+
+        player.hp = Math.round(player.maxHp / 2);
+        tryVerify(function () {
+            return Math.abs(healthFractionOf(token) - 0.5) < 0.01;
+        }, 5000, "half the health is half the bar");
+
+        player.hp = 1;
+        tryVerify(function () {
+            return String(findByObjectName(token, "tokenHealthFill").color) === "#e53935";
+        }, 5000, "a seat close to death reads red rather than green");
     }
 
     function test_theRingTakesTheSameStepBetweenEveryPairOfSeats() {
@@ -219,6 +383,53 @@ TestCase {
         }
     }
 
+    function test_theSeatsOnOnePlaceSpreadAcrossIt() {
+        // The village takes every seat that moves into it, so a place can hold more than one token.
+        // What is read here is that they are told apart on screen: same height, distinct positions
+        // centred on the village, and close enough together to read as the group of that place.
+        verify(fillRoom(4), "the bridge has a room to fill");
+        const field = makeField(4, 1, game.players);
+        for (let i = 0; i < game.players.length; ++i)
+            game.players[i].place = 0;
+
+        const tokens = tokensOf(field);
+        compare(tokens.length, 4, "a token is drawn for each seat");
+        const across = [];
+        for (let i = 0; i < tokens.length; ++i) {
+            near(centreOf(tokens[i]).y, fieldHeight / 2, 0.000001, "seat " + tokens[i].player.objectName + " stands on the village");
+            across.push(centreOf(tokens[i]).x);
+        }
+        across.sort(function (a, b) {
+            return a - b;
+        });
+
+        for (let i = 1; i < across.length; ++i) {
+            verify(across[i] - across[i - 1] > 0, "tokens on one place are told apart: " + across[i - 1] + " and " + across[i]);
+            verify(across[i] - across[i - 1] < tokens[0].width * 2, "and still read as the group of that place");
+        }
+        near((across[0] + across[across.length - 1]) / 2, field.width / 2, 0.000001, "the group is centred on the village");
+    }
+
+    // The token drawn for one seat, found by the name the room gave that seat -- the token carries
+    // the seat it stands for, and reads its place off it.
+    function tokenOf(field, seatName) {
+        const tokens = tokensOf(field);
+        for (let i = 0; i < tokens.length; ++i) {
+            if (tokens[i].player.objectName === seatName)
+                return tokens[i];
+        }
+        return null;
+    }
+
+    function tokensOf(field) {
+        const found = [];
+        for (let i = 0; i < field.children.length; ++i) {
+            if (field.children[i].objectName === "playerToken")
+                found.push(field.children[i]);
+        }
+        return found;
+    }
+
     function villageOf(field) {
         for (let i = 0; i < field.children.length; ++i) {
             if (field.children[i].objectName === "villageNode")
@@ -228,4 +439,23 @@ TestCase {
     }
 
     name: "Battlefield"
+
+    // The field the badge case draws in, for the reason that case gives: an item is only shown
+    // while everything above it is, and the test case is not.
+    Component {
+        id: hostComponent
+
+        Item {
+        }
+    }
+
+    Component {
+        id: windowComponent
+
+        Window {
+            height: fieldHeight
+            visible: true
+            width: 1820
+        }
+    }
 }
