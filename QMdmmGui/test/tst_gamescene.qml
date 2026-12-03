@@ -843,6 +843,28 @@ TestCase {
         verifyOnlyPageIsUp(scene, "rps");
     }
 
+    // The field is what is left of the dock: the dock is fixed at the right edge with a margin of
+    // its own, and the star is centred on the rest. A field that took the whole window would put
+    // its centre -- the village -- behind the dock, and one that took a fixed width would leave
+    // the ring off-centre as soon as the window is another size.
+    function test_theFieldIsWhatTheDockLeaves() {
+        const host = createTemporaryObject(sizedHostComponent, testCase, {
+                                               "height": 1024,
+                                               "width": 1820
+                                           });
+        verify(host !== null, "the host should be created");
+
+        const scene = makeScene(host);
+        const dock = findByObjectName(scene, "requestDock");
+        verify(dock !== null, "the dock should be in the scene");
+        const field = findByObjectName(scene, "battlefield");
+        verify(field !== null, "the field should be in the scene");
+
+        compare(field.width, scene.width - dock.width - dock.anchors.rightMargin, "the field is what the dock leaves");
+        compare(field.height, scene.height, "and it runs the height of the scene");
+        verify(field.z < dock.z, "and it is drawn behind the dock");
+    }
+
     function test_upgradeResultIsLogged() {
         const scene = makeScene();
 

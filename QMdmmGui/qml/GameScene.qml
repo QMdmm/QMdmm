@@ -19,6 +19,12 @@ Item {
     // What the corner says after this side gave a request up on its own: the page that was asking
     // goes away, and a request that vanished without a word reads as a connection that broke.
     property string deadlineNote: ""
+    readonly property real dockRightMargin: Math.round(width * 0.172)
+
+    // The dock's footprint at the right edge. The field is measured against it as well -- the star
+    // is centred on whatever is left of the dock -- so the field and the dock read the same numbers
+    // rather than each spelling out its own copy.
+    readonly property int dockWidth: 458
 
     // A view-only log of what the other players did, built from the operation
     // broadcasts the client re-emits as result signals. The match itself is
@@ -135,6 +141,16 @@ Item {
         return [0].concat(orderOptions);
     }
 
+    // The word for each place the field has a node for: the village, then one city per seat. The
+    // words come from the bridge, which is where the names of the places are written for
+    // translation.
+    function placeNames() {
+        const names = [game.placeName(0)];
+        for (let i = 0; i < game.players.length; ++i)
+            names.push(game.placeName(i + 1));
+        return names;
+    }
+
     // How the punish HP is rounded, spelled out -- the wire carries only the
     // enum's integer value.
     function punishStrategyName(strategy) {
@@ -202,6 +218,16 @@ Item {
         const letMove = rules.enableLetMove ? qsTr("let-move allowed") : qsTr("let-move not allowed");
         const buy = rules.canBuyOnlyInInitialCity ? qsTr("buy: starting city only") : qsTr("buy: any city");
         return [hp + " | " + knife + " | " + horse, punish + " | " + death + " | " + letMove + " | " + buy];
+    }
+
+    // The seats in the order the room keeps them, which is what a seat number means: the room holds
+    // its players in the order of their names, so a position in this list is the seat and the ring
+    // is drawn off it. Reading that order rather than the order people sat down is the point.
+    function seatNames() {
+        const names = [];
+        for (let i = 0; i < game.players.length; ++i)
+            names.push(game.players[i].objectName);
+        return names;
     }
 
     // The press that answers the throw, taken once. The page stays up afterwards with its buttons
@@ -306,6 +332,26 @@ Item {
     onActiveRequestChanged: {
         if (activeRequest !== "")
             deadlineNote = "";
+    }
+
+    // ---- the field --------------------------------------------------------
+    // The star the match is played on, kept below the panels. The log below the player cards still
+    // covers its left half: that panel goes away when the drawers replace it, and a field drawn
+    // over the panels would make them unreadable in the meantime.
+    Battlefield {
+        id: battlefield
+
+        anchors.bottom: parent.bottom
+        anchors.left: parent.left
+        anchors.top: parent.top
+        myName: game.localName
+        objectName: "battlefield"
+        placeNames: scene.placeNames()
+        playerNames: scene.seatNames()
+        // What is left of the dock, which is fixed at the right edge with its own margin: the
+        // star's centre and radius are read off this width.
+        width: parent.width - scene.dockWidth - scene.dockRightMargin
+        z: -1
     }
 
     // ---- top bar ----------------------------------------------------------
@@ -494,9 +540,8 @@ Item {
     Item {
         id: requestDock
 
-        readonly property int contentWidth: dockWidth - 2 * padding
+        readonly property int contentWidth: scene.dockWidth - 2 * padding
         readonly property int dockHeight: 344
-        readonly property int dockWidth: 458
         readonly property int padding: 12
         readonly property var pages: ["rps", "order", "action", "upgrade"]
 
@@ -528,10 +573,10 @@ Item {
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 40
         anchors.right: parent.right
-        anchors.rightMargin: Math.round(parent.width * 0.172)
+        anchors.rightMargin: scene.dockRightMargin
         height: dockHeight
         objectName: "requestDock"
-        width: dockWidth
+        width: scene.dockWidth
 
         Rectangle {
             anchors.fill: parent

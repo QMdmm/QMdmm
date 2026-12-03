@@ -17,6 +17,7 @@ set(QMDMMGUI_QML_FILES
     qml/StartScene.qml
     qml/RootItem.qml
     qml/ConnectScene.qml
+    qml/Battlefield.qml
     qml/GameScene.qml
     qml/PlayerCard.qml
     qml/StatusBar.qml
