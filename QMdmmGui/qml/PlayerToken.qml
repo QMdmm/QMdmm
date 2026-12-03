@@ -16,17 +16,22 @@ Item {
     // How wide the circle the player stands in is. The field sizes it from the node it stands on, so
     // that a crowded ring makes the star smaller rather than the tokens.
     property real diameter: 64
+    // Whether the seat carries the horse, which is the badge that shows it.
+    readonly property bool hasHorse: seated && player.hasHorse
+    // Whether the seat carries the knife, which is the badge that shows it.
+    readonly property bool hasKnife: seated && player.hasKnife
+    // How much of its health the seat has left, as a fraction of the whole it can have.
+    readonly property real healthFraction: seated ? Math.max(0, Math.min(1, player.hp / Math.max(1, player.maxHp))) : 0
+    // Whether the health left is the reading the card turns red.
+    readonly property bool healthLow: !seated || player.hp <= player.maxHp * 0.3
     // What the player is called on screen. Empty leaves the circle without a word in it.
     property string label: ""
-    // The seat this token is drawn for, as the room hands it over. The default is a seat that holds
-    // nothing: the delegate is handed its seat in the same breath as the bindings below are first
-    // evaluated, so the ones that read the seat have to have something to read until it arrives.
-    property var player: ({
-                              "hasHorse": false,
-                              "hasKnife": false,
-                              "hp": 0,
-                              "maxHp": 0
-                          })
+    // The seat this token is drawn for, as the room hands it over. Null until it is handed one: the
+    // delegate's bindings are first evaluated in the same breath as its seat arrives, so a reading
+    // off the seat has to answer for a token that holds none.
+    property var player: null
+    // Whether a seat has been handed over yet -- what a reading off the seat asks before it reads.
+    readonly property bool seated: player !== null && player !== undefined
     // Whether this is the player sitting in front of the window: only their token is marked out,
     // since a name that is on the field is on the field for everybody in the room.
     property bool you: false
@@ -57,7 +62,7 @@ Item {
             height: token.diameter * 0.26
             objectName: "tokenKnife"
             source: "../assets/knife.png"
-            visible: token.player.hasKnife
+            visible: token.hasKnife
             width: token.diameter * 0.26
         }
 
@@ -66,7 +71,7 @@ Item {
             height: token.diameter * 0.26
             objectName: "tokenHorse"
             source: "../assets/horse.png"
-            visible: token.player.hasHorse
+            visible: token.hasHorse
             width: token.diameter * 0.26
         }
     }
@@ -102,10 +107,10 @@ Item {
             anchors.bottom: parent.bottom
             anchors.left: parent.left
             anchors.top: parent.top
-            color: token.player.hp > token.player.maxHp * 0.3 ? "#4caf50" : "#e53935"
+            color: token.healthLow ? "#e53935" : "#4caf50"
             objectName: "tokenHealthFill"
             radius: height / 2
-            width: parent.width * Math.max(0, Math.min(1, token.player.hp / Math.max(1, token.player.maxHp)))
+            width: parent.width * token.healthFraction
         }
     }
 }

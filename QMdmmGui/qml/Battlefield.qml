@@ -49,8 +49,9 @@ Item {
     readonly property real ringRadius: Math.min(0.8 * width, 0.9 * height) * 0.34
     // What each player is called on screen, keyed by the internal name the room keeps. The scene
     // fills this in for the same reason it fills in placeNames: the bridge is where a name is
-    // written for translation.
-    property var screenNames: ({})
+    // written for translation. Left unset until it does, and read as unset rather than as a map --
+    // see labelOf.
+    property var screenNames
     readonly property int seatCount: playerNames.length
     // The diameter of a token, as a fraction of the node it stands on: the player stands inside the
     // place rather than covering it, so the ground stays readable under the token.
@@ -82,9 +83,12 @@ Item {
     }
 
     // What one player is called on screen. A name the scene has not filled in reads as the internal
-    // one, which is what the room calls that seat.
+    // one, which is what the room calls that seat -- and so does every name while the scene has
+    // filled nothing in at all.
     function labelOf(playerName) {
-        return screenNames[playerName] === undefined ? playerName : screenNames[playerName];
+        if (screenNames === null || screenNames === undefined || screenNames[playerName] === undefined)
+            return playerName;
+        return screenNames[playerName];
     }
 
     // Where a place is drawn: the village is the middle of the field and the city of a seat is that
