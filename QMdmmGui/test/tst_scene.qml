@@ -113,8 +113,11 @@ TestCase {
         var scene = createTemporaryObject(comp, host);
         verify(scene !== null, "ConnectScene should instantiate");
 
-        // The column only places its sections once a frame has been drawn.
-        wait(50);
+        // The column places its sections on the frame after the scene appears, so what this waits
+        // for is that frame and not a span of time long enough to hold it on the machine the span
+        // was picked on. The wait sits in the factory because the form it hands out is then one
+        // that has been placed already: a case cannot measure it before the frame it needed.
+        verify(waitForRendering(scene), "the form should reach the screen");
         return scene;
     }
 
