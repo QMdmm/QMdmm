@@ -10,12 +10,20 @@ import QtQuick 6.5
 // green while the player is above a third of its health and red below it, and the kit shows up as a
 // badge rather than as a word. Nothing is copied into the token, so a value that moves on the seat
 // moves here as well.
+//
+// A player who has died stays on the field -- the place is not the player, and it does not leave
+// when the player on it does -- and reads as one who is out: the stand-in tips over and goes grey.
+// The tip is a fall, so it is animated; the way back is not a fall upwards, so a seat that comes
+// back at the start of a round is drawn upright in the same breath.
 Item {
     id: token
 
     // How wide the circle the player stands in is. The field sizes it from the node it stands on, so
     // that a crowded ring makes the star smaller rather than the tokens.
     property real diameter: 64
+    // Whether this seat has fallen. The card covers a dead player with the same reading (see
+    // PlayerCard), so the field and the cards agree on what a player who is out looks like.
+    readonly property bool fallen: seated && player.dead
     // Whether the seat carries the horse, which is the badge that shows it.
     readonly property bool hasHorse: seated && player.hasHorse
     // Whether the seat carries the knife, which is the badge that shows it.
@@ -38,6 +46,31 @@ Item {
 
     height: diameter
     width: diameter
+
+    // The fall: the reading is the state, so the tip is played when the seat falls and not when one
+    // of its readings moves. There is deliberately no transition the other way -- a seat that comes
+    // back at the start of a round is drawn upright at once, the way a round puts it back on its own
+    // place without walking it there.
+    states: State {
+        name: "fallen"
+        when: token.fallen
+
+        PropertyChanges {
+            rotation: 90
+            target: token
+        }
+    }
+    transitions: Transition {
+        to: "fallen"
+
+        NumberAnimation {
+            // A body that lands rather than one that eases into place, in a quarter of a second:
+            // long enough to be watched going down, short enough that a match is not waiting on it.
+            duration: 240
+            easing.type: Easing.OutBounce
+            properties: "rotation"
+        }
+    }
 
     Rectangle {
         anchors.fill: parent
@@ -112,5 +145,17 @@ Item {
             radius: height / 2
             width: parent.width * token.healthFraction
         }
+    }
+
+    // A player who is out is drawn as one: everything the token shows goes under a film of grey, so
+    // that the name, the health and the kit read as a drawing of a player who has left the match
+    // rather than as a player who is still in it. A film rather than a colour per part, because
+    // what a greyed-out drawing is until there is art to desaturate is the drawing under grey.
+    Rectangle {
+        anchors.fill: parent
+        color: "#b84a4a4a"
+        objectName: "tokenFallen"
+        radius: width / 2
+        visible: token.fallen
     }
 }

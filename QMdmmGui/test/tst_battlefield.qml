@@ -6,7 +6,7 @@ import QtTest 1.2
 // Guards the star the match is played on: one city node per seat around the village, at the angles
 // the design fixes (issue #33), and a token for each seat on the place that seat holds. The seat
 // this side holds lands on its count's base angle, and the rest follow one step of a full turn
-// apart.
+// apart. A token whose seat has died tips over and goes grey, while the node it stands on stays.
 //
 // The nodes are read off the objects -- where each one was placed -- and the angle is recovered
 // from that position with the inverse of the mapping, so the mapping itself is on trial and not
@@ -109,6 +109,12 @@ TestCase {
         return fill.width / fill.parent.width;
     }
 
+    // Whether a colour reads as grey: no channel stands out from the others, which is what "greyed
+    // out" is. A hex value would turn a change of palette into a failure about the palette.
+    function isGrey(colour) {
+        return Math.abs(colour.r - colour.g) < 0.004 && Math.abs(colour.g - colour.b) < 0.004;
+    }
+
     function makeField(count, mineSeat, seats, host) {
         const comp = Qt.createComponent(Qt.resolvedUrl("../qml/Battlefield.qml"));
         tryCompare(comp, "status", Component.Ready);
@@ -133,6 +139,19 @@ TestCase {
         return field;
     }
 
+    // A field of real seats drawn in a window of its own. The test case is not on screen, so a token
+    // that is only shown, or only animated, in a window would read as one that never moved -- and a
+    // reading of `visible` off it would be false whatever the token does.
+    function makeShownField(count) {
+        verify(fillRoom(count), "the bridge has a room to fill");
+        const win = createTemporaryObject(windowComponent, testCase);
+        verify(win !== null, "the host window should be created");
+        verify(waitForRendering(win.contentItem), "the window should reach the screen");
+        const host = createTemporaryObject(hostComponent, win.contentItem);
+        verify(host !== null, "the host item should be created");
+        return makeField(count, 1, game.players, host);
+    }
+
     function near(actual, expected, tolerance, message) {
         verify(Math.abs(actual - expected) <= tolerance, message + ": " + actual + " against " + expected);
     }
@@ -145,12 +164,65 @@ TestCase {
         return null;
     }
 
+    function test_aFallenSeatLiesOnItsSideInGrey() {
+        // A player who has died stays on the field -- the node is the place, and a place does not
+        // leave when the player on it does -- and reads as one who is out: the stand-in tips over
+        // and everything on it goes under a film of grey. The tip and the film are read off what is
+        // drawn rather than off the flag that drove them, so the state and the transition into it
+        // are both on trial.
+        const field = makeShownField(4);
+        const token = tokenOf(field, "Seat 2");
+        verify(token !== null, "Seat 2 has a token");
+        const film = findByObjectName(token, "tokenFallen");
+        verify(film !== null, "the token carries the film a fallen seat goes under");
+        verify(!film.visible, "a player still in the match is drawn as one");
+        near(token.rotation, 0, 0.000001, "and stands upright");
+
+        const player = token.player;
+        const node = centreOf(nodeOfSeat(cityNodes(field), 2));
+        player.hp = 0;
+        verify(token.fallen, "health at zero is a seat that has fallen");
+        near(token.rotation, 0, 0.000001, "which is still upright in the same breath: it falls rather than being down");
+        // The fall is a quarter of a second whatever the machine does, so this bound is waiting for
+        // the animation to be over rather than for a machine to be fast enough.
+        tryVerify(function () {
+            return Math.abs(token.rotation - 90) < 0.01;
+        }, 5000, "the stand-in tips over");
+        verify(token.visible, "and stays on the field");
+        near(centreOf(token).x, node.x, 0.000001, "on the node of the place it holds, across");
+        near(centreOf(token).y, node.y, 0.000001, "and down");
+        compare(cityNodes(field).length, 4, "the node it stands on is still on the field");
+        verify(film.visible, "while everything drawn on it goes under the film");
+        verify(isGrey(film.color), "a film of grey: " + film.color);
+        verify(film.color.a > 0.5, "that covers what is under it rather than tinting it: " + film.color.a);
+    }
+
     function test_aFieldWithNoSeatsIsJustItsVillage() {
         // Before a room exists there is nothing to spread, and drawing a ring anyway would put
         // cities on the field that the match does not have.
         const field = makeField(0);
         compare(cityNodes(field).length, 0, "no seats, no cities");
         verify(villageOf(field) !== null, "the village is still the centre of the field");
+    }
+
+    function test_aSeatComesBackUprightWithoutFalling() {
+        // The start of a round puts every seat back on the place it holds, and the seats that died
+        // in the last one come back with it. They are upright in the same breath rather than
+        // climbing back up: a return is not a fall upwards, and a round that animated every seat
+        // home would animate the whole field at every round start.
+        const field = makeShownField(4);
+        const token = tokenOf(field, "Seat 2");
+        verify(token !== null, "Seat 2 has a token");
+        const player = token.player;
+
+        player.hp = 0;
+        tryVerify(function () {
+            return Math.abs(token.rotation - 90) < 0.01;
+        }, 5000, "the seat goes down");
+
+        player.hp = player.maxHp;
+        verify(!token.fallen, "health is a seat that is back in the match");
+        near(token.rotation, 0, 0.000001, "and is upright at once, without climbing back up");
     }
 
     function test_aTokenCarriesTheNameTheSeatIsCalledOnScreen() {
@@ -302,6 +374,25 @@ TestCase {
             return horse.visible;
         }, 5000, "a horse on the seat is a badge on the token");
         verify(!knife.visible, "and the knife badge goes with the knife");
+    }
+
+    function test_theFallIsNotPlayedAgainWhileTheSeatStaysDown() {
+        // A fallen seat keeps being read -- the health of a seat that is out is still the server's
+        // to write -- and none of those readings is a second fall: the tip stays where it landed
+        // instead of starting over.
+        const field = makeShownField(4);
+        const token = tokenOf(field, "Seat 2");
+        verify(token !== null, "Seat 2 has a token");
+        const player = token.player;
+
+        player.hp = 0;
+        tryVerify(function () {
+            return Math.abs(token.rotation - 90) < 0.01;
+        }, 5000, "the seat goes down");
+
+        player.hp = -5;
+        verify(token.fallen, "and stays down");
+        near(token.rotation, 90, 0.000001, "while another reading off it does not tip it again");
     }
 
     function test_theHealthBarFollowsTheHealth() {
