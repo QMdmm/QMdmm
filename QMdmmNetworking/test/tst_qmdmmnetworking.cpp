@@ -419,6 +419,9 @@ private slots:
     void client_playsARecordOnePacketAtATime();
     void logic_reachesTheVerdictTheRecordingHolds();
     void viewOfRecord_readsTheViewOutOfTheName();
+    void client_tellsARecordThatStopsEarlyFromOneThatEnds();
+    void client_readsACutRecordAsOneThatStopsEarly();
+    void server_recordsAnAbandonedGameWhereItStopped();
 };
 
 // A room that is not full has not started a game yet: a dropped socket removes the player
@@ -5155,9 +5158,247 @@ void tst_QMdmmNetworking::viewOfRecord_readsTheViewOutOfTheName()
     QVERIFY(Client::viewOfRecord(u""_s).isEmpty());
 }
 
+// Where a record stops, and what that says about the game in it.
+//
+// A record is a file of packets whose last line is the game over -- that is where its writer closes
+// it. A record whose last line is anything else holds a game that never reached one: it was cut
+// short, or the room ended without broadcasting a verdict (a game all of whose players dropped).
+// The last line is what tells them apart, so this case writes the same record with and without its
+// game over and reads each. The files are written rather than played: what the reading is about is
+// a file and its last line, and a game is not what that is.
+void tst_QMdmmNetworking::client_tellsARecordThatStopsEarlyFromOneThatEnds()
+{
+    // A value the room does not start with, so that the rules landing in the room is visible rather
+    // than equal to what the room held before the record was fed.
+    constexpr int recordedMaxHp = 7;
+
+    LogicConfiguration conf = LogicConfiguration::defaults();
+    conf.setInitialMaxHp(recordedMaxHp);
+
+    const QStringList joined {u"stopped-a"_s, u"stopped-b"_s};
+    QList<QByteArray> lines;
+    QJsonObject configuration;
+    configuration.insert(u"logic"_s, QJsonObject(conf));
+    configuration.insert(u"session"_s, QJsonObject(SessionConfiguration::defaults()));
+    lines << Packet(Protocol::NotifyConfiguration, configuration).serialize();
+    for (const QString &name : joined) {
+        QJsonObject added;
+        added.insert(u"playerName"_s, name);
+        added.insert(u"screenName"_s, name);
+        added.insert(u"agentState"_s, static_cast<int>(Data::StateOnline));
+        lines << Packet(Protocol::NotifyPlayerAdded, added).serialize();
+    }
+    lines << Packet(Protocol::NotifyGameOver, QJsonArray::fromStringList(joined)).serialize();
+
+    // The bytes a game that ended leaves behind: every line with its ending, the game over last.
+    QByteArray asEnded;
+    for (const QByteArray &line : lines) {
+        asEnded.append(line);
+        asEnded.append('\n');
+    }
+    QVERIFY(asEnded.endsWith('\n'));
+
+    // The same bytes in front of the last line: whole lines throughout, and none of them the game
+    // over. This is the shape of a record whose writer stopped when the game did not.
+    QByteArray gameOverLine = lines.constLast();
+    gameOverLine.append('\n');
+    QVERIFY(asEnded.endsWith(gameOverLine));
+    const QByteArray asStopped = asEnded.left(asEnded.size() - gameOverLine.size());
+    QVERIFY(asStopped.endsWith('\n'));
+
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    auto writeBytes = [](const QString &path, const QByteArray &bytes) {
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+            return false;
+        return file.write(bytes) == static_cast<qint64>(bytes.size());
+    };
+    const QString endedPath = dir.filePath(u"as-ended.txt"_s);
+    const QString stoppedPath = dir.filePath(u"as-stopped.txt"_s);
+    QVERIFY(writeBytes(endedPath, asEnded));
+    QVERIFY(writeBytes(stoppedPath, asStopped));
+
+    Client ended(ClientConfiguration {}, nullptr);
+    bool endedWasTold = false;
+    connect(ended.agent(), &Agent::gameOverNotified, &ended, [&endedWasTold](const QStringList &) { endedWasTold = true; });
+    QVERIFY(ended.replay(endedPath));
+    QVERIFY2(ended.replayEndsWithTheGameOver(), "a record whose last line is the game over was read as one that never reached it");
+    // The verdict is in the record as a line and reaches the seat as it is replayed, which is what
+    // the reading above is about: the game ended, and the players were told.
+    QVERIFY2(endedWasTold, "the record that ends on the game over never told its players the game ended");
+
+    // The same record minus its last line. Every packet it holds still parses and still replays,
+    // and what comes out is the game up to where the file stopped -- with no verdict in it. This is
+    // what the reading above is held against, in both directions: an answer that took a record
+    // which parses for a whole game would call this one whole, and one that called no record whole
+    // would fail above.
+    Client stopped(ClientConfiguration {}, nullptr);
+    bool stoppedWasTold = false;
+    connect(stopped.agent(), &Agent::gameOverNotified, &stopped, [&stoppedWasTold](const QStringList &) { stoppedWasTold = true; });
+    QVERIFY(stopped.replay(stoppedPath));
+    QCOMPARE(stopped.room()->logicConfiguration().initialMaxHp(), recordedMaxHp);
+    QCOMPARE(stopped.room()->playerNames().size(), joined.size());
+    QVERIFY2(!stopped.replayEndsWithTheGameOver(), "a record that stops at the line before the game over was read as a whole game");
+    QVERIFY2(!stoppedWasTold, "the record without its game over told its players the game ended anyway");
+}
+
+// The same reading where the writer was killed between the last packet and its ending: the bytes of
+// the game over are in the file, but they never became a line, and a sealed read steps over bytes
+// that never became one. So this is the record that stops before the verdict rather than the one
+// that ends with it.
+//
+// The pair written here is the same bytes with and without that ending, so what the reading turns on
+// is the ending rather than the presence of the packet: an answer keyed on the bytes alone would
+// call both of them ended, and one keyed on "a record that is short of its ending is not ended"
+// would call both of them unfinished.
+void tst_QMdmmNetworking::client_readsACutRecordAsOneThatStopsEarly()
+{
+    constexpr int recordedMaxHp = 9;
+
+    LogicConfiguration conf = LogicConfiguration::defaults();
+    conf.setInitialMaxHp(recordedMaxHp);
+
+    const QString joined = u"cut-a"_s;
+    QJsonObject configuration;
+    configuration.insert(u"logic"_s, QJsonObject(conf));
+    configuration.insert(u"session"_s, QJsonObject(SessionConfiguration::defaults()));
+    QJsonObject added;
+    added.insert(u"playerName"_s, joined);
+    added.insert(u"screenName"_s, joined);
+    added.insert(u"agentState"_s, static_cast<int>(Data::StateOnline));
+
+    QByteArray asCut;
+    const QList<QByteArray> lines {Packet(Protocol::NotifyConfiguration, configuration).serialize(), Packet(Protocol::NotifyPlayerAdded, added).serialize(),
+                                   Packet(Protocol::NotifyGameOver, QJsonArray::fromStringList({joined})).serialize()};
+    for (const QByteArray &line : lines) {
+        asCut.append(line);
+        asCut.append('\n');
+    }
+    // Back off the ending of the last line: the packet is all there, its ending is what the writer
+    // never got to write.
+    asCut.chop(1);
+    QVERIFY(!asCut.endsWith('\n'));
+
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    auto writeBytes = [](const QString &path, const QByteArray &bytes) {
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+            return false;
+        return file.write(bytes) == static_cast<qint64>(bytes.size());
+    };
+
+    const QString cutPath = dir.filePath(u"as-cut.txt"_s);
+    const QString closedPath = dir.filePath(u"as-closed.txt"_s);
+    QVERIFY(writeBytes(cutPath, asCut));
+    QVERIFY(writeBytes(closedPath, asCut + '\n'));
+
+    Client cut(ClientConfiguration {}, nullptr);
+    QVERIFY(cut.replay(cutPath));
+    QCOMPARE(cut.room()->logicConfiguration().initialMaxHp(), recordedMaxHp);
+    QVERIFY2(!cut.replayEndsWithTheGameOver(), "a record cut inside its last line was read as a whole game");
+
+    // The same bytes with the ending it was missing put back: that one packet is a line now, so the
+    // record ends where the game did. This is the control the reading above is held against.
+    Client closed(ClientConfiguration {}, nullptr);
+    QVERIFY(closed.replay(closedPath));
+    QVERIFY2(closed.replayEndsWithTheGameOver(), "a record whose last line became a line again was read as one that stops early");
+}
+
+// A game nobody finished: both players drop while the game is going, so the room ends without
+// broadcasting a verdict and no record gains a line for it. What the files hold is what went over
+// the wire, and the reading says so -- the record replays, and it does not hold a game that ended.
+//
+// Driven end to end rather than written by hand: what the reading above is held to is the shape a
+// real abandoned game's record has, and this is where that shape comes from.
+void tst_QMdmmNetworking::server_recordsAnAbandonedGameWhereItStopped()
+{
+    // The room fills as soon as both clients have signed in: a fraction of a second on a build tree,
+    // and the bound is the one the round waits in this file carry.
+    constexpr int filledWithinMs = 15000;
+    // The abort is one socket close on each side and the server's teardown of the room: a fraction
+    // of a second on a build tree. Ten times that is the bound. No runner has read this case yet,
+    // so the number is an estimate to correct rather than a derivation.
+    constexpr int abandonedWithinMs = 15000;
+
+    // The default rules, and a game that cannot end by itself within the case: neither player is
+    // wired to answer anything, so the room sits waiting on the first round's rock-paper-scissors
+    // from the moment it starts, and the round cannot run past the players' own departure.
+    ServerConfiguration serverConf = ServerConfiguration::defaults();
+    serverConf.setPlayerNumPerRoom(2);
+    serverConf.setTcpPort(16387);
+    serverConf.setLocalEnabled(false);
+    serverConf.setWebsocketEnabled(false);
+    serverConf.setRequestTimeout(60);
+
+    Server server(serverConf, LogicConfiguration::defaults());
+    QVERIFY(server.listen());
+    const auto statusCount = [&server](const QString &key) { return server.status().value(key).toInt(); };
+
+    // The server's records, one per connection, in the records directory beside the client's own
+    // half of the tree (that one is written into a subdirectory and so is not listed here).
+    const QString directory = Client::recordsDirectory();
+    QSet<QString> before;
+    for (const QString &entry : QDir(directory).entryList(QDir::Files))
+        before.insert(entry);
+
+    const QString host = u"qmdmm://localhost:16387"_s;
+    auto *p1 = new Client(ClientConfiguration(), &server);
+    auto *p2 = new Client(ClientConfiguration(), &server);
+    QVERIFY(p1->connectToHost(host, Data::StateOnline));
+    QVERIFY(p2->connectToHost(host, Data::StateOnline));
+
+    // The room fills, which is when the game starts. The drop has to come after that: a player who
+    // leaves a room that has not started a game is a player the room removes rather than a seat it
+    // keeps, and a room with no game in it leaves no record.
+    QTRY_COMPARE_WITH_TIMEOUT(statusCount(u"games"_s), 1, filledWithinMs);
+
+    // Both go. The last departure is what ends the room, and that path ends it silently (see
+    // LogicRunnerP::agentDisconnected): nothing is broadcast, so no record gains a line.
+    p1->disconnectFromHost();
+    p2->disconnectFromHost();
+    QTRY_COMPARE_WITH_TIMEOUT(statusCount(u"rooms"_s), 0, abandonedWithinMs);
+
+    QSet<QString> after;
+    for (const QString &entry : QDir(directory).entryList(QDir::Files))
+        after.insert(entry);
+
+    for (Client *player : {p1, p2}) {
+        const QString view = QString::fromLatin1(QUrl::toPercentEncoding(player->objectName()));
+        QString recordPath;
+        for (const QString &name : after) {
+            if (!before.contains(name) && name.contains(view))
+                recordPath = directory + u'/' + name;
+        }
+        QVERIFY2(!recordPath.isEmpty(), "the abandoned game left no record of one of its views");
+
+        // What the file holds, read the way anything outside this module reads a record: line by
+        // line, every line a packet. The write side closed without putting anything of its own in:
+        // an end that was never played cannot be written into the game it did not happen in.
+        QFile file(recordPath);
+        QVERIFY2(file.open(QIODevice::ReadOnly), qPrintable(u"%1: %2"_s.arg(recordPath, file.errorString())));
+        const QByteArray contents = file.readAll();
+        QVERIFY(contents.endsWith('\n'));
+        QList<QByteArray> lines = contents.split('\n');
+        lines.removeLast();
+        QVERIFY(!lines.isEmpty());
+        for (const QByteArray &line : lines) {
+            QString errorString;
+            QVERIFY2(!Packet::fromJson(line).hasError(&errorString), qPrintable(u"%1: %2"_s.arg(recordPath, errorString)));
+        }
+        const Packet last = Packet::fromJson(lines.constLast());
+        QVERIFY2(!(last.type() == Protocol::TypeNotify && last.notifyId() == Protocol::NotifyGameOver),
+                 qPrintable(u"%1 ends on the game over, but the game it records was never finished"_s.arg(recordPath)));
+
+        Client replayed(ClientConfiguration {}, nullptr);
+        QVERIFY(replayed.replay(recordPath));
+        QVERIFY2(!replayed.replayEndsWithTheGameOver(), qPrintable(u"%1 was read as a whole game"_s.arg(recordPath)));
+    }
+}
+
 namespace {
 RegisterTestObject<tst_QMdmmNetworking> _;
 }
 #include "tst_qmdmmnetworking.moc"
-
 // NOLINTEND

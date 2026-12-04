@@ -230,6 +230,11 @@ that playing: "Pause" stops it where it has got to, "Continue" goes on from ther
 that is played out is still on screen, and stepping past its last packet does
 nothing.
 
+A record ends on the game's own last line, the game over. One that stops short of
+it - a game cut off, or a room whose players all left before it ended - is still
+played, as far as it goes, and the window's status line says that is what it is
+showing rather than presenting it as a match that finished.
+
 ### The programs a local game runs
 
 A local game runs the two command-line programs, and `--server <path>` and

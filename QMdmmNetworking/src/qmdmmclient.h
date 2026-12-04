@@ -82,6 +82,7 @@ public:
     void setReplayInterval(int milliseconds);
     bool stepReplay();
     [[nodiscard]] bool replayFinished() const;
+    [[nodiscard]] bool replayEndsWithTheGameOver() const;
 
     [[nodiscard]] static QString recordsDirectory();
 

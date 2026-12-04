@@ -62,6 +62,7 @@ public:
     void setReplayInterval(int milliseconds);
     bool stepReplay();
     [[nodiscard]] bool replayFinished() const;
+    [[nodiscard]] bool replayEndsWithTheGameOver() const;
 
     Client *q;
     ClientConfiguration clientConfiguration;
@@ -225,6 +226,13 @@ private:
     // Whether a record has been replayed into this client. A room holds one game at a time, and a
     // second replay would be applied on top of the one already there rather than replace it.
     bool replayed;
+
+    // Whether the record that was taken closes with the game's own end, decided in takeRecord off
+    // its last line. A record is written while the game is played and its writer puts the game over
+    // in it as the last line, so a record whose last line is something else is one the game did not
+    // reach: it was cut short, or the room ended without broadcasting a verdict (a game all of
+    // whose players dropped). Backs Client::replayEndsWithTheGameOver().
+    bool endsWithTheGameOver;
 };
 } // namespace p
 } // namespace QMdmmNetworking

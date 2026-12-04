@@ -105,6 +105,7 @@ ClientP::ClientP(ClientConfiguration clientConfiguration, Client *q)
     , replayIndex(0)
     , recordState(RecordState::Recording)
     , replayed(false)
+    , endsWithTheGameOver(false)
 {
     // The heartbeat interval is written in three places and this is the only one a change is made
     // in: the server drops a signed-in peer after three of these (heartbeatSilenceTimeout, 90
@@ -1156,6 +1157,11 @@ bool ClientP::replayFinished() const
     return replayIndex >= replayPackets.size();
 }
 
+bool ClientP::replayEndsWithTheGameOver() const
+{
+    return endsWithTheGameOver;
+}
+
 void ClientP::replayPacerTimeout()
 {
     if (!feedOneRecordedPacket())
@@ -1205,6 +1211,15 @@ bool ClientP::takeRecord(const QString &filePath)
         }
         packets << packet;
     }
+
+    // The record of a game closes with the game's own end: a writer puts the game over in the file
+    // as its last line and closes it there. A record whose last line is anything else is one the
+    // game never reached -- it was cut short, or the room ended without a verdict (a game all of
+    // whose players dropped ends silently, see LogicRunnerP::agentDisconnected) -- so it still
+    // replays what it holds, but it is not a whole game and the caller can say so rather than
+    // present a game that never ended as one that did.
+    endsWithTheGameOver
+        = !packets.isEmpty() && packets.constLast().type() == QMdmmCore::Protocol::TypeNotify && packets.constLast().notifyId() == QMdmmCore::Protocol::NotifyGameOver;
 
     replayPackets = std::move(packets);
     replayIndex = 0;

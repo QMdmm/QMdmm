@@ -719,7 +719,13 @@ bool QMdmmGameClient::openRecord(const QString &filePath)
         return false;
     }
 
-    setStatusMessage(tr("Showing a recorded game"));
+    // A record that stops before the game did is shown as far as it goes, not as a whole game: its
+    // packets are what the file holds, and the status line says whether this window is showing a
+    // game that ended or one that never got there.
+    if (m_human->replayEndsWithTheGameOver())
+        setStatusMessage(tr("Showing a recorded game"));
+    else
+        setStatusMessage(tr("Showing a record that stops before the game ended"));
     return true;
 }
 

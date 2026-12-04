@@ -381,6 +381,25 @@ bool Client::replayFinished() const
 }
 
 /**
+ * @brief whether the record a replay took ends where the game ended
+ * @return @c true when the last packet of the record is the game over, @c false otherwise
+ *
+ * A record is written while the game is played, and the game over is the last line of it: that is
+ * where the writer closes it. A record whose last line is anything else is one the game never
+ * reached -- it was cut short, or the room ended without broadcasting a verdict, which is what
+ * happens when every player in it drops. Such a record still replays, because its packets are all
+ * there is to show; but it does not hold a whole game, and a caller that shows it can say so
+ * rather than present a game that never ended as one that did.
+ *
+ * A client that has taken no record answers @c false, there being no record of its that ends
+ * anywhere.
+ */
+bool Client::replayEndsWithTheGameOver() const
+{
+    return d->replayEndsWithTheGameOver();
+}
+
+/**
  * @brief the directory the records of games are kept in
  * @return the path of that directory
  *

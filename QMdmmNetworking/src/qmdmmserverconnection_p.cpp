@@ -151,7 +151,22 @@ ServerConnectionP::ServerConnectionP(Agent *agent, const QMdmmCore::LogicConfigu
     connect(agent, &Agent::upgradeRequested, this, &ServerConnectionP::sendUpgradeRequested);
 }
 
-ServerConnectionP::~ServerConnectionP() = default;
+ServerConnectionP::~ServerConnectionP()
+{
+    // The record ends where the connection does. A game that ended puts its own last line in the
+    // file and closes it there (see recordPacket); this is the other way a record can end -- the
+    // connection went away while the game was still going, or the room ended without broadcasting a
+    // verdict (a game all of whose players dropped ends silently, see LogicRunnerP::agentDisconnected).
+    // Either way the file keeps the lines it had and gains none after them, and the state is moved
+    // on with the close so that a packet produced while the connection is being torn down cannot be
+    // appended to a record that has already ended. The record is not marked otherwise: what it holds
+    // is what went over the wire, and saying more in it would be putting words in the game's mouth.
+    if (recordState == RecordState::Recording) {
+        if (transcript != nullptr)
+            transcript->close();
+        recordState = RecordState::Abandoned;
+    }
+}
 
 void ServerConnectionP::setSocket(Socket *_socket)
 {

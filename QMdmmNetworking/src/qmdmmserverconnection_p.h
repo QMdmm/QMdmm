@@ -178,6 +178,7 @@ private:
     {
         Recording, // the game is going on and its packets are the record
         Complete, // the game over is in the file and the file is closed
+        Abandoned, // the connection went away before the game did; the file is closed where it stopped
         Refused, // the writer turned a line down; the reason was reported once
     };
     RecordState recordState;
