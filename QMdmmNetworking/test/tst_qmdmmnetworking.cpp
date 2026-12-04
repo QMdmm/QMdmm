@@ -413,6 +413,7 @@ private slots:
     void sessionConfiguration_answersAsTheServerConfigurationDoes_data();
     void sessionConfiguration_answersAsTheServerConfigurationDoes();
     void server_keepsOneFilePerConnection();
+    void server_recordDoesNotHoldWhatTheCatchUpResends();
     void client_keepsItsOwnRecordOfTheGame();
     void client_rebuildsTheGameFromTheNotifiesItRecorded();
     void client_playsARecordOnePacketAtATime();
@@ -4155,6 +4156,179 @@ void tst_QMdmmNetworking::server_keepsOneFilePerConnection()
         QCOMPARE(down, downlink.size());
         QCOMPARE(up, uplink.size());
     }
+}
+
+// The record a connection keeps is of what it produced. The catch-up a reconnecting peer is given
+// is not a second production: those round events were produced once, when this connection
+// broadcast them, and re-sending them is how a peer that was away is handed what it did not
+// receive. So the file gains no line for the catch-up -- a record that took a line per transmission
+// would end up holding the round's events twice over.
+//
+// A drop leaves an event behind in the action phase: the room answers the request that was in
+// flight for the player that is gone with the default reply, and broadcasts the action -- a round
+// event this connection produces with no socket to write it through, so its record never sees it.
+// The peer gets it back on reconnect, and that is when the file is read: the event arrived over the
+// wire and is still not in the record. Held against the record of the peer that stayed, which has
+// it once, so the line this case looks for is one the game produced.
+//
+// Which of the two is asked first is the room's to decide, so the case drops whichever it asked and
+// holds the other's answer: that is what keeps the action phase from finishing, and with it the
+// room from ending the game over the absent player (LogicRunnerP::upgradeResult) before the
+// reconnect.
+void tst_QMdmmNetworking::server_recordDoesNotHoldWhatTheCatchUpResends()
+{
+    const QString directory = QMdmmCore::Global::runtimeDataDirectory() + u"/transcript"_s;
+    auto recordsIn = [](const QString &path) {
+        QSet<QString> names;
+        const QStringList entries = QDir(path).entryList(QDir::Files);
+        for (const QString &entry : entries)
+            names.insert(entry);
+        return names;
+    };
+    const QSet<QString> before = recordsIn(directory);
+
+    // Nobody slashes anybody in this game, so no seat loses hit points and the game cannot end of
+    // its own accord: what would end it is the abandonment check at the end of the round, and the
+    // answer held below keeps the round from getting there.
+    LogicConfiguration conf = LogicConfiguration::defaults();
+
+    ServerConfiguration serverConf = ServerConfiguration::defaults();
+    serverConf.setPlayerNumPerRoom(2);
+    serverConf.setTcpPort(16386);
+    serverConf.setLocalEnabled(false);
+    serverConf.setWebsocketEnabled(false);
+    serverConf.setRequestTimeout(60); // the server's own request timer must not fire during the case
+
+    Server server(serverConf, conf);
+    QVERIFY(server.listen());
+
+    const QString host = u"qmdmm://localhost:16386"_s;
+
+    auto *p1 = new Client(ClientConfiguration(), &server);
+    auto *p2 = new Client(ClientConfiguration(), &server);
+
+    Client *askedFirst = nullptr;
+    Client *askedSecond = nullptr;
+
+    // Both players answer up to their action and neither answers that. The two picks differ: the
+    // same pick on both sides is a tie, and a round of ties is a round that never gets anywhere.
+    auto wireAnAutoPlayer = [&server, &askedFirst, &askedSecond](Client *player, Data::RockPaperScissors pick) {
+        Agent *agent = player->agent();
+        connect(agent, &Agent::rockPaperScissorsRequested, &server, [agent, pick]() { agent->rockPaperScissors(pick); });
+        connect(agent, &Agent::actionOrderRequested, &server, [agent](const QList<int> &remainedOrders, int, int selectionNum) {
+            QList<int> order;
+            for (int i = 0; i < selectionNum && i < remainedOrders.size(); ++i)
+                order << remainedOrders.at(i);
+            agent->actionOrder(order);
+        });
+        connect(agent, &Agent::actionRequested, &server, [player, &askedFirst, &askedSecond](int) {
+            if (askedFirst == nullptr)
+                askedFirst = player;
+            else
+                askedSecond = player;
+        });
+    };
+
+    wireAnAutoPlayer(p1, Data::Rock);
+    wireAnAutoPlayer(p2, Data::Scissors);
+
+    // One exchange of the action phase, from the ask to the answer it is given for a player that is
+    // gone. A local run answers it in a fraction of a second; `server_keepsOneFilePerConnection`
+    // puts the same 15 s on a whole round, which is several of these exchanges, and that is the
+    // bound this case takes rather than a tighter one of its own.
+    constexpr int exchangeArrivesWithinMs = 15000;
+
+    QVERIFY(p1->connectToHost(host, Data::StateOnline));
+    QVERIFY(p2->connectToHost(host, Data::StateOnline));
+
+    QTRY_VERIFY_WITH_TIMEOUT(askedFirst != nullptr, exchangeArrivesWithinMs);
+
+    Client *dropped = askedFirst;
+    Client *stayed = dropped == p1 ? p2 : p1;
+    dropped->disconnectFromHost();
+    QVERIFY(!dropped->isConnected());
+
+    // The room gives the request that was in flight its default reply and moves on to the other
+    // player. That second ask is what proves the first one was answered -- and the action it
+    // produced is the event this case is about.
+    QTRY_VERIFY_WITH_TIMEOUT(askedSecond != nullptr, exchangeArrivesWithinMs);
+    QCOMPARE(askedSecond, stayed);
+
+    bool caughtUp = false;
+    bool listening = false;
+    connect(dropped->agent(), &Agent::actionNotified, &server, [&caughtUp, &listening, dropped](const QString &playerName, Data::Action, const QString &, int) {
+        if (listening && playerName == dropped->objectName())
+            caughtUp = true;
+    });
+
+    bool reconnected = false;
+    connect(dropped->agent(), &Agent::configurationNotified, &server, [&reconnected]() { reconnected = true; });
+
+    // A fresh sign-in on a seat the room kept: the server finds the offline agent and takes the
+    // reconnect path, which is where the catch-up is sent. The room is full, so a sign-in read as a
+    // new player would be turned away rather than seated, which is why the branch this case reads is
+    // the reconnect one.
+    listening = true;
+    QVERIFY(dropped->connectToHost(host, Data::StateOnline));
+    QTRY_VERIFY_WITH_TIMEOUT(reconnected, exchangeArrivesWithinMs);
+
+    // The catch-up did reach the peer: the action the room produced while it was away is in its
+    // hands now, and the peer was away when the room produced it, so the replay is what put it
+    // there.
+    QTRY_VERIFY_WITH_TIMEOUT(caughtUp, exchangeArrivesWithinMs);
+
+    QSet<QString> written;
+    for (const QString &name : recordsIn(directory)) {
+        if (!before.contains(name))
+            written.insert(name);
+    }
+
+    // The record of one player's view, found by the name the file carries for it: a view name holds
+    // characters a path cannot, so the name in the file is the encoded one.
+    auto recordOf = [&written, &directory](Client *player) {
+        const QString view = QString::fromLatin1(QUrl::toPercentEncoding(player->objectName()));
+        for (const QString &candidate : written) {
+            if (candidate.contains(view))
+                return QDir(directory).absoluteFilePath(candidate);
+        }
+        return QString();
+    };
+
+    // The actions a record holds, in order, parsed back out of the lines.
+    auto actionsIn = [](const QString &path) {
+        QList<Packet> actions;
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly))
+            return actions;
+
+        const QByteArray contents = file.readAll();
+        QList<QByteArray> lines = contents.split('\n');
+        if (contents.endsWith('\n'))
+            lines.removeLast();
+
+        for (const QByteArray &line : lines) {
+            const Packet packet = Packet::fromJson(line);
+            if (packet.type() == Protocol::TypeNotify && packet.notifyId() == Protocol::NotifyAction)
+                actions << packet;
+        }
+        return actions;
+    };
+
+    const QString stayedRecord = recordOf(stayed);
+    QVERIFY2(!stayedRecord.isEmpty(), qPrintable(u"the peer that stayed left no record among %1"_s.arg(written.values().join(u", "_s))));
+    const QString droppedRecord = recordOf(dropped);
+    QVERIFY2(!droppedRecord.isEmpty(), qPrintable(u"the peer that dropped left no record among %1"_s.arg(written.values().join(u", "_s))));
+
+    // The action the room produced for the player that was gone, as the record of the peer that was
+    // there has it: the default reply the room gave for that player.
+    const QList<Packet> stayedActions = actionsIn(stayedRecord);
+    QCOMPARE(stayedActions.size(), 1);
+    QCOMPARE(stayedActions.first().value().toObject().value(u"playerName"_s).toString(), dropped->objectName());
+
+    // And the record of the connection that produced it holds nothing for it: it was produced with
+    // no socket to write it through, and the catch-up that put it on the wire afterwards is a
+    // transmission of an event the connection had already produced, not another production.
+    QCOMPARE(actionsIn(droppedRecord).size(), 0);
 }
 
 // The record a client keeps of the game it played: its own account of the game, in a file of its

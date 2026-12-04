@@ -99,11 +99,12 @@ ServerConnectionP::ServerConnectionP(Agent *agent, const QMdmmCore::LogicConfigu
     , heartbeatDeadline(new QTimer(this))
     , recordState(RecordState::Recording)
 {
-    // The record of the game this connection carries. Both directions are written from here: the
-    // down-link through this signal, which every packet the connection sends goes through, and the
-    // up-link through packetReceived. One place per direction is what makes the file complete
-    // without any other code having to know it exists.
-    connect(this, &ServerConnectionP::sendPacket, this, &ServerConnectionP::recordPacket);
+    // The record of the game this connection carries. Both directions are written from a single
+    // place each: the down-link through emitPacket, which is how a packet this connection produces
+    // leaves it, and the up-link through packetReceived. One place per direction is what makes the
+    // file complete without any other code having to know it exists. The record hangs on the
+    // production side rather than on the sendPacket signal so that the catch-up, which re-sends
+    // events the peer already missed, does not write them into the file a second time.
 
     // The interval only matters when the timer is armed at all: at 0 it is never started, so the
     // value set here goes unused.
@@ -206,7 +207,7 @@ void ServerConnectionP::addRequest(QMdmmCore::Protocol::RequestId requestId, con
     currentRequestValue = value;
 
     if (socket != nullptr) {
-        emit sendPacket(QMdmmCore::Packet(QMdmmCore::Protocol::TypeRequest, requestId, value));
+        emitPacket(QMdmmCore::Packet(QMdmmCore::Protocol::TypeRequest, requestId, value));
         // With no timeout configured the request stays open until the client answers; the logic
         // keeps waiting rather than treating silence as a disconnect (feedback 86).
         if (requestTimeoutEnabled)
@@ -579,7 +580,7 @@ void ServerConnectionP::sendConfigurationNotified()
     QJsonObject ob;
     ob.insert(u"logic"_s, conf);
     ob.insert(u"session"_s, sessionConf);
-    emit sendPacket(QMdmmCore::Packet(QMdmmCore::Protocol::NotifyConfiguration, ob));
+    emitPacket(QMdmmCore::Packet(QMdmmCore::Protocol::NotifyConfiguration, ob));
 }
 
 void ServerConnectionP::sendAgentStateChangeNotified(const QString &playerName, const QMdmmCore::Data::AgentState &agentState)
@@ -587,7 +588,7 @@ void ServerConnectionP::sendAgentStateChangeNotified(const QString &playerName, 
     QJsonObject ob;
     ob.insert(u"playerName"_s, playerName);
     ob.insert(u"agentState"_s, static_cast<int>(agentState.toInt()));
-    emit sendPacket(QMdmmCore::Packet(QMdmmCore::Protocol::NotifyAgentStateChanged, ob));
+    emitPacket(QMdmmCore::Packet(QMdmmCore::Protocol::NotifyAgentStateChanged, ob));
 }
 
 void ServerConnectionP::sendPlayerAddNotified(const QString &playerName, const QString &screenName, const QMdmmCore::Data::AgentState &agentState)
@@ -596,24 +597,24 @@ void ServerConnectionP::sendPlayerAddNotified(const QString &playerName, const Q
     ob.insert(u"playerName"_s, playerName);
     ob.insert(u"screenName"_s, screenName);
     ob.insert(u"agentState"_s, static_cast<int>(agentState.toInt()));
-    emit sendPacket(QMdmmCore::Packet(QMdmmCore::Protocol::NotifyPlayerAdded, ob));
+    emitPacket(QMdmmCore::Packet(QMdmmCore::Protocol::NotifyPlayerAdded, ob));
 }
 
 void ServerConnectionP::sendPlayerRemoveNotified(const QString &playerName)
 {
     QJsonObject ob;
     ob.insert(u"playerName"_s, playerName);
-    emit sendPacket(QMdmmCore::Packet(QMdmmCore::Protocol::NotifyPlayerRemoved, ob));
+    emitPacket(QMdmmCore::Packet(QMdmmCore::Protocol::NotifyPlayerRemoved, ob));
 }
 
 void ServerConnectionP::sendGameStartNotified()
 {
-    emit sendPacket(QMdmmCore::Packet(QMdmmCore::Protocol::NotifyGameStart, {}));
+    emitPacket(QMdmmCore::Packet(QMdmmCore::Protocol::NotifyGameStart, {}));
 }
 
 void ServerConnectionP::sendRoundStartNotified()
 {
-    emit sendPacket(QMdmmCore::Packet(QMdmmCore::Protocol::NotifyRoundStart, {}));
+    emitPacket(QMdmmCore::Packet(QMdmmCore::Protocol::NotifyRoundStart, {}));
 }
 
 void ServerConnectionP::sendRockPaperScissorsNotified(const QHash<QString, QMdmmCore::Data::RockPaperScissors> &replies)
@@ -623,7 +624,7 @@ void ServerConnectionP::sendRockPaperScissorsNotified(const QHash<QString, QMdmm
         ob.insert(it.key(), static_cast<int>(it.value()));
     QMdmmCore::Packet packet(QMdmmCore::Protocol::NotifyRockPaperScissors, ob);
     roundEventLog.append(packet);
-    emit sendPacket(packet);
+    emitPacket(packet);
 }
 
 void ServerConnectionP::sendActionOrderNotified(const QStringList &result)
@@ -633,7 +634,7 @@ void ServerConnectionP::sendActionOrderNotified(const QStringList &result)
         arr.append(playerName);
     QMdmmCore::Packet packet(QMdmmCore::Protocol::NotifyActionOrder, arr);
     roundEventLog.append(packet);
-    emit sendPacket(packet);
+    emitPacket(packet);
 }
 
 void ServerConnectionP::sendActionNotified(const QString &playerName, QMdmmCore::Data::Action action, const QString &toPlayer, int toPlace)
@@ -663,12 +664,12 @@ void ServerConnectionP::sendActionNotified(const QString &playerName, QMdmmCore:
 
     QMdmmCore::Packet packet(QMdmmCore::Protocol::NotifyAction, ob);
     roundEventLog.append(packet);
-    emit sendPacket(packet);
+    emitPacket(packet);
 }
 
 void ServerConnectionP::sendRoundOverNotified()
 {
-    emit sendPacket(QMdmmCore::Packet(QMdmmCore::Protocol::NotifyRoundOver, {}));
+    emitPacket(QMdmmCore::Packet(QMdmmCore::Protocol::NotifyRoundOver, {}));
 }
 
 void ServerConnectionP::sendUpgradeNotified(const QHash<QString, QList<QMdmmCore::Data::UpgradeItem>> &upgrades)
@@ -682,7 +683,7 @@ void ServerConnectionP::sendUpgradeNotified(const QHash<QString, QList<QMdmmCore
     }
     QMdmmCore::Packet packet(QMdmmCore::Protocol::NotifyUpgrade, ob);
     roundEventLog.append(packet);
-    emit sendPacket(packet);
+    emitPacket(packet);
 }
 
 void ServerConnectionP::clearRoundEventLog()
@@ -696,8 +697,16 @@ void ServerConnectionP::replayMissedRoundEvents(int lastRoundEventSeq)
     // (see roundEventLog in qmdmmlogicrunner_p.h), which equals the client's received-event
     // counter. Replaying in-place needs no sorting: skip the first `lastRoundEventSeq` events the
     // client already got and re-send the rest, in order.
+    //
+    // Straight onto the socket, not through emitPacket: these events were produced once, when this
+    // connection broadcast them, so the record either has the line written for each or turned it
+    // down while there was no socket to write through. What happens here is a transmission of what
+    // the connection produced earlier, not another production, and a record that took a line per
+    // transmission would end up with the round's events twice over.
+    if (socket == nullptr)
+        return;
     for (int i = lastRoundEventSeq; i < roundEventLog.size(); ++i)
-        emit sendPacket(roundEventLog.at(i));
+        emit socket->sendPacket(roundEventLog.at(i));
 }
 
 void ServerConnectionP::reconnect(Socket *_socket, int lastRoundEventSeq)
@@ -715,7 +724,7 @@ void ServerConnectionP::reconnect(Socket *_socket, int lastRoundEventSeq)
 
 void ServerConnectionP::sendGameOverNotified(const QStringList &playerNames)
 {
-    emit sendPacket(QMdmmCore::Packet(QMdmmCore::Protocol::NotifyGameOver, QJsonArray::fromStringList(playerNames)));
+    emitPacket(QMdmmCore::Packet(QMdmmCore::Protocol::NotifyGameOver, QJsonArray::fromStringList(playerNames)));
 }
 
 void ServerConnectionP::sendSpeakNotified(const QString &playerName, const QString &content)
@@ -723,7 +732,13 @@ void ServerConnectionP::sendSpeakNotified(const QString &playerName, const QStri
     QJsonObject ob;
     ob.insert(u"playerName"_s, playerName);
     ob.insert(u"content"_s, content);
-    emit sendPacket(QMdmmCore::Packet(QMdmmCore::Protocol::NotifySpoken, ob));
+    emitPacket(QMdmmCore::Packet(QMdmmCore::Protocol::NotifySpoken, ob));
+}
+
+void ServerConnectionP::emitPacket(const QMdmmCore::Packet &packet)
+{
+    recordPacket(packet);
+    emit sendPacket(packet);
 }
 
 void ServerConnectionP::recordPacket(const QMdmmCore::Packet &packet)

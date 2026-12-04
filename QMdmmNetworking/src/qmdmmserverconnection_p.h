@@ -153,7 +153,13 @@ public slots: // NOLINT(readability-redundant-access-specifiers)
     void peerWentSilent();
 
 private:
-    // Adds one packet to this player's record of the game: everything this connection sends and
+    // Where a packet this connection produces leaves it: written to the record, then put on the
+    // wire. Both halves happen here because the record is of what this connection produced, and a
+    // packet the connection merely puts on the wire a second time has not been produced again --
+    // which is why the catch-up below does not come through here (see replayMissedRoundEvents).
+    void emitPacket(const QMdmmCore::Packet &packet);
+
+    // Adds one packet to this player's record of the game: everything this connection produces and
     // everything it receives, in the order it went over the wire, one packet to a line. The file
     // is created by the first packet and closed once the game over has been written into it, after
     // which the record takes nothing more, and it belongs to this connection alone -- the up-link
