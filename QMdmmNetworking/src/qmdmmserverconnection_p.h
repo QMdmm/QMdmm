@@ -86,7 +86,7 @@ public:
     QList<QMdmmCore::Packet> roundEventLog;
 
     void clearRoundEventLog();
-    void replayMissedRoundEvents(int lastRoundEventSeq);
+    void replayMissedRoundEvents(int lastRoundEventSeq) const;
 
     // Reconnect on the wire layer (D-018): rebind the socket and replay the round events the
     // reconnecting client missed. The logic-side half of a reconnect (restore online/trust +

@@ -691,7 +691,7 @@ void ServerConnectionP::clearRoundEventLog()
     roundEventLog.clear();
 }
 
-void ServerConnectionP::replayMissedRoundEvents(int lastRoundEventSeq)
+void ServerConnectionP::replayMissedRoundEvents(int lastRoundEventSeq) const
 {
     // roundEventLog is ordered by send order, and its index IS the round-event sequence number
     // (see roundEventLog in qmdmmlogicrunner_p.h), which equals the client's received-event

@@ -10,6 +10,8 @@
 #include <QList>
 #include <QString>
 
+#include <cstdint>
+
 namespace QMdmmNetworking {
 namespace p {
 
@@ -64,7 +66,7 @@ private:
 // them. A writer that is still going will finish the line, and a read that dropped it would lose the
 // packet for good -- it advances past the bytes and no later read can bring them back -- so a
 // growing read leaves them in the file and hands the packet out when the ending arrives.
-enum class RecordRead
+enum class RecordRead : uint8_t
 {
     Sealed, // the writer has stopped: the file is the whole game
     Growing // the writer is still appending: the file is the game so far
