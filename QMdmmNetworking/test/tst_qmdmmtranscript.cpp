@@ -44,6 +44,25 @@ void write(const QString &path, const QByteArray &contents)
     file.write(contents);
 }
 
+void append(const QString &path, const QByteArray &contents)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Append))
+        return;
+
+    file.write(contents);
+}
+
+qsizetype countOf(TranscriptReaderP &reader)
+{
+    qsizetype count = 0;
+    QByteArray line;
+    while (reader.nextLine(line))
+        ++count;
+
+    return count;
+}
+
 } // namespace
 
 class tst_QMdmmTranscript : public QObject
@@ -76,7 +95,7 @@ private slots:
             writer.close();
         }
 
-        TranscriptReaderP reader(path);
+        TranscriptReaderP reader(path, RecordRead::Sealed);
         QVERIFY(reader.errorString().isEmpty());
 
         for (const QByteArray &packet : written) {
@@ -113,7 +132,7 @@ private slots:
         // The file holds the ending the writer appended and no other.
         QCOMPARE(contentsOf(path).count('\n'), 1);
 
-        TranscriptReaderP reader(path);
+        TranscriptReaderP reader(path, RecordRead::Sealed);
         QByteArray line;
         QVERIFY(reader.nextLine(line));
         QCOMPARE(line, packet);
@@ -157,7 +176,7 @@ private slots:
             QVERIFY(writer.append(second));
         }
 
-        TranscriptReaderP reader(path);
+        TranscriptReaderP reader(path, RecordRead::Sealed);
         QByteArray line;
         QVERIFY(reader.nextLine(line));
         QCOMPARE(line, first);
@@ -192,16 +211,19 @@ private slots:
         const QString path = dir.filePath(u"empty.txt"_s);
         write(path, QByteArray());
 
-        TranscriptReaderP reader(path);
-        QVERIFY(reader.errorString().isEmpty());
+        for (const RecordRead read : {RecordRead::Sealed, RecordRead::Growing}) {
+            TranscriptReaderP reader(path, read);
+            QVERIFY(reader.errorString().isEmpty());
 
-        QByteArray line;
-        QVERIFY(!reader.nextLine(line));
+            QByteArray line;
+            QVERIFY(!reader.nextLine(line));
+        }
     }
 
-    // A writer killed between a packet and its newline leaves the packet without an ending, and
-    // that packet is still a packet.
-    void aLastLineWithoutItsEndingIsStillAPacket()
+    // A writer killed between a packet and its newline leaves bytes no line can be made of. A sealed
+    // record is one whose writer has stopped, so it drops them: the record of a game does not end in
+    // a packet that was never finished being written.
+    void aSealedRecordDropsTheLineItsWriterNeverFinished()
     {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
@@ -211,12 +233,88 @@ private slots:
         const QByteArray second = serialized(Protocol::NotifyRoundStart, QJsonObject());
         write(path, first + '\n' + second);
 
-        TranscriptReaderP reader(path);
+        TranscriptReaderP reader(path, RecordRead::Sealed);
+        QVERIFY(reader.errorString().isEmpty());
+        QCOMPARE(countOf(reader), 1);
+
+        // Asking again reads nothing more: a sealed record was read whole the first time, and the
+        // bytes it did not take are ones it will not take later either.
+        QVERIFY(reader.readMore());
+        QCOMPARE(countOf(reader), 0);
+
+        // Not even once the writer would have finished the line: the sealed read took the file
+        // whole, which is what separates it from a growing one over the same bytes.
+        append(path, QByteArray(1, '\n'));
+        QVERIFY(reader.readMore());
+        QCOMPARE(countOf(reader), 0);
+    }
+
+    // The same bytes on a record still being written are a line whose ending has not arrived. A read
+    // that dropped them would lose that packet for good -- it has stepped past them, and no later
+    // read can bring them back -- so it leaves them in the file and hands the packet out once the
+    // ending is there.
+    void aGrowingRecordKeepsTheLineUntilItsWriterFinishesIt()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(u"stillbeingwritten.txt"_s);
+
+        const QByteArray first = serialized(Protocol::NotifyGameStart, QJsonObject());
+        const QByteArray second = serialized(Protocol::NotifyRoundStart, QJsonObject());
+        write(path, first + '\n' + second);
+
+        TranscriptReaderP reader(path, RecordRead::Growing);
+        QVERIFY(reader.errorString().isEmpty());
+
         QByteArray line;
         QVERIFY(reader.nextLine(line));
         QCOMPARE(line, first);
+        QVERIFY(!reader.nextLine(line));
+
+        // Nothing appended yet, so nothing new: the half-written line is still not a line.
+        QVERIFY(reader.readMore());
+        QVERIFY(!reader.nextLine(line));
+
+        // The writer finishes the line it had begun.
+        append(path, QByteArray(1, '\n'));
+        QVERIFY(reader.readMore());
+
         QVERIFY(reader.nextLine(line));
         QCOMPARE(line, second);
+        QVERIFY(!reader.nextLine(line));
+
+        // Read once, handed out once: the ending that arrived did not bring the first line back.
+        QVERIFY(reader.readMore());
+        QCOMPARE(countOf(reader), 0);
+    }
+
+    // A record whose only line has no ending: a sealed read says the file holds nothing it can hand
+    // out, and a growing one holds the bytes until the writer puts the ending on.
+    void aSingleLineThatHasNoEndingYet()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(u"oneline.txt"_s);
+
+        const QByteArray first = serialized(Protocol::NotifyGameStart, QJsonObject());
+        write(path, first);
+
+        {
+            TranscriptReaderP reader(path, RecordRead::Sealed);
+            QVERIFY(reader.errorString().isEmpty());
+            QCOMPARE(countOf(reader), 0);
+        }
+
+        TranscriptReaderP reader(path, RecordRead::Growing);
+        QVERIFY(reader.errorString().isEmpty());
+        QCOMPARE(countOf(reader), 0);
+
+        append(path, QByteArray(1, '\n'));
+        QVERIFY(reader.readMore());
+
+        QByteArray line;
+        QVERIFY(reader.nextLine(line));
+        QCOMPARE(line, first);
         QVERIFY(!reader.nextLine(line));
     }
 
@@ -225,7 +323,7 @@ private slots:
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
 
-        TranscriptReaderP reader(dir.filePath(u"absent.txt"_s));
+        TranscriptReaderP reader(dir.filePath(u"absent.txt"_s), RecordRead::Sealed);
         QVERIFY(!reader.errorString().isEmpty());
 
         QByteArray line;

@@ -55,26 +55,53 @@ private:
     QString error;
 };
 
+// Whether the file a reader is given has stopped growing, which is what decides what the bytes after
+// the last line ending are.
+//
+// A record is written line by line while the game is played, so its last bytes may be a line whose
+// ending has not been written yet. A writer that stopped there was killed between a packet and its
+// newline: those bytes spell a packet that never became a line of this game, and a sealed read drops
+// them. A writer that is still going will finish the line, and a read that dropped it would lose the
+// packet for good -- it advances past the bytes and no later read can bring them back -- so a
+// growing read leaves them in the file and hands the packet out when the ending arrives.
+enum class RecordRead
+{
+    Sealed, // the writer has stopped: the file is the whole game
+    Growing // the writer is still appending: the file is the game so far
+};
+
 // The reading side of the same file, held whole rather than streamed: a game's packets are a few
 // hundred kilobytes, and a reader that owns its lines cannot be left half-way through a file whose
-// writer is gone.
+// writer is gone. A growing read keeps the offset it has read up to, so that asking it again adds
+// what was appended and hands nothing out twice.
 class QMDMMNETWORKING_PRIVATE_EXPORT TranscriptReaderP final
 {
     Q_DISABLE_COPY_MOVE(TranscriptReaderP)
 
 public:
-    explicit TranscriptReaderP(const QString &filePath);
+    TranscriptReaderP(const QString &filePath, RecordRead read);
     ~TranscriptReaderP();
 
     // Hands out the lines in the order they were written. False once there is none left.
     bool nextLine(QByteArray &line);
 
-    // Empty when the file was read; the reason when it could not be, in which case no line comes.
+    // Reads what the file holds from where the last read stopped: the whole of it on the first call,
+    // what has been appended since on the ones after. A sealed record is the whole game, so its
+    // first read is all there will ever be and a later one finds nothing; a growing record picks up
+    // whatever the writer has added since. False when the file cannot be read, in which case
+    // errorString() says why and no line comes.
+    bool readMore();
+
+    // Empty while the file is readable; the reason when it is not.
     [[nodiscard]] QString errorString() const;
 
 private:
+    QString path;
+    RecordRead mode;
     QList<QByteArray> lines;
     qsizetype next;
+    qsizetype readOffset;
+    bool readWhole;
     QString error;
 };
 

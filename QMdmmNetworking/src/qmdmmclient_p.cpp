@@ -1182,7 +1182,9 @@ bool ClientP::takeRecord(const QString &filePath)
         return false;
     }
 
-    TranscriptReaderP record(filePath);
+    // Sealed: a record this end opens is a game that ended, and the bytes a writer killed between a
+    // packet and its newline leaves behind spell a packet that never became a line of that game.
+    TranscriptReaderP record(filePath, RecordRead::Sealed);
     if (!record.errorString().isEmpty()) {
         qWarning().noquote() << u"ClientP::replay: cannot read "_s + filePath + u": "_s + record.errorString();
         return false;

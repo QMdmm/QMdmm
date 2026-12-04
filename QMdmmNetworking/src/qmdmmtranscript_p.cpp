@@ -131,32 +131,66 @@ QString TranscriptWriterP::errorString() const
     return error;
 }
 
-TranscriptReaderP::TranscriptReaderP(const QString &filePath)
-    : next(0)
+TranscriptReaderP::TranscriptReaderP(const QString &filePath, RecordRead read)
+    : path(filePath)
+    , mode(read)
+    , next(0)
+    , readOffset(0)
+    , readWhole(false)
 {
-    QFile file(filePath);
+    readMore();
+}
+
+TranscriptReaderP::~TranscriptReaderP() = default;
+
+bool TranscriptReaderP::readMore()
+{
+    // A sealed record is the whole game: the first read is all of it, and a second one would be
+    // reading a file nothing may append to -- the bytes it stepped over are gone from its view.
+    if (mode == RecordRead::Sealed && readWhole)
+        return true;
+
+    QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
         error = file.errorString();
-        return;
+        return false;
+    }
+
+    if (readOffset > 0 && !file.seek(readOffset)) {
+        error = file.errorString();
+        return false;
     }
 
     const QByteArray contents = file.readAll();
     if (file.error() != QFileDevice::NoError) {
         error = file.errorString();
-        return;
+        return false;
     }
 
-    // An empty file holds no packets. A file whose last line has no ending yet -- the writer was
-    // killed between the packet and its newline -- still holds that packet.
+    readWhole = true;
+
+    // An empty file holds no packets.
     if (contents.isEmpty())
-        return;
+        return true;
 
-    lines = contents.split('\n');
-    if (contents.endsWith('\n'))
-        lines.removeLast();
+    // Only what has an ending is a line. The bytes after the last ending are a line its writer has
+    // not finished: a growing read stops in front of them, so that the ending, when it comes, hands
+    // the packet out once; a sealed one steps over them, because a writer that stopped between a
+    // packet and its newline leaves a packet no line can be made of.
+    const qsizetype ending = contents.lastIndexOf('\n');
+    if (mode == RecordRead::Sealed)
+        readOffset += contents.size();
+    else if (ending >= 0)
+        readOffset += ending + 1;
+
+    if (ending < 0)
+        return true;
+
+    QList<QByteArray> complete = contents.left(ending + 1).split('\n');
+    complete.removeLast(); // the ending of the last line leaves nothing after it
+    lines << complete;
+    return true;
 }
-
-TranscriptReaderP::~TranscriptReaderP() = default;
 
 bool TranscriptReaderP::nextLine(QByteArray &line)
 {
