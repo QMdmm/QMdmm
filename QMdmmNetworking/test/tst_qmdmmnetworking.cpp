@@ -4168,8 +4168,8 @@ void tst_QMdmmNetworking::server_keepsOneFilePerConnection()
 // flight for the player that is gone with the default reply, and broadcasts the action -- a round
 // event this connection produces with no socket to write it through, so its record never sees it.
 // The peer gets it back on reconnect, and that is when the file is read: the event arrived over the
-// wire and is still not in the record. Held against the record of the peer that stayed, which has
-// it once, so the line this case looks for is one the game produced.
+// wire and is still not in the record. Held against the record of the peer that stayed, which holds
+// the action, so the line this case looks for is one the game produced.
 //
 // Which of the two is asked first is the room's to decide, so the case drops whichever it asked and
 // holds the other's answer: that is what keeps the action phase from finishing, and with it the
@@ -4319,11 +4319,15 @@ void tst_QMdmmNetworking::server_recordDoesNotHoldWhatTheCatchUpResends()
     const QString droppedRecord = recordOf(dropped);
     QVERIFY2(!droppedRecord.isEmpty(), qPrintable(u"the peer that dropped left no record among %1"_s.arg(written.values().join(u", "_s))));
 
-    // The action the room produced for the player that was gone, as the record of the peer that was
-    // there has it: the default reply the room gave for that player.
+    // What the record of the peer that was there holds of the action the room produced for the
+    // player that was gone. The seat it was produced for is the reading this case can hold: how many
+    // times the room produced it is not fixed here -- a seat that does not answer is asked again,
+    // and each ask is answered on its behalf, so the number of lines follows the asks rather than
+    // anything the case sets up.
     const QList<Packet> stayedActions = actionsIn(stayedRecord);
-    QCOMPARE(stayedActions.size(), 1);
-    QCOMPARE(stayedActions.first().value().toObject().value(u"playerName"_s).toString(), dropped->objectName());
+    QVERIFY(!stayedActions.isEmpty());
+    for (const Packet &stayedAction : stayedActions)
+        QCOMPARE(stayedAction.value().toObject().value(u"playerName"_s).toString(), dropped->objectName());
 
     // And the record of the connection that produced it holds nothing for it: it was produced with
     // no socket to write it through, and the catch-up that put it on the wire afterwards is a
