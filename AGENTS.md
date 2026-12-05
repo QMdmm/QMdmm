@@ -232,6 +232,23 @@ Read these before touching code:
   versionless names make impossible -- a versionless alias belongs to whichever
   Qt version's `find_package` ran, so only one can win per pass.
 
+### Qt types are never forward-declared
+
+- Do not bring a Qt type in with `class QXxx;` or `struct QXxx;`. Include its
+  header instead.
+- A forward declaration names its type in the scope it is written in, and that
+  is not the scope Qt declares the type in once Qt is built with a namespace:
+  Qt's own headers pull that namespace into scope with a `using` directive, so
+  an unqualified `QString` here already means Qt's, while a bare declaration at
+  global scope introduces a different type that happens to share the name.
+- Where a forward-declared type meets Qt's, nothing says so. A
+  `closeEvent(QCloseEvent *)` spelled against the global type no longer
+  overrides the one it was written for -- with `override` it stops compiling,
+  without it becomes a member nobody calls. A member declared with that type
+  holds something other than what the class hands it.
+- Include the header where the declaration would have gone. The compiler needs
+  it anyway, and it is the spelling that cannot part ways from Qt's.
+
 ### Doxygen commands use `@`
 
 - Spell every doxygen command with `@` -- `@defgroup`, `@ref`, `@ingroup`,

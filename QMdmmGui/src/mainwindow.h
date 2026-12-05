@@ -3,11 +3,11 @@
 #ifndef MAINWINDOW_H
 #define MAINWINDOW_H
 
+#include <QCloseEvent>
 #include <QMainWindow>
+#include <QQuickWidget>
 #include <QString>
 
-class QCloseEvent;
-class QQuickWidget;
 class QMdmmGameClient;
 
 class MainWindow : public QMainWindow
