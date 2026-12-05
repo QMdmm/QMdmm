@@ -6,6 +6,9 @@
 
 #include <QDateTime>
 #include <QDir>
+#include <QElapsedTimer>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QRegularExpression>
 #include <QUrl>
 
@@ -25,6 +28,11 @@ constexpr qsizetype recordStampLength = 19;
 
 constexpr char recordSuffix[] = ".txt";
 
+// The keys the envelope in front of a line is spelled with: the direction, the instant, the packet.
+constexpr char directionKey[] = "d";
+constexpr char millisecondsKey[] = "t";
+constexpr char packetKey[] = "p";
+
 // Whether the opening of a name is a stamp: digits where the format has digits and the format's own
 // separators where it has those. A file whose name merely ends in the suffix is not a record.
 bool startsWithAStamp(const QString &text)
@@ -32,7 +40,90 @@ bool startsWithAStamp(const QString &text)
     static const QRegularExpression shape(uR"(^\d{8}-\d{6}-\d{3}$)"_s);
     return shape.match(text).hasMatch();
 }
+
+// The line a packet is written as: the direction and the instant in front of the packet, with the
+// packet spliced in as it stands rather than run through a serialization of its own. What goes in is
+// what comes back out, byte for byte.
+QByteArray lineOf(RecordDirection direction, qint64 milliseconds, const QByteArray &packet)
+{
+    QByteArray line = "{\"" + QByteArray(directionKey) + "\":\"";
+    line.append(direction == RecordDirection::Out ? '>' : '<');
+    line.append("\",\"" + QByteArray(millisecondsKey) + "\":");
+    line.append(QByteArray::number(milliseconds));
+    line.append(",\"" + QByteArray(packetKey) + "\":");
+    line.append(packet);
+    line.append('}');
+    return line;
+}
 } // namespace
+
+qint64 recordMilliseconds()
+{
+    // One clock for the process, started the first time anything asks it for the time. Every writer
+    // reads this one, so that the instants the views of a game carry are the same instants.
+    static const QElapsedTimer clock = [] {
+        QElapsedTimer started;
+        started.start();
+        return started;
+    }();
+
+    return clock.elapsed();
+}
+
+bool parseRecordLine(const QByteArray &line, RecordLine &parsed, QString &errorString)
+{
+    parsed = {};
+
+    const QJsonDocument document = QJsonDocument::fromJson(line);
+    if (!document.isObject()) {
+        // Nothing here says the line was written with an envelope, so it is handed over as it stands
+        // and the packet reader says what it makes of it.
+        parsed.packet = line;
+        return true;
+    }
+
+    const QJsonObject envelope = document.object();
+    if (!envelope.contains(QString::fromLatin1(packetKey))) {
+        parsed.packet = line;
+        return true;
+    }
+
+    // A line that names a packet is an envelope or it is broken. There is no bare reading to fall
+    // back on: the line as a whole is not a packet, and reporting it as one would name the wrong
+    // fault.
+    const QJsonValue payload = envelope.value(QString::fromLatin1(packetKey));
+    const QJsonValue stamp = envelope.value(QString::fromLatin1(millisecondsKey));
+    const QJsonValue way = envelope.value(QString::fromLatin1(directionKey));
+
+    if (!payload.isObject()) {
+        errorString = u"the packet under `p` is not an object"_s;
+        return false;
+    }
+
+    if (!stamp.isDouble()) {
+        errorString = u"the line carries a packet but no instant for it under `t`"_s;
+        return false;
+    }
+
+    const double milliseconds = stamp.toDouble();
+    if (milliseconds < 0) {
+        errorString = u"the instant under `t` is before the record could have begun"_s;
+        return false;
+    }
+
+    if (!way.isString() || (way.toString() != u">"_s && way.toString() != u"<"_s)) {
+        errorString = u"the line carries a packet but no direction for it under `d`"_s;
+        return false;
+    }
+
+    // Read back through the parser rather than sliced out of the line: the packet is what the object
+    // under `p` says it is, and a compact re-serialization of it is the bytes that object was
+    // written as.
+    parsed.packet = QJsonDocument(payload.toObject()).toJson(QJsonDocument::Compact);
+    parsed.direction = way.toString() == u">"_s ? RecordDirection::Out : RecordDirection::In;
+    parsed.milliseconds = static_cast<qint64>(milliseconds);
+    return true;
+}
 
 QString recordsDirectory()
 {
@@ -76,7 +167,7 @@ TranscriptWriterP::~TranscriptWriterP()
     close();
 }
 
-bool TranscriptWriterP::append(const QByteArray &packet)
+bool TranscriptWriterP::append(const QByteArray &packet, RecordDirection direction)
 {
     if (packet.isEmpty()) {
         error = u"a line is a packet, and this one is empty"_s;
@@ -98,7 +189,7 @@ bool TranscriptWriterP::append(const QByteArray &packet)
         }
     }
 
-    QByteArray line = packet;
+    QByteArray line = lineOf(direction, recordMilliseconds(), packet);
     line.append('\n');
     if (file.write(line) != static_cast<qint64>(line.size())) {
         error = u"only part of the packet reached the file"_s;
@@ -192,14 +283,23 @@ bool TranscriptReaderP::readMore()
     return true;
 }
 
-bool TranscriptReaderP::nextLine(QByteArray &line)
+bool TranscriptReaderP::nextLine(RecordLine &line)
 {
     if (next >= lines.size())
         return false;
 
-    line = lines.at(next);
+    const QByteArray &written = lines.at(next);
     ++next;
-    return true;
+
+    QString errorString;
+    if (parseRecordLine(written, line, errorString))
+        return true;
+
+    // A line the reader cannot make a record line of stops the read: a record with a line nobody can
+    // place is one whose game cannot be rebuilt, and handing out the lines after it would build a
+    // room out of a stream with a hole in it.
+    error = u"line "_s + QString::number(next) + u" is not a record line: "_s + errorString;
+    return false;
 }
 
 QString TranscriptReaderP::errorString() const

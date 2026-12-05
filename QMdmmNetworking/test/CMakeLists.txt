@@ -33,6 +33,12 @@ endfunction()
 # for the whole suite in this machine's release tree), so six times the larger reading still rounds
 # up to 120 s.
 add_qmdmmnetworking_test(tst_qmdmmnetworking.cpp 120)
+# The transcript unit lives in src/ and is private to the module, so this suite compiles it beside
+# the case rather than linking against an export it would not have -- the same way the case below
+# does. The cases read the records the games below write and hold them against what went over the
+# wire, which takes the line format of the record with it.
+target_sources(tst_qmdmmnetworking_tst_qmdmmnetworking_cpp6 PRIVATE ../src/qmdmmtranscript_p.cpp)
+target_include_directories(tst_qmdmmnetworking_tst_qmdmmnetworking_cpp6 PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../src")
 # The configuration cases read up to 0.16 s and take the floor.
 add_qmdmmnetworking_test(tst_qmdmmserverconfiguration.cpp 60)
 # The transcript unit lives in src/ and is private to the module: a default build does not export

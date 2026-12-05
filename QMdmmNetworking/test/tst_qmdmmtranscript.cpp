@@ -56,7 +56,7 @@ void append(const QString &path, const QByteArray &contents)
 qsizetype countOf(TranscriptReaderP &reader)
 {
     qsizetype count = 0;
-    QByteArray line;
+    RecordLine line;
     while (reader.nextLine(line))
         ++count;
 
@@ -90,7 +90,7 @@ private slots:
         {
             TranscriptWriterP writer(path);
             for (const QByteArray &packet : written)
-                QVERIFY(writer.append(packet));
+                QVERIFY(writer.append(packet, RecordDirection::Out));
             QVERIFY(writer.errorString().isEmpty());
             writer.close();
         }
@@ -99,12 +99,12 @@ private slots:
         QVERIFY(reader.errorString().isEmpty());
 
         for (const QByteArray &packet : written) {
-            QByteArray line;
+            RecordLine line;
             QVERIFY(reader.nextLine(line));
-            QCOMPARE(line, packet);
+            QCOMPARE(line.packet, packet);
         }
 
-        QByteArray extra;
+        RecordLine extra;
         QVERIFY(!reader.nextLine(extra));
     }
 
@@ -126,18 +126,18 @@ private slots:
 
         {
             TranscriptWriterP writer(path);
-            QVERIFY(writer.append(packet));
+            QVERIFY(writer.append(packet, RecordDirection::Out));
         }
 
         // The file holds the ending the writer appended and no other.
         QCOMPARE(contentsOf(path).count('\n'), 1);
 
         TranscriptReaderP reader(path, RecordRead::Sealed);
-        QByteArray line;
+        RecordLine line;
         QVERIFY(reader.nextLine(line));
-        QCOMPARE(line, packet);
+        QCOMPARE(line.packet, packet);
 
-        const Packet back = Packet::fromJson(line);
+        const Packet back = Packet::fromJson(line.packet);
         QVERIFY(!back.hasError());
         QCOMPARE(back.value().toObject(), spoken);
     }
@@ -152,7 +152,7 @@ private slots:
         QVERIFY(!writer.isOpen());
         QVERIFY(!QFile::exists(path));
 
-        QVERIFY(writer.append(serialized(Protocol::NotifyGameStart, QJsonObject())));
+        QVERIFY(writer.append(serialized(Protocol::NotifyGameStart, QJsonObject()), RecordDirection::Out));
         QVERIFY(writer.isOpen());
         QVERIFY(QFile::exists(path));
     }
@@ -169,19 +169,21 @@ private slots:
 
         {
             TranscriptWriterP writer(path);
-            QVERIFY(writer.append(first));
+            QVERIFY(writer.append(first, RecordDirection::Out));
         }
         {
             TranscriptWriterP writer(path);
-            QVERIFY(writer.append(second));
+            QVERIFY(writer.append(second, RecordDirection::In));
         }
 
         TranscriptReaderP reader(path, RecordRead::Sealed);
-        QByteArray line;
+        RecordLine line;
         QVERIFY(reader.nextLine(line));
-        QCOMPARE(line, first);
+        QCOMPARE(line.packet, first);
+        QVERIFY(line.direction.has_value() && *line.direction == RecordDirection::Out);
         QVERIFY(reader.nextLine(line));
-        QCOMPARE(line, second);
+        QCOMPARE(line.packet, second);
+        QVERIFY(line.direction.has_value() && *line.direction == RecordDirection::In);
         QVERIFY(!reader.nextLine(line));
     }
 
@@ -193,10 +195,10 @@ private slots:
 
         TranscriptWriterP writer(path);
 
-        QVERIFY(!writer.append(QByteArray()));
+        QVERIFY(!writer.append(QByteArray(), RecordDirection::Out));
         QVERIFY(!writer.errorString().isEmpty());
 
-        QVERIFY(!writer.append("a\nb"_ba));
+        QVERIFY(!writer.append("a\nb"_ba, RecordDirection::In));
         QVERIFY(!writer.errorString().isEmpty());
 
         // Refused before anything was written, so there is no file left half a packet in.
@@ -215,7 +217,7 @@ private slots:
             TranscriptReaderP reader(path, read);
             QVERIFY(reader.errorString().isEmpty());
 
-            QByteArray line;
+            RecordLine line;
             QVERIFY(!reader.nextLine(line));
         }
     }
@@ -266,9 +268,9 @@ private slots:
         TranscriptReaderP reader(path, RecordRead::Growing);
         QVERIFY(reader.errorString().isEmpty());
 
-        QByteArray line;
+        RecordLine line;
         QVERIFY(reader.nextLine(line));
-        QCOMPARE(line, first);
+        QCOMPARE(line.packet, first);
         QVERIFY(!reader.nextLine(line));
 
         // Nothing appended yet, so nothing new: the half-written line is still not a line.
@@ -280,7 +282,7 @@ private slots:
         QVERIFY(reader.readMore());
 
         QVERIFY(reader.nextLine(line));
-        QCOMPARE(line, second);
+        QCOMPARE(line.packet, second);
         QVERIFY(!reader.nextLine(line));
 
         // Read once, handed out once: the ending that arrived did not bring the first line back.
@@ -312,10 +314,144 @@ private slots:
         append(path, QByteArray(1, '\n'));
         QVERIFY(reader.readMore());
 
-        QByteArray line;
+        RecordLine line;
         QVERIFY(reader.nextLine(line));
-        QCOMPARE(line, first);
+        QCOMPARE(line.packet, first);
         QVERIFY(!reader.nextLine(line));
+    }
+
+    // The envelope in front of a line is what makes a record a timeline: which way the packet was
+    // going and when. It is the only thing this unit adds to the packets, and it comes back out as
+    // it went in.
+    void aLineCarriesTheDirectionAndTheInstantItWasWritten()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(u"envelope.txt"_s);
+
+        const QByteArray out = serialized(Protocol::NotifyGameStart, QJsonObject());
+        const QJsonObject spoken {{u"playerName"_s, u"carol"_s}, {u"content"_s, u"first line\nsecond line"_s}};
+        const QByteArray in = serialized(Protocol::NotifySpoken, spoken);
+
+        const qint64 before = recordMilliseconds();
+        {
+            TranscriptWriterP writer(path);
+            QVERIFY(writer.append(out, RecordDirection::Out));
+            QVERIFY(writer.append(in, RecordDirection::In));
+        }
+
+        // The envelope is really in the line, and the packet is spliced in as it stands rather than
+        // run through a serialization of its own.
+        const QList<QByteArray> lines = contentsOf(path).split('\n');
+        QVERIFY(lines.size() >= 2);
+        QVERIFY(lines.at(0).startsWith("{\"d\":\">\",\"t\":"));
+        QVERIFY(lines.at(0).endsWith(out + '}'));
+        QVERIFY(lines.at(1).startsWith("{\"d\":\"<\",\"t\":"));
+
+        TranscriptReaderP reader(path, RecordRead::Sealed);
+        RecordLine line;
+        QVERIFY(reader.nextLine(line));
+        QCOMPARE(line.packet, out);
+        QVERIFY(line.direction.has_value() && *line.direction == RecordDirection::Out);
+        QVERIFY(line.milliseconds.has_value() && *line.milliseconds >= before);
+
+        QVERIFY(reader.nextLine(line));
+        QCOMPARE(line.packet, in);
+        QVERIFY(line.direction.has_value() && *line.direction == RecordDirection::In);
+        QVERIFY(line.milliseconds.has_value() && *line.milliseconds >= before);
+    }
+
+    // A record written before this unit put an envelope in front of each line is still a record: its
+    // lines are the packets, and it says nothing about direction or instant.
+    void aRecordWithoutTheEnvelopeIsReadAsItIs()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(u"bare.txt"_s);
+
+        const QByteArray first = serialized(Protocol::NotifyGameStart, QJsonObject());
+        const QByteArray second = serialized(Protocol::NotifyRoundStart, QJsonObject());
+        write(path, first + '\n' + second + '\n');
+
+        TranscriptReaderP reader(path, RecordRead::Sealed);
+        QVERIFY(reader.errorString().isEmpty());
+
+        RecordLine line;
+        QVERIFY(reader.nextLine(line));
+        QCOMPARE(line.packet, first);
+        QVERIFY(!line.direction.has_value() && !line.milliseconds.has_value());
+
+        QVERIFY(reader.nextLine(line));
+        QCOMPARE(line.packet, second);
+        QVERIFY(!line.direction.has_value() && !line.milliseconds.has_value());
+        QVERIFY(!reader.nextLine(line));
+    }
+
+    // A line that names a packet under `p` is an envelope or it is broken. Nothing reads it as
+    // though the whole line were the packet: that would report the fault against the packet, which
+    // is the one part of the line that is not suspect.
+    void aLineWhoseEnvelopeDoesNotHoldUpStopsTheRead()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(u"broken.txt"_s);
+
+        const QList<QByteArray> broken {
+            "{\"p\":{}}",
+            "{\"d\":\">\",\"p\":{}}",
+            "{\"p\":{},\"t\":12}",
+            "{\"d\":\">\",\"t\":\"soon\",\"p\":{}}",
+            "{\"d\":\">\",\"t\":-1,\"p\":{}}",
+            "{\"d\":\"both\",\"t\":12,\"p\":{}}",
+            "{\"p\":\"not an object\"}",
+        };
+
+        for (const QByteArray &line : broken) {
+            write(path, line + '\n');
+
+            TranscriptReaderP reader(path, RecordRead::Sealed);
+            RecordLine parsed;
+            QVERIFY2(!reader.nextLine(parsed), qPrintable(u"%1 was read as a record line"_s.arg(QString::fromUtf8(line))));
+            QVERIFY2(!reader.errorString().isEmpty(), qPrintable(u"%1 stopped the read without saying why"_s.arg(QString::fromUtf8(line))));
+        }
+    }
+
+    // One clock for the process rather than one per writer: the views of a game are written by
+    // separate writers, and the instants they stamp can only be merged into one timeline if they
+    // all count from the same start.
+    void theTwoViewsOfAGameAreStampedOffOneClock()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+
+        const QByteArray packet = serialized(Protocol::NotifyRoundStart, QJsonObject());
+
+        // The writer into `before.txt` is made, and the process clock runs on for a while before the
+        // one into `after.txt` is: a clock of its own would leave that stamp much older, while the
+        // shared one puts the stamps where the appends are.
+        TranscriptWriterP before(dir.filePath(u"before.txt"_s));
+        QTest::qWait(200);
+        TranscriptWriterP after(dir.filePath(u"after.txt"_s));
+
+        QVERIFY(before.append(packet, RecordDirection::Out));
+        QVERIFY(after.append(packet, RecordDirection::In));
+
+        auto stampIn = [&dir](const QString &name) {
+            TranscriptReaderP reader(dir.filePath(name), RecordRead::Sealed);
+            RecordLine line;
+            if (!reader.nextLine(line) || !line.milliseconds.has_value())
+                return qint64(-1);
+            return *line.milliseconds;
+        };
+
+        const qint64 firstStamp = stampIn(u"before.txt"_s);
+        const qint64 secondStamp = stampIn(u"after.txt"_s);
+        QVERIFY(firstStamp >= 0);
+        QVERIFY(secondStamp >= 0);
+
+        // The gap a per-writer clock would have shown up as is an order of magnitude more than the
+        // one the appends are apart by; the wait above is what sets them apart.
+        QVERIFY2(qAbs(secondStamp - firstStamp) < 100, qPrintable(u"the stamps are %1 ms apart"_s.arg(qAbs(secondStamp - firstStamp))));
     }
 
     void aFileThatIsNotThereReportsWhy()
@@ -326,7 +462,7 @@ private slots:
         TranscriptReaderP reader(dir.filePath(u"absent.txt"_s), RecordRead::Sealed);
         QVERIFY(!reader.errorString().isEmpty());
 
-        QByteArray line;
+        RecordLine line;
         QVERIFY(!reader.nextLine(line));
     }
 };

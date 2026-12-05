@@ -28,6 +28,9 @@ namespace p {
 
 class TranscriptWriterP;
 
+// Named here and defined in qmdmmtranscript_p.h, which only the implementation includes.
+enum class RecordDirection : uint8_t;
+
 class QMDMMNETWORKING_PRIVATE_EXPORT ClientP final : public QObject
 {
     Q_OBJECT
@@ -191,7 +194,10 @@ private:
     // the room hands this player on joining rather than at the connection: the version notice and
     // the sign-in are the two ends talking before there is a game, and a replay would start by
     // signing in again.
-    void recordPacket(const QMdmmCore::Packet &packet);
+    //
+    // The direction is given by the caller: this end knows which way the packet it is handing over
+    // was going, and the packet does not say.
+    void recordPacket(const QMdmmCore::Packet &packet, RecordDirection direction);
 
     // Read a record whole and hold it, feeding nothing and setting no pace. False leaves the room
     // as it was, because nothing is fed until the file has been parsed to its end.

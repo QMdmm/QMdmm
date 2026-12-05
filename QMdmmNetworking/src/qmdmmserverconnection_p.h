@@ -20,6 +20,9 @@ namespace p {
 
 class TranscriptWriterP;
 
+// Named here and defined in qmdmmtranscript_p.h, which only the implementation includes.
+enum class RecordDirection : uint8_t;
+
 // The server-side plumbing for one connected player: the socket, the request timer, the silence
 // deadline, the current request state, the protocol dispatch tables, and the round-event log. It is
 // a *companion* to an Agent (composition, not inheritance): the Agent owns the player identity
@@ -165,8 +168,9 @@ private:
     // which the record takes nothing more, and it belongs to this connection alone -- the up-link
     // lines in it are the ones this player sent, never another player's. A packet the connection
     // could not put on the wire (no socket left to send it on) is not recorded, because it is not
-    // part of what the game did.
-    void recordPacket(const QMdmmCore::Packet &packet);
+    // part of what the game did. The direction is given by the caller: this end knows which way the
+    // packet it is handing over was going, and the packet does not say.
+    void recordPacket(const QMdmmCore::Packet &packet, RecordDirection direction);
 
     std::unique_ptr<TranscriptWriterP> transcript;
 

@@ -491,7 +491,7 @@ void ServerConnectionP::packetReceived(const QMdmmCore::Packet &packet)
     // Recorded before the packet is judged, the same way the deadline below is restarted before
     // it: what the record holds is what the connection carried, including a packet that is about
     // to get the peer dropped for it.
-    recordPacket(packet);
+    recordPacket(packet, RecordDirection::In);
 
     // Whatever the packet is -- a ping the connection does not handle itself, a reply, a notify --
     // a packet is the peer proving it is still there, which is the whole of what the silence
@@ -752,11 +752,11 @@ void ServerConnectionP::sendSpeakNotified(const QString &playerName, const QStri
 
 void ServerConnectionP::emitPacket(const QMdmmCore::Packet &packet)
 {
-    recordPacket(packet);
+    recordPacket(packet, RecordDirection::Out);
     emit sendPacket(packet);
 }
 
-void ServerConnectionP::recordPacket(const QMdmmCore::Packet &packet)
+void ServerConnectionP::recordPacket(const QMdmmCore::Packet &packet, RecordDirection direction)
 {
     if (recordState != RecordState::Recording)
         return;
@@ -770,7 +770,7 @@ void ServerConnectionP::recordPacket(const QMdmmCore::Packet &packet)
     if (!transcript)
         transcript = std::make_unique<TranscriptWriterP>(transcriptFilePath(agent->objectName()));
 
-    if (!transcript->append(packet.serialize())) {
+    if (!transcript->append(packet.serialize(), direction)) {
         // Nothing is retried after a refusal: a file that cannot be written is not a reason to stop
         // playing, and the reason has been reported once here rather than once per packet.
         recordState = RecordState::Refused;

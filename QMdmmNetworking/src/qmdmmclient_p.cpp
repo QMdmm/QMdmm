@@ -1033,7 +1033,7 @@ void ClientP::socketPacketReceived(const QMdmmCore::Packet &packet)
     // Recorded before the packet is judged, the same way the server's side records it: what the
     // record holds is what this connection carried, including a packet that is about to get the
     // server dropped for it.
-    recordPacket(packet);
+    recordPacket(packet, RecordDirection::In);
 
     if (packet.type() == QMdmmCore::Protocol::TypeRequest) {
         currentRequest = packet.requestId();
@@ -1069,7 +1069,7 @@ void ClientP::socketPacketReceived(const QMdmmCore::Packet &packet)
     socket->setError({.code = Socket::ProtocolError, .errorString = {}});
 }
 
-void ClientP::recordPacket(const QMdmmCore::Packet &packet)
+void ClientP::recordPacket(const QMdmmCore::Packet &packet, RecordDirection direction)
 {
     if (recordState != RecordState::Recording)
         return;
@@ -1089,7 +1089,7 @@ void ClientP::recordPacket(const QMdmmCore::Packet &packet)
         transcript = std::make_unique<TranscriptWriterP>(transcriptFilePath(q->objectName()));
     }
 
-    if (!transcript->append(packet.serialize())) {
+    if (!transcript->append(packet.serialize(), direction)) {
         // Nothing is retried after a refusal: a file that cannot be written is not a reason to stop
         // playing, and the reason has been reported once here rather than once per packet.
         recordState = RecordState::Refused;
@@ -1199,17 +1199,24 @@ bool ClientP::takeRecord(const QString &filePath)
     // Parsed whole before any of it is fed: a file whose lines are not all packets has to leave
     // the room as it was rather than land the lines ahead of the bad one in it.
     QList<QMdmmCore::Packet> packets;
-    QByteArray line;
+    RecordLine line;
     qsizetype lineNumber = 0;
     while (record.nextLine(line)) {
         ++lineNumber;
-        const QMdmmCore::Packet packet = QMdmmCore::Packet::fromJson(line);
+        const QMdmmCore::Packet packet = QMdmmCore::Packet::fromJson(line.packet);
         QString errorString;
         if (packet.hasError(&errorString)) {
             qWarning().noquote() << u"ClientP::replay: line "_s + QString::number(lineNumber) + u" of "_s + filePath + u" is not a packet: "_s + errorString;
             return false;
         }
         packets << packet;
+    }
+
+    // The loop above ends on the end of the file or on a line the reader could not make a record
+    // line of, and only a line it could not place leaves a reason behind.
+    if (!record.errorString().isEmpty()) {
+        qWarning().noquote() << u"ClientP::replay: cannot read "_s + filePath + u": "_s + record.errorString();
+        return false;
     }
 
     // The record of a game closes with the game's own end: a writer puts the game over in the file
@@ -1351,8 +1358,10 @@ bool ClientP::connectSocket()
     // through this one signal rather than writing to the socket themselves, so a connection here
     // is the whole of what leaves this end. A client that reconnects mid-game gets a new socket and
     // therefore this connection again, and goes on writing into the same record: the record is of
-    // the game, not of the connection.
-    connect(socket, &Socket::sendPacket, this, &ClientP::recordPacket);
+    // the game, not of the connection. The direction is bound here rather than left to the
+    // recorder: this signal is the way out, and what arrives by `Socket::packetReceived` goes the
+    // other way.
+    connect(socket, &Socket::sendPacket, this, [this](QMdmmCore::Packet packet) { recordPacket(packet, RecordDirection::Out); });
     if (socket->connectToHost(host)) {
         connected = true;
         // Arm the heartbeat: while the client has a connection, NotifyPingServer goes out every

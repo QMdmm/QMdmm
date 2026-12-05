@@ -11,16 +11,30 @@
 #include <QString>
 
 #include <cstdint>
+#include <optional>
 
 namespace QMdmmNetworking {
 namespace p {
 
-// A game's packet stream as it went over the wire: one packet per line, nothing added.
+// Which way a packet was going, relative to the end that recorded it.
 //
-// The file is the record -- its lines are the serialized packets in the order they were sent or
-// received, and the reader hands them back byte for byte. There is no header line and no closing
-// line: a wrapper of our own would be another description of the game to keep in step with the
-// packets, and the packets already say everything the game did.
+// Each end of a game records its own view, so the same packet is a `>` in one file and a `<` in the
+// other. That is why this is named after the writer's socket end rather than after the program: a
+// direction that said "server" or "client" would be read backwards at one of the ends.
+enum class RecordDirection : uint8_t
+{
+    Out, // the packet left the recording end
+    In // the packet arrived at the recording end
+};
+
+// A game's packet stream as it went over the wire: one packet per line, with which way it was going
+// and when it was written in front of it.
+//
+// The file is the record -- its lines hold the serialized packets in the order they were sent or
+// received, and the reader hands each packet back byte for byte. The envelope in front of a line
+// (`d` for the direction, `t` for the instant, `p` for the packet) is everything this unit adds: a
+// packet stream with no timeline cannot be played back at the pace it was played, and the direction
+// cannot be recovered from the packet -- the same notify goes both ways.
 //
 // One packet really is one line, because a packet serializes to compact JSON (Packet::serialize())
 // and a string in it carries its newlines escaped. The writer refuses a line that holds a raw
@@ -31,6 +45,13 @@ namespace p {
 // never gets a packet leaves nothing behind. It appends rather than truncates, so pointing it at a
 // path that already holds a game cannot destroy that game; making the name unique is the caller's
 // part (a game's start instant and the viewing player's name).
+
+// Milliseconds since this process began recording, off one monotonic clock shared by every writer in
+// it. The views of one game are written by separate writers; an instant that each of them counted
+// from its own start would put the same event minutes apart in the files, and nothing could merge
+// them into one timeline.
+QMDMMNETWORKING_PRIVATE_EXPORT qint64 recordMilliseconds();
+
 class QMDMMNETWORKING_PRIVATE_EXPORT TranscriptWriterP final
 {
     Q_DISABLE_COPY_MOVE(TranscriptWriterP)
@@ -39,10 +60,12 @@ public:
     explicit TranscriptWriterP(const QString &filePath);
     ~TranscriptWriterP();
 
-    // Appends one packet as one line. A false return says the file has stopped growing and why
-    // (errorString()); it is not a verdict on the game, which has to go on whether or not the
-    // transcript could be written.
-    bool append(const QByteArray &packet);
+    // Appends one packet as one line, stamped with the direction it was going and the instant it is
+    // written. The direction is the caller's to give: the writer cannot tell a packet it is handed
+    // from one going the other way, and a guess would be written into the file as a fact. A false
+    // return says the file has stopped growing and why (errorString()); it is not a verdict on the
+    // game, which has to go on whether or not the transcript could be written.
+    bool append(const QByteArray &packet, RecordDirection direction);
 
     // Closes the file. Every packet is flushed as it is written, so a game killed mid-way keeps
     // the lines it had; this is the orderly end, not the only one.
@@ -72,6 +95,31 @@ enum class RecordRead : uint8_t
     Growing // the writer is still appending: the file is the game so far
 };
 
+// One line of a record, read back: the packet it holds and what the envelope in front of that packet
+// says about it.
+struct RecordLine
+{
+    // The packet, byte for byte as it was written -- or, for a line written before the envelope was
+    // there, the line itself.
+    QByteArray packet;
+
+    // Which way the packet was going, and the instant it was written in milliseconds
+    // (recordMilliseconds()). Neither has a value for a line that carries no envelope: a record
+    // written before this unit put one in front of each line says nothing about either.
+    std::optional<RecordDirection> direction;
+    std::optional<qint64> milliseconds;
+};
+
+// Splits one line into what it holds. True for a line this unit wrote and for a bare line written
+// before it wrote envelopes; false when the line carries a packet under `p` and the rest of the
+// envelope does not hold up, in which case errorString says what is wrong with it.
+//
+// A line is judged by its shape rather than by trying the envelope and falling back on the bare
+// reading: a line that names a packet under `p` is an envelope or it is broken, and reading a broken
+// one as though the whole line were a packet would report the fault against the packet instead of
+// against the envelope it was written in.
+QMDMMNETWORKING_PRIVATE_EXPORT bool parseRecordLine(const QByteArray &line, RecordLine &parsed, QString &errorString);
+
 // The reading side of the same file, held whole rather than streamed: a game's packets are a few
 // hundred kilobytes, and a reader that owns its lines cannot be left half-way through a file whose
 // writer is gone. A growing read keeps the offset it has read up to, so that asking it again adds
@@ -84,8 +132,9 @@ public:
     TranscriptReaderP(const QString &filePath, RecordRead read);
     ~TranscriptReaderP();
 
-    // Hands out the lines in the order they were written. False once there is none left.
-    bool nextLine(QByteArray &line);
+    // Hands out what the lines hold, in the order they were written. False once there is none left,
+    // and also on a line that is not a record line, which errorString() then speaks for.
+    bool nextLine(RecordLine &line);
 
     // Reads what the file holds from where the last read stopped: the whole of it on the first call,
     // what has been appended since on the ones after. A sealed record is the whole game, so its
@@ -94,7 +143,7 @@ public:
     // errorString() says why and no line comes.
     bool readMore();
 
-    // Empty while the file is readable; the reason when it is not.
+    // Empty while the file reads; the reason it does not, whether that is the file or a line in it.
     [[nodiscard]] QString errorString() const;
 
 private:

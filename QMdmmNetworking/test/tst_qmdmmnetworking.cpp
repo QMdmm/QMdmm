@@ -2,6 +2,8 @@
 
 #include "test.h"
 
+#include "qmdmmtranscript_p.h"
+
 #include <QMdmmAgent>
 #include <QMdmmClient>
 #include <QMdmmCoreGlobal>
@@ -50,11 +52,9 @@ using namespace Qt::StringLiterals;
 //
 // No one file of a game holds the whole game. A record is one connection's packets, so a request
 // addressed to one player is in that player's file alone: the action and upgrade requests go to one
-// connection each, while the request for rock-paper-scissors goes to every player. The files share
-// no ordering key either -- a line is a packet, and a packet carries neither a sequence number nor a
-// time -- so they cannot be merged into one request sequence. What they do say, each for itself, is
-// which answer followed which request, and that is what the answers are read as: per player, in the
-// order that player gave them.
+// connection each, while the request for rock-paper-scissors goes to every player. What the files do
+// say, each for itself, is which answer followed which request, and that is what the answers are
+// read as: per player, in the order that player gave them.
 struct RecordedGame
 {
     struct Answer
@@ -74,6 +74,27 @@ struct RecordedGame
     // The answers one view gave, in the order that view gave them.
     QHash<QString, QList<Answer>> answers;
 };
+
+// The lines of a record as the module reads them: each with the packet it holds and, for a line
+// written with the envelope this tree puts round the lines it writes, which way that packet was going
+// and the instant it was written. A line whose envelope does not hold up leaves nothing, and @p problem says
+// why, so that a case reading a file by hand fails on that line rather than on a packet it made up.
+QList<QMdmmNetworking::p::RecordLine> recordLinesOf(const QList<QByteArray> &lines, QString *problem)
+{
+    QList<QMdmmNetworking::p::RecordLine> recordLines;
+    for (const QByteArray &line : lines) {
+        QMdmmNetworking::p::RecordLine parsed;
+        QString errorString;
+        if (!QMdmmNetworking::p::parseRecordLine(line, parsed, errorString)) {
+            *problem = errorString;
+            return {};
+        }
+
+        recordLines << parsed;
+    }
+
+    return recordLines;
+}
 
 // Reads the records at @p paths into @p game. The first path is the one the setup is read from; every
 // path contributes its own view's answers.
@@ -101,9 +122,16 @@ bool readRecordedGame(const QStringList &paths, RecordedGame *game, QString *pro
         if (contents.endsWith('\n'))
             lines.removeLast();
 
-        for (const QByteArray &line : lines) {
+        QString recordProblem;
+        const QList<QMdmmNetworking::p::RecordLine> recordLines = recordLinesOf(lines, &recordProblem);
+        if (!recordProblem.isEmpty()) {
+            *problem = u"%1: %2"_s.arg(paths.at(path), recordProblem);
+            return false;
+        }
+
+        for (const QMdmmNetworking::p::RecordLine &line : recordLines) {
             QString errorString;
-            const Packet packet = Packet::fromJson(line);
+            const Packet packet = Packet::fromJson(line.packet);
             if (packet.hasError(&errorString)) {
                 *problem = u"%1: %2"_s.arg(paths.at(path), errorString);
                 return false;
@@ -4088,6 +4116,12 @@ void tst_QMdmmNetworking::server_keepsOneFilePerConnection()
     QCOMPARE(written.size(), 2);
 
     const QList<Client *> players {p1, p2};
+
+    // The instant each view says the game began, taken from the file that view was written to. Those
+    // views are written by separate connections in one process, and the point of a stamp read off one
+    // clock is that the same event lands at nearly the same instant in each.
+    QHash<Client *, qint64> gameStartStamps;
+
     for (Client *player : players) {
         const QString playerName = player->objectName();
         // The record is named for the player it is a view of, in the encoded form a file name can
@@ -4111,13 +4145,17 @@ void tst_QMdmmNetworking::server_keepsOneFilePerConnection()
         }
         QVERIFY(!lines.isEmpty());
 
+        QString recordProblem;
+        const QList<QMdmmNetworking::p::RecordLine> recordLines = recordLinesOf(lines, &recordProblem);
+        QVERIFY2(recordProblem.isEmpty(), qPrintable(u"%1: %2"_s.arg(name, recordProblem)));
+
         // Every line is a packet, and the last one is the game over: the file is closed when that
         // line goes in, not when the connection ends.
-        for (const QByteArray &line : lines) {
+        for (const QMdmmNetworking::p::RecordLine &recordLine : recordLines) {
             QString errorString;
-            QVERIFY2(!Packet::fromJson(line).hasError(&errorString), qPrintable(u"%1: %2"_s.arg(name, errorString)));
+            QVERIFY2(!Packet::fromJson(recordLine.packet).hasError(&errorString), qPrintable(u"%1: %2"_s.arg(name, errorString)));
         }
-        const Packet last = Packet::fromJson(lines.last());
+        const Packet last = Packet::fromJson(recordLines.last().packet);
         QCOMPARE(last.type(), Protocol::TypeNotify);
         QCOMPARE(last.notifyId(), Protocol::NotifyGameOver);
 
@@ -4125,7 +4163,7 @@ void tst_QMdmmNetworking::server_keepsOneFilePerConnection()
         const QList<Exchange> exchange = exchanges.value(player);
         qsizetype start = -1;
         for (qsizetype i = 0; i < exchange.size(); ++i) {
-            if (exchange.at(i).received && exchange.at(i).bytes == lines.first()) {
+            if (exchange.at(i).received && exchange.at(i).bytes == recordLines.first().packet) {
                 start = i;
                 break;
             }
@@ -4142,24 +4180,55 @@ void tst_QMdmmNetworking::server_keepsOneFilePerConnection()
                 uplink << exchange.at(i).bytes;
         }
 
-        // Read back the way it was written: each line is the next packet that came in or the next
-        // one that went out. A line that is neither is one that belongs to another connection or
-        // one that never went over the wire at all, and it is named here with the line it is on.
+        // Read back the way it was written: each line holds the next packet that came in or the next
+        // one that went out, and the direction written in front of it says which way it was going.
+        // The direction is the recording end's, and this record is the server connection's -- the
+        // exchange watched here is the client's socket, so what the client received is what this end
+        // put out. A line that fits neither stream is one that belongs to another connection or one
+        // that never went over the wire at all, and it is named here with the line it is on.
         qsizetype down = 0;
         qsizetype up = 0;
-        for (qsizetype i = 0; i < lines.size(); ++i) {
-            if (up < uplink.size() && lines.at(i) == uplink.at(up)) {
+        for (qsizetype i = 0; i < recordLines.size(); ++i) {
+            const QMdmmNetworking::p::RecordLine &recordLine = recordLines.at(i);
+            QVERIFY2(recordLine.direction.has_value(), qPrintable(u"%1: line %2 carries no direction"_s.arg(name).arg(i + 1)));
+
+            if (up < uplink.size() && recordLine.packet == uplink.at(up)) {
+                QVERIFY(*recordLine.direction == QMdmmNetworking::p::RecordDirection::In);
                 ++up;
                 continue;
             }
-            QVERIFY2(down < downlink.size() && lines.at(i) == downlink.at(down), qPrintable(u"%1: line %2 is not the next packet of either direction"_s.arg(name).arg(i + 1)));
+            QVERIFY2(down < downlink.size() && recordLine.packet == downlink.at(down),
+                     qPrintable(u"%1: line %2 is not the next packet of either direction"_s.arg(name).arg(i + 1)));
+            QVERIFY(*recordLine.direction == QMdmmNetworking::p::RecordDirection::Out);
             ++down;
         }
 
-        QCOMPARE(lines.size(), downlink.size() + uplink.size());
+        QCOMPARE(recordLines.size(), downlink.size() + uplink.size());
         QCOMPARE(down, downlink.size());
         QCOMPARE(up, uplink.size());
+
+        // The game start is in every view of the game; where each view puts it is what the stamps
+        // are compared on below.
+        for (const QMdmmNetworking::p::RecordLine &recordLine : recordLines) {
+            const Packet packet = Packet::fromJson(recordLine.packet);
+            if (packet.type() != Protocol::TypeNotify || packet.notifyId() != Protocol::NotifyGameStart)
+                continue;
+
+            if (recordLine.milliseconds.has_value())
+                gameStartStamps[player] = *recordLine.milliseconds;
+            break;
+        }
     }
+
+    // One clock, several views: the same event, written by separate connections of one process, is
+    // stamped within a handful of milliseconds in each file, which is what lets them be read onto a
+    // single timeline. A stamp each writer counted from its own start would put them far enough apart to
+    // show here.
+    QCOMPARE(gameStartStamps.size(), players.size());
+    for (Client *player : players)
+        QVERIFY2(gameStartStamps.contains(player), qPrintable(u"%1 has no stamp of the game start"_s.arg(player->objectName())));
+    const qint64 gameStartSpread = qAbs(gameStartStamps.value(p1) - gameStartStamps.value(p2));
+    QVERIFY2(gameStartSpread < 100, qPrintable(u"%1 and %2 put the game start %3 ms apart"_s.arg(p1->objectName(), p2->objectName()).arg(gameStartSpread)));
 }
 
 // The record a connection keeps is of what it produced. The catch-up a reconnecting peer is given
@@ -4310,8 +4379,13 @@ void tst_QMdmmNetworking::server_recordDoesNotHoldWhatTheCatchUpResends()
         if (contents.endsWith('\n'))
             lines.removeLast();
 
-        for (const QByteArray &line : lines) {
-            const Packet packet = Packet::fromJson(line);
+        QString recordProblem;
+        const QList<QMdmmNetworking::p::RecordLine> recordLines = recordLinesOf(lines, &recordProblem);
+        if (!recordProblem.isEmpty())
+            return actions;
+
+        for (const QMdmmNetworking::p::RecordLine &recordLine : recordLines) {
+            const Packet packet = Packet::fromJson(recordLine.packet);
             if (packet.type() == Protocol::TypeNotify && packet.notifyId() == Protocol::NotifyAction)
                 actions << packet;
         }
@@ -4516,17 +4590,21 @@ void tst_QMdmmNetworking::client_keepsItsOwnRecordOfTheGame()
         }
         QVERIFY(!lines.isEmpty());
 
-        for (const QByteArray &line : lines) {
+        QString recordProblem;
+        const QList<QMdmmNetworking::p::RecordLine> recordLines = recordLinesOf(lines, &recordProblem);
+        QVERIFY2(recordProblem.isEmpty(), qPrintable(u"%1: %2"_s.arg(name, recordProblem)));
+
+        for (const QMdmmNetworking::p::RecordLine &recordLine : recordLines) {
             QString errorString;
-            QVERIFY2(!Packet::fromJson(line).hasError(&errorString), qPrintable(u"%1: %2"_s.arg(name, errorString)));
+            QVERIFY2(!Packet::fromJson(recordLine.packet).hasError(&errorString), qPrintable(u"%1: %2"_s.arg(name, errorString)));
         }
 
         // The game begins where the room hands the player its configuration, and that is the file's
         // first line; the last one is the game over.
-        const Packet first = Packet::fromJson(lines.first());
+        const Packet first = Packet::fromJson(recordLines.first().packet);
         QCOMPARE(first.type(), Protocol::TypeNotify);
         QCOMPARE(first.notifyId(), Protocol::NotifyConfiguration);
-        const Packet last = Packet::fromJson(lines.last());
+        const Packet last = Packet::fromJson(recordLines.last().packet);
         QCOMPARE(last.type(), Protocol::TypeNotify);
         QCOMPARE(last.notifyId(), Protocol::NotifyGameOver);
 
@@ -4534,7 +4612,7 @@ void tst_QMdmmNetworking::client_keepsItsOwnRecordOfTheGame()
         const QList<Exchange> exchange = exchanges.value(player);
         qsizetype start = -1;
         for (qsizetype i = 0; i < exchange.size(); ++i) {
-            if (exchange.at(i).received && exchange.at(i).bytes == lines.first()) {
+            if (exchange.at(i).received && exchange.at(i).bytes == recordLines.first().packet) {
                 start = i;
                 break;
             }
@@ -4554,16 +4632,22 @@ void tst_QMdmmNetworking::client_keepsItsOwnRecordOfTheGame()
 
         qsizetype down = 0;
         qsizetype up = 0;
-        for (qsizetype i = 0; i < lines.size(); ++i) {
-            if (up < uplink.size() && lines.at(i) == uplink.at(up)) {
+        for (qsizetype i = 0; i < recordLines.size(); ++i) {
+            const QMdmmNetworking::p::RecordLine &recordLine = recordLines.at(i);
+            QVERIFY2(recordLine.direction.has_value(), qPrintable(u"%1: line %2 carries no direction"_s.arg(name).arg(i + 1)));
+
+            if (up < uplink.size() && recordLine.packet == uplink.at(up)) {
+                QVERIFY(*recordLine.direction == QMdmmNetworking::p::RecordDirection::Out);
                 ++up;
                 continue;
             }
-            QVERIFY2(down < downlink.size() && lines.at(i) == downlink.at(down), qPrintable(u"%1: line %2 is not the next packet of either direction"_s.arg(name).arg(i + 1)));
+            QVERIFY2(down < downlink.size() && recordLine.packet == downlink.at(down),
+                     qPrintable(u"%1: line %2 is not the next packet of either direction"_s.arg(name).arg(i + 1)));
+            QVERIFY(*recordLine.direction == QMdmmNetworking::p::RecordDirection::In);
             ++down;
         }
 
-        QCOMPARE(lines.size(), downlink.size() + uplink.size());
+        QCOMPARE(recordLines.size(), downlink.size() + uplink.size());
         QCOMPARE(down, downlink.size());
         QCOMPARE(up, uplink.size());
     }
@@ -4696,12 +4780,19 @@ void tst_QMdmmNetworking::client_rebuildsTheGameFromTheNotifiesItRecorded()
     }
     QVERIFY(!lines.isEmpty());
 
+    // What the lines hold, so that the cuts below are cuts of a game rather than of a file's bytes.
+    // The lines themselves are what get written back out: the record is fed to the replay as it was
+    // written, envelope and all.
+    QString recordProblem;
+    const QList<QMdmmNetworking::p::RecordLine> recordLines = recordLinesOf(lines, &recordProblem);
+    QVERIFY2(recordProblem.isEmpty(), qPrintable(u"%1: %2"_s.arg(recordName, recordProblem)));
+
     // The line the negative control rests on: the slash that takes the last hit point off p2. A
     // record without it is a record of a game that went differently, which is exactly what the
     // control has to be able to tell apart from one that did not.
     qsizetype slashLine = -1;
-    for (qsizetype i = 0; i < lines.size(); ++i) {
-        const Packet packet = Packet::fromJson(lines.at(i));
+    for (qsizetype i = 0; i < recordLines.size(); ++i) {
+        const Packet packet = Packet::fromJson(recordLines.at(i).packet);
         if (packet.type() != Protocol::TypeNotify || packet.notifyId() != Protocol::NotifyAction)
             continue;
         if (packet.value().toObject().value(u"action"_s).toInt() == Data::Slash)
@@ -4712,8 +4803,8 @@ void tst_QMdmmNetworking::client_rebuildsTheGameFromTheNotifiesItRecorded()
     QList<QByteArray> asWritten = lines;
     QList<QByteArray> notifiesOnly;
     QList<QByteArray> withoutTheSlash;
-    for (qsizetype i = 0; i < lines.size(); ++i) {
-        if (Packet::fromJson(lines.at(i)).type() == Protocol::TypeNotify)
+    for (qsizetype i = 0; i < recordLines.size(); ++i) {
+        if (Packet::fromJson(recordLines.at(i).packet).type() == Protocol::TypeNotify)
             notifiesOnly << lines.at(i);
         if (i != slashLine)
             withoutTheSlash << lines.at(i);
@@ -5457,8 +5548,8 @@ void tst_QMdmmNetworking::server_recordsAnAbandonedGameWhereItStopped()
         QVERIFY2(!recordPath.isEmpty(), "the abandoned game left no record of one of its views");
 
         // What the file holds, read the way anything outside this module reads a record: line by
-        // line, every line a packet. The write side closed without putting anything of its own in:
-        // an end that was never played cannot be written into the game it did not happen in.
+        // line, every line holding a packet. The write side closed without putting anything of its
+        // own in: an end that was never played cannot be written into the game it did not happen in.
         QFile file(recordPath);
         QVERIFY2(file.open(QIODevice::ReadOnly), qPrintable(u"%1: %2"_s.arg(recordPath, file.errorString())));
         const QByteArray contents = file.readAll();
@@ -5466,11 +5557,16 @@ void tst_QMdmmNetworking::server_recordsAnAbandonedGameWhereItStopped()
         QList<QByteArray> lines = contents.split('\n');
         lines.removeLast();
         QVERIFY(!lines.isEmpty());
-        for (const QByteArray &line : lines) {
+
+        QString recordProblem;
+        const QList<QMdmmNetworking::p::RecordLine> recordLines = recordLinesOf(lines, &recordProblem);
+        QVERIFY2(recordProblem.isEmpty(), qPrintable(u"%1: %2"_s.arg(recordPath, recordProblem)));
+
+        for (const QMdmmNetworking::p::RecordLine &recordLine : recordLines) {
             QString errorString;
-            QVERIFY2(!Packet::fromJson(line).hasError(&errorString), qPrintable(u"%1: %2"_s.arg(recordPath, errorString)));
+            QVERIFY2(!Packet::fromJson(recordLine.packet).hasError(&errorString), qPrintable(u"%1: %2"_s.arg(recordPath, errorString)));
         }
-        const Packet last = Packet::fromJson(lines.constLast());
+        const Packet last = Packet::fromJson(recordLines.constLast().packet);
         QVERIFY2(!(last.type() == Protocol::TypeNotify && last.notifyId() == Protocol::NotifyGameOver),
                  qPrintable(u"%1 ends on the game over, but the game it records was never finished"_s.arg(recordPath)));
 
