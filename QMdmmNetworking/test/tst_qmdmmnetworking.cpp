@@ -421,6 +421,7 @@ private slots:
     void viewOfRecord_readsTheViewOutOfTheName();
     void client_tellsARecordThatStopsEarlyFromOneThatEnds();
     void client_readsACutRecordAsOneThatStopsEarly();
+    void client_replayDoesNotPutTheRecordedRequestsToTheWatcher();
     void server_recordsAnAbandonedGameWhereItStopped();
 };
 
@@ -5304,6 +5305,88 @@ void tst_QMdmmNetworking::client_readsACutRecordAsOneThatStopsEarly()
     Client closed(ClientConfiguration {}, nullptr);
     QVERIFY(closed.replay(closedPath));
     QVERIFY2(closed.replayEndsWithTheGameOver(), "a record whose last line became a line again was read as one that stops early");
+}
+
+// A record holds the requests the seat was asked while the game was played. Replaying one must not
+// put those questions to whoever is watching: they were asked of a game that is over, and this side
+// has no socket for an answer to leave on, so a page raised for one of them would sit there asking
+// for a decision that can no longer be made. What a replay drives is the game's notifications.
+//
+// The spies sit on the signals a request reaches the operation side through: a replay that handed
+// the lines over would raise one call per line.
+void tst_QMdmmNetworking::client_replayDoesNotPutTheRecordedRequestsToTheWatcher()
+{
+    const QStringList joined {u"asked-a"_s, u"asked-b"_s};
+
+    QJsonObject configuration;
+    configuration.insert(u"logic"_s, QJsonObject(LogicConfiguration::defaults()));
+    configuration.insert(u"session"_s, QJsonObject(SessionConfiguration::defaults()));
+
+    QList<QByteArray> lines;
+    lines << Packet(Protocol::NotifyConfiguration, configuration).serialize();
+    for (const QString &name : joined) {
+        QJsonObject added;
+        added.insert(u"playerName"_s, name);
+        added.insert(u"screenName"_s, name);
+        added.insert(u"agentState"_s, static_cast<int>(Data::StateOnline));
+        lines << Packet(Protocol::NotifyPlayerAdded, added).serialize();
+    }
+
+    // One of each request a client answers, as this seat was asked them while the game went on.
+    QJsonObject rps;
+    rps.insert(u"playerNames"_s, QJsonArray::fromStringList(joined));
+    rps.insert(u"strivedOrder"_s, 1);
+    lines << Packet(Protocol::TypeRequest, Protocol::RequestRockPaperScissors, rps).serialize();
+
+    QJsonArray remainedOrders;
+    remainedOrders.append(1);
+    remainedOrders.append(2);
+    QJsonObject order;
+    order.insert(u"remainedOrders"_s, remainedOrders);
+    order.insert(u"maximumOrder"_s, 2);
+    order.insert(u"selectionNum"_s, 1);
+    lines << Packet(Protocol::TypeRequest, Protocol::RequestActionOrder, order).serialize();
+
+    lines << Packet(Protocol::TypeRequest, Protocol::RequestAction, QJsonValue(1)).serialize();
+    lines << Packet(Protocol::TypeRequest, Protocol::RequestUpgrade, QJsonValue(1)).serialize();
+    lines << Packet(Protocol::NotifyGameOver, QJsonArray::fromStringList(joined)).serialize();
+
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(u"asked.txt"_s);
+    {
+        QFile file(path);
+        QVERIFY2(file.open(QIODevice::WriteOnly | QIODevice::Truncate), qPrintable(file.errorString()));
+        for (const QByteArray &line : lines) {
+            QVERIFY(file.write(line) == static_cast<qint64>(line.size()));
+            QVERIFY(file.write("\n") == 1);
+        }
+    }
+
+    Client watcher(ClientConfiguration {}, nullptr);
+    int rpsAsks = 0;
+    int orderAsks = 0;
+    int actionAsks = 0;
+    int upgradeAsks = 0;
+    bool verdictReached = false;
+    connect(watcher.agent(), &Agent::rockPaperScissorsRequested, &watcher, [&rpsAsks](const QStringList &, int) { ++rpsAsks; });
+    connect(watcher.agent(), &Agent::actionOrderRequested, &watcher, [&orderAsks](const QList<int> &, int, int) { ++orderAsks; });
+    connect(watcher.agent(), &Agent::actionRequested, &watcher, [&actionAsks](int) { ++actionAsks; });
+    connect(watcher.agent(), &Agent::upgradeRequested, &watcher, [&upgradeAsks](int) { ++upgradeAsks; });
+    connect(watcher.agent(), &Agent::gameOverNotified, &watcher, [&verdictReached](const QStringList &) { verdictReached = true; });
+
+    QVERIFY(watcher.replay(path));
+
+    QCOMPARE(rpsAsks, 0);
+    QCOMPARE(orderAsks, 0);
+    QCOMPARE(actionAsks, 0);
+    QCOMPARE(upgradeAsks, 0);
+
+    // The rest of the record was fed all the same -- the seats are in the room and the verdict
+    // reached it -- so the readings above are of the requests rather than of a replay that fed
+    // nothing. A record passed over whole would leave the room as the client was made with it.
+    QCOMPARE(watcher.room()->playerNames().size(), joined.size());
+    QVERIFY2(verdictReached, "the record's verdict never reached the seat, so the requests were passed over by a replay that fed nothing");
 }
 
 // A game nobody finished: both players drop while the game is going, so the room ends without

@@ -1257,16 +1257,21 @@ bool ClientP::feedOneRecordedPacket()
         break;
     }
     case QMdmmCore::Protocol::TypeRequest: {
-        // Fed, although a replay answers none of them: what a request carries is the server asking,
-        // and only a notify moves state (doc/protocol.md). A request handler that ever moved the
-        // room would leave a replay ending somewhere the game did not.
-        void (ClientP::*call)(const QJsonValue &) = requestCallbacks().value(packet.requestId(), nullptr);
-        if (call == nullptr) {
+        // Read for what it is, then passed over rather than handed over. A request is the server
+        // asking this seat to decide, and a replay has no seat to ask: the game these lines come
+        // from is over, and there is no socket here for an answer to go out on. Handing one over
+        // would put the operation side's question pages up over a finished game -- one page, with
+        // its own deadline, for every request the record holds. Nothing is lost by passing it
+        // over: a request moves no state (doc/protocol.md), so the room comes out the same either
+        // way.
+        //
+        // A request id this client has no handler for is still reported: a record holding a line
+        // the client cannot place is a record this client cannot vouch for, handed over or not.
+        if (!requestCallbacks().contains(packet.requestId())) {
             qWarning().noquote() << u"ClientP::replay: line "_s + QString::number(replayIndex) + u" of "_s + replayPath + u" is a request this client has no handler for"_s;
             replayPacer->stop();
             return false;
         }
-        (this->*call)(packet.value());
         break;
     }
     case QMdmmCore::Protocol::TypeReply:

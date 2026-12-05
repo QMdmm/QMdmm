@@ -198,7 +198,10 @@ private:
     bool takeRecord(const QString &filePath);
     // Hand the next packet of a held record to the handler the wire would have fed, and say
     // whether one was handed over: false once the record is spent, and also on a line this client
-    // has no handler for (which is reported and stops the pacer).
+    // has no handler for (which is reported and stops the pacer). A request line is read to its id
+    // and passed over rather than handed over -- a replay has no seat to ask, so the operation
+    // side is not brought up to answer questions about a game that is over (see the translation
+    // unit).
     bool feedOneRecordedPacket();
     void replayPacerTimeout();
 

@@ -288,23 +288,24 @@ const Agent *Client::agent() const
  * @return @c true if the whole record was replayed, @c false otherwise
  *
  * A record is enough to rebuild the game it holds: every line of the file is a packet, and each
- * one is handed to the same handler a packet arriving over a connection reaches, so the room comes
- * out as the game left it and the operation side sees the game's own notifications as they are
- * replayed. No socket takes part -- the record is the whole of the game -- and no server is
- * needed.
+ * one that moves the room is handed to the same handler a packet arriving over a connection
+ * reaches, so the room comes out as the game left it and the operation side sees the game's own
+ * notifications as they are replayed. No socket takes part -- the record is the whole of the game
+ * -- and no server is needed.
  *
  * A client that is connected cannot take one, and neither can a client that has already taken one:
  * a connection and a record would be two games feeding the one room, and a second record would
  * land on the room the first one built. Another record wants another client.
  *
  * The file is parsed whole before any of it is fed, so a record that turns out to be damaged
- * leaves the room as it was instead of landing half a game in it. Requests are fed as well,
- * although a replay answers none of them: only a notify moves state (see @c doc/protocol.md), and
- * feeding the rest is what makes a record enough on its own. What a replay leaves out is the
+ * leaves the room as it was instead of landing half a game in it. What a replay leaves out is the
  * traffic of the connection rather than of the game -- this end's own replies, declarations,
  * speech and pings, and the server's version notice and pongs: the answers carry no state, the
  * declarations are already in the file as the broadcasts they produced, and a pong answers a ping
- * no replay sends.
+ * no replay sends. The requests are left out with them: a request is the server asking this seat
+ * to decide, and a replay has no seat to ask, so the operation side is not brought up to answer
+ * questions about a game that is over. Nothing is lost by that, because only a notify moves state
+ * (see @c doc/protocol.md).
  *
  * Which seat the game is watched from is not something the record holds -- its lines are the whole
  * room's packets -- so it is not something a replay can set either; see @c viewOfRecord for where
