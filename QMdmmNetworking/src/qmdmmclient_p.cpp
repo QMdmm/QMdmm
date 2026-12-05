@@ -1361,7 +1361,7 @@ bool ClientP::connectSocket()
     // the game, not of the connection. The direction is bound here rather than left to the
     // recorder: this signal is the way out, and what arrives by `Socket::packetReceived` goes the
     // other way.
-    connect(socket, &Socket::sendPacket, this, [this](QMdmmCore::Packet packet) { recordPacket(packet, RecordDirection::Out); });
+    connect(socket, &Socket::sendPacket, this, [this](const QMdmmCore::Packet &packet) { recordPacket(packet, RecordDirection::Out); });
     if (socket->connectToHost(host)) {
         connected = true;
         // Arm the heartbeat: while the client has a connection, NotifyPingServer goes out every

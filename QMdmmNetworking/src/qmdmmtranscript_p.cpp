@@ -29,9 +29,12 @@ constexpr qsizetype recordStampLength = 19;
 constexpr char recordSuffix[] = ".txt";
 
 // The keys the envelope in front of a line is spelled with: the direction, the instant, the packet.
-constexpr char directionKey[] = "d";
-constexpr char millisecondsKey[] = "t";
-constexpr char packetKey[] = "p";
+// Pointers to the literals rather than arrays of chars: an array passed to `QByteArray` or `QString`
+// decays to a pointer first, and the length is then looked for again by scanning for the terminator
+// -- which for a key spelled as one character is what the callers want anyway.
+constexpr const char *directionKey = "d";
+constexpr const char *millisecondsKey = "t";
+constexpr const char *packetKey = "p";
 
 // Whether the opening of a name is a stamp: digits where the format has digits and the format's own
 // separators where it has those. A file whose name merely ends in the suffix is not a record.
