@@ -3,6 +3,8 @@
 #ifndef QMDMMSETTINGS_P
 #define QMDMMSETTINGS_P
 
+#include <QMap>
+
 #include "qmdmmsettings.h"
 
 #include <memory>

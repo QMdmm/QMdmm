@@ -197,7 +197,7 @@ ActionReply askForAction(QMdmmNetworking::Client &client, int currentOrder)
         reply.toPlayer = toPlayer;
         reply.toPlace = toPlace;
     };
-    const QMetaObject::Connection connection = QObject::connect(client.agent(), &QMdmmNetworking::Agent::replyAction, &client, record);
+    QMetaObject::Connection connection = QObject::connect(client.agent(), &QMdmmNetworking::Agent::replyAction, &client, record);
     client.agent()->requestAction(currentOrder);
     QObject::disconnect(connection);
     return reply;
@@ -218,7 +218,7 @@ UpgradeReply askForUpgrade(QMdmmNetworking::Client &client, int remainingTimes)
         ++reply.count;
         reply.items = items;
     };
-    const QMetaObject::Connection connection = QObject::connect(client.agent(), &QMdmmNetworking::Agent::replyUpgrade, &client, record);
+    QMetaObject::Connection connection = QObject::connect(client.agent(), &QMdmmNetworking::Agent::replyUpgrade, &client, record);
     client.agent()->requestUpgrade(remainingTimes);
     QObject::disconnect(connection);
     return reply;
@@ -229,7 +229,7 @@ UpgradeReply askForUpgrade(QMdmmNetworking::Client &client, int remainingTimes)
 bool upgradeWasGivenUp(QMdmmNetworking::Client &client, int remainingTimes)
 {
     bool givenUp = false;
-    const QMetaObject::Connection connection = QObject::connect(client.agent(), &QMdmmNetworking::Agent::requestGivenUp, &client, [&givenUp] { givenUp = true; });
+    QMetaObject::Connection connection = QObject::connect(client.agent(), &QMdmmNetworking::Agent::requestGivenUp, &client, [&givenUp] { givenUp = true; });
     client.agent()->requestUpgrade(remainingTimes);
     QObject::disconnect(connection);
     return givenUp;
@@ -253,7 +253,7 @@ ThrowReply askForThrow(QMdmmNetworking::Client &client)
         ++reply.count;
         reply.answer = rps;
     };
-    const QMetaObject::Connection connection = QObject::connect(client.agent(), &QMdmmNetworking::Agent::replyRockPaperScissors, &client, record);
+    QMetaObject::Connection connection = QObject::connect(client.agent(), &QMdmmNetworking::Agent::replyRockPaperScissors, &client, record);
     client.agent()->requestRockPaperScissors(QStringList(), 0);
     QObject::disconnect(connection);
     return reply;
@@ -276,7 +276,7 @@ ActionOrderReply askForActionOrder(QMdmmNetworking::Client &client, const QList<
         ++reply.count;
         reply.order = order;
     };
-    const QMetaObject::Connection connection = QObject::connect(client.agent(), &QMdmmNetworking::Agent::replyActionOrder, &client, record);
+    QMetaObject::Connection connection = QObject::connect(client.agent(), &QMdmmNetworking::Agent::replyActionOrder, &client, record);
     client.agent()->requestActionOrder(remainedOrders, int(remainedOrders.size()), selectionNum);
     QObject::disconnect(connection);
     return reply;

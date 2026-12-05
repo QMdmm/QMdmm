@@ -67,7 +67,7 @@ void LogicRunnerP::agentStateChanged(const QMdmmCore::Data::AgentState &state)
     if (changedAgent == nullptr)
         return;
 
-    foreach (Agent *agent, agents) {
+    for (Agent *agent : std::as_const(agents)) {
         if (agent != changedAgent)
             agent->notifyAgentStateChange(changedAgent->objectName(), state);
     }
@@ -80,7 +80,7 @@ void LogicRunnerP::agentSpoken(const QString &content)
         return;
 
     if (!content.isEmpty()) {
-        foreach (Agent *agent, agents)
+        for (Agent *agent : std::as_const(agents))
             agent->notifySpeak(speakAgent->objectName(), content);
     }
 }
@@ -136,7 +136,7 @@ void LogicRunnerP::agentDisconnected(Agent *disconnectedAgent)
 
         // if all agents are disconnected, terminate the game.
         bool allDisconnected = true;
-        foreach (Agent *agent, agents) {
+        for (Agent *agent : std::as_const(agents)) {
             if (agent->state().testFlag(QMdmmCore::Data::StateMaskOnline)) {
                 allDisconnected = false;
                 break;
@@ -155,7 +155,7 @@ void LogicRunnerP::agentDisconnected(Agent *disconnectedAgent)
         Q_ASSERT(takenAgent == disconnectedAgent);
         Q_ASSERT(takenConn != nullptr);
 
-        foreach (Agent *agent, agents)
+        for (Agent *agent : std::as_const(agents))
             agent->notifyPlayerRemove(playerName);
         emit removePlayer(playerName);
 
@@ -179,7 +179,7 @@ LogicRunnerP::~LogicRunnerP()
 // NOLINTNEXTLINE(readability-make-member-function-const)
 void LogicRunnerP::requestRpsForAction(const QStringList &playerNames)
 {
-    foreach (const QString &playerName, playerNames) {
+    for (const QString &playerName : std::as_const(playerNames)) {
         Agent *agent = agents.value(playerName);
         agent->requestRockPaperScissors(playerNames, 0);
     }
@@ -190,7 +190,7 @@ void LogicRunnerP::rpsResult(const QHash<QString, QMdmmCore::Data::RockPaperScis
 {
     // Each agent records the round event it broadcasts in its connection's roundEventLog (see
     // ServerConnectionP::sendRockPaperScissorsNotified), for the per-agent reconnect catch-up.
-    foreach (Agent *agent, agents)
+    for (Agent *agent : std::as_const(agents))
         agent->notifyRockPaperScissors(replies);
 }
 
@@ -211,14 +211,14 @@ void LogicRunnerP::actionOrderResult(const QHash<int, QString> &result)
     for (int i = 1; i <= result.count(); ++i)
         order << result.value(i);
 
-    foreach (Agent *agent, agents)
+    for (Agent *agent : std::as_const(agents))
         agent->notifyActionOrder(order);
 }
 
 // NOLINTNEXTLINE(readability-make-member-function-const)
 void LogicRunnerP::requestRpsForActionOrder(const QStringList &playerNames, int strivedOrder)
 {
-    foreach (const QString &playerName, playerNames) {
+    for (const QString &playerName : std::as_const(playerNames)) {
         Agent *agent = agents.value(playerName);
         agent->requestRockPaperScissors(playerNames, strivedOrder);
     }
@@ -234,7 +234,7 @@ void LogicRunnerP::requestAction(const QString &playerName, int actionOrder)
 // NOLINTNEXTLINE(readability-make-member-function-const)
 void LogicRunnerP::actionResult(const QString &playerName, QMdmmCore::Data::Action action, const QString &toPlayer, int toPlace)
 {
-    foreach (Agent *agent, agents)
+    for (Agent *agent : std::as_const(agents))
         agent->notifyAction(playerName, action, toPlayer, toPlace);
 }
 
@@ -253,10 +253,10 @@ void LogicRunnerP::upgradeResult(const QHash<QString, QList<QMdmmCore::Data::Upg
     // reconnected by the time the round is over, the game cannot continue. End it as a game over
     // (winners = the still-online agents) instead of notifying the upgrade result, matching
     // QMdmmCore::Logic's game-over behavior.
-    foreach (Agent *agent, agents) {
+    for (Agent *agent : std::as_const(agents)) {
         if (!agent->state().testFlag(QMdmmCore::Data::StateMaskOnline)) {
             QStringList winners;
-            foreach (Agent *onlineAgent, agents) {
+            for (Agent *onlineAgent : std::as_const(agents)) {
                 if (onlineAgent->state().testFlag(QMdmmCore::Data::StateMaskOnline))
                     winners << onlineAgent->objectName();
             }
@@ -265,19 +265,19 @@ void LogicRunnerP::upgradeResult(const QHash<QString, QList<QMdmmCore::Data::Upg
         }
     }
 
-    foreach (Agent *agent, agents)
+    for (Agent *agent : std::as_const(agents))
         agent->notifyUpgrade(upgrades);
 
     // The upgrade phase finished without a game over. Advance to the next round.
     // This mirrors the initial kick-off in addAgent(): announce the new round to
     // every agent (so clients reset their local room via notifyRoundStart) and
     // then start it. Without this, the match stalls after the very first round.
-    foreach (Agent *agent, agents)
+    for (Agent *agent : std::as_const(agents))
         agent->notifyRoundStart();
 
     // A new round begins: drop the previous round's events so the next round's log restarts empty
     // (the client resets its per-round event counter on notifyRoundStart, mirroring this).
-    foreach (ServerConnectionP *conn, connections)
+    for (ServerConnectionP *conn : std::as_const(connections))
         conn->clearRoundEventLog();
 
     emit roundStart();
@@ -288,16 +288,16 @@ void LogicRunnerP::roundOver()
     // The round's action phase is over: drop each connection's round-event log. A reconnect from
     // here on is in the upgrade phase or the next round, where the old round's events are no longer
     // needed.
-    foreach (ServerConnectionP *conn, connections)
+    for (ServerConnectionP *conn : std::as_const(connections))
         conn->clearRoundEventLog();
 
-    foreach (Agent *agent, agents)
+    for (Agent *agent : std::as_const(agents))
         agent->notifyRoundOver();
 }
 
 void LogicRunnerP::gameOver(const QStringList &winners)
 {
-    foreach (Agent *agent, agents)
+    for (Agent *agent : std::as_const(agents))
         agent->notifyGameOver(winners);
 
     // A natural game over (a player maxed out all three stats) must tear down the room the same

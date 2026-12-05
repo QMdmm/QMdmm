@@ -118,9 +118,9 @@ const SessionConfiguration &SessionConfiguration::defaults()
 {
     // clang-format off
     static const SessionConfiguration defaultInstance {
-        qMakePair(u"requestTimeout"_s, 20),
-        qMakePair(u"signInTimeout"_s, 5),
-        qMakePair(u"playerNumPerRoom"_s, 3),
+        std::make_pair(u"requestTimeout"_s, 20),
+        std::make_pair(u"signInTimeout"_s, 5),
+        std::make_pair(u"playerNumPerRoom"_s, 3),
     };
     // clang-format on
 

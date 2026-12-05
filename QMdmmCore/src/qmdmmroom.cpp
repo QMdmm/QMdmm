@@ -286,17 +286,17 @@ const LogicConfiguration &LogicConfiguration::defaults()
 {
     // clang-format off
     static const LogicConfiguration defaultInstance {
-        qMakePair(u"initialKnifeDamage"_s, 1),
-        qMakePair(u"maximumKnifeDamage"_s, 10),
-        qMakePair(u"initialHorseDamage"_s, 2),
-        qMakePair(u"maximumHorseDamage"_s, 10),
-        qMakePair(u"initialMaxHp"_s, 10),
-        qMakePair(u"maximumMaxHp"_s, 20),
-        qMakePair(u"punishHpModifier"_s, 2),
-        qMakePair(u"punishHpRoundStrategy"_s, static_cast<int>(RoundToNearest45)),
-        qMakePair(u"zeroHpAsDead"_s, true),
-        qMakePair(u"enableLetMove"_s, true),
-        qMakePair(u"canBuyOnlyInInitialCity"_s, false),
+        std::make_pair(u"initialKnifeDamage"_s, 1),
+        std::make_pair(u"maximumKnifeDamage"_s, 10),
+        std::make_pair(u"initialHorseDamage"_s, 2),
+        std::make_pair(u"maximumHorseDamage"_s, 10),
+        std::make_pair(u"initialMaxHp"_s, 10),
+        std::make_pair(u"maximumMaxHp"_s, 20),
+        std::make_pair(u"punishHpModifier"_s, 2),
+        std::make_pair(u"punishHpRoundStrategy"_s, static_cast<int>(RoundToNearest45)),
+        std::make_pair(u"zeroHpAsDead"_s, true),
+        std::make_pair(u"enableLetMove"_s, true),
+        std::make_pair(u"canBuyOnlyInInitialCity"_s, false),
     };
     // clang-format on
 
@@ -313,17 +313,17 @@ const LogicConfiguration &LogicConfiguration::v1()
 {
     // clang-format off
     static const LogicConfiguration defaultInstance {
-        qMakePair(u"initialKnifeDamage"_s, 1),
-        qMakePair(u"maximumKnifeDamage"_s, 3),
-        qMakePair(u"initialHorseDamage"_s, 3),
-        qMakePair(u"maximumHorseDamage"_s, 5),
-        qMakePair(u"initialMaxHp"_s, 7),
-        qMakePair(u"maximumMaxHp"_s, 7),
-        qMakePair(u"punishHpModifier"_s, 0),
-        qMakePair(u"punishHpRoundStrategy"_s, static_cast<int>(RoundToNearest45)),
-        qMakePair(u"zeroHpAsDead"_s, false),
-        qMakePair(u"enableLetMove"_s, false),
-        qMakePair(u"canBuyOnlyInInitialCity"_s, false),
+        std::make_pair(u"initialKnifeDamage"_s, 1),
+        std::make_pair(u"maximumKnifeDamage"_s, 3),
+        std::make_pair(u"initialHorseDamage"_s, 3),
+        std::make_pair(u"maximumHorseDamage"_s, 5),
+        std::make_pair(u"initialMaxHp"_s, 7),
+        std::make_pair(u"maximumMaxHp"_s, 7),
+        std::make_pair(u"punishHpModifier"_s, 0),
+        std::make_pair(u"punishHpRoundStrategy"_s, static_cast<int>(RoundToNearest45)),
+        std::make_pair(u"zeroHpAsDead"_s, false),
+        std::make_pair(u"enableLetMove"_s, false),
+        std::make_pair(u"canBuyOnlyInInitialCity"_s, false),
     };
     // clang-format on
 

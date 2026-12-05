@@ -112,7 +112,7 @@ bool LogicP::upgradeFeasible(const QString &playerName, const QList<Data::Upgrad
     int knifeCount = 0;
     int horseCount = 0;
     int maxHpCount = 0;
-    foreach (Data::UpgradeItem item, items) {
+    for (Data::UpgradeItem item : std::as_const(items)) {
         switch (item) {
         case Data::UpgradeKnife:
             ++knifeCount;
@@ -174,9 +174,8 @@ void LogicP::reportRpsForActionTieStreak() const
     playerNames.sort();
 
     QStringList reports;
-    foreach (const QString &playerName, playerNames) {
+    for (const QString &playerName : std::as_const(playerNames))
         reports << u"%1 threw %2"_s.arg(playerName, QString::fromUtf8(throwEnum.valueToKey(rpsForActionReplies.value(playerName))));
-    }
 
     qWarning() << "Logic::rpsForAction: no winner after" << rpsForActionTieStreak << "ties in a row;" << reports;
 }
@@ -187,7 +186,7 @@ void LogicP::startActionOrder()
     QList<int> remainingActionOrders;
 
     int i = 1;
-    foreach (const QString &player, rpsForActionWinners) {
+    for (const QString &player : std::as_const(rpsForActionWinners)) {
         remainingActionCount[player] = remainingActionCount.value(player, 0) + 1;
         remainingActionOrders << (i++);
     }
@@ -222,7 +221,7 @@ void LogicP::startActionOrder()
         QStringList remainingPlayers = remainingActionCount.keys();
         remainingPlayers.sort();
         int orderIndex = 0;
-        foreach (const QString &player, remainingPlayers) {
+        for (const QString &player : std::as_const(remainingPlayers)) {
             const int count = remainingActionCount.value(player);
             for (int k = 0; k < count; ++k)
                 confirmedActionOrders[remainingActionOrders.at(orderIndex++)] = player;
@@ -259,7 +258,7 @@ void LogicP::actionOrder()
 void LogicP::startRpsForActionOrder()
 {
     QList<int> orders = desiredActionOrders.uniqueKeys();
-    foreach (int order, orders) {
+    for (int order : std::as_const(orders)) {
         if (desiredActionOrders.count(order) == 1) {
             confirmedActionOrders[order] = desiredActionOrders.value(order);
             desiredActionOrders.remove(order);
@@ -290,9 +289,9 @@ void LogicP::rpsForActionOrder()
     if (QStringList striving = desiredActionOrders.values(currentStrivingActionOrder); rpsForActionOrderReplies.count() == striving.count()) {
         emit q->rpsResult(rpsForActionOrderReplies, Logic::QPrivateSignal());
         if (QStringList rpsForActionOrderWinners = Data::rockPaperScissorsWinners(rpsForActionOrderReplies); !rpsForActionOrderWinners.isEmpty()) {
-            foreach (const QString &winner, rpsForActionOrderWinners)
+            for (const QString &winner : std::as_const(rpsForActionOrderWinners))
                 striving.removeAll(winner);
-            foreach (const QString &loser, striving)
+            for (const QString &loser : std::as_const(striving))
                 desiredActionOrders.remove(currentStrivingActionOrder, loser);
         }
         startRpsForActionOrder();
@@ -323,7 +322,7 @@ void LogicP::startUpgrade()
 {
     if (room->isRoundOver()) {
         upgrades.clear();
-        foreach (const Player *p, room->players()) {
+        for (const Player *p : room->players()) {
             if (p->upgradePoint() > 0) {
                 state = Logic::Upgrade;
                 emit q->requestUpgrade(p->objectName(), p->upgradePoint(), Logic::QPrivateSignal());
@@ -339,7 +338,7 @@ void LogicP::upgrade()
 {
     if (room->isRoundOver()) {
         int n = 0;
-        foreach (const Player *p, room->players()) {
+        for (const Player *p : room->players()) {
             if (p->upgradePoint() > 0)
                 ++n;
         }
@@ -348,7 +347,7 @@ void LogicP::upgrade()
             for (QHash<QString, QList<Data::UpgradeItem>>::const_iterator it = upgrades.constBegin(); it != upgrades.constEnd(); ++it) {
                 Player *up = room->player(it.key());
                 const QList<Data::UpgradeItem> &items = it.value();
-                foreach (Data::UpgradeItem item, items) {
+                for (Data::UpgradeItem item : std::as_const(items)) {
                     bool success = false;
                     switch (item) {
                     case Data::UpgradeKnife:

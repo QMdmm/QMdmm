@@ -460,7 +460,7 @@ void tst_QMdmmNetworking::signIn_disconnectInNotFullRoom_removesPlayer()
     // Drop p1's socket. The room is not full, so the server removes p1's agent and broadcasts
     // notifyPlayerRemove to the remaining player (instead of preserving the seat).
     bool p1Removed = false;
-    connect(p2->agent(), &Agent::playerRemoveNotified, [&](const QString &playerName) {
+    connect(p2->agent(), &Agent::playerRemoveNotified, p1, [&](const QString &playerName) {
         if (playerName == p1->objectName())
             p1Removed = true;
     });
@@ -513,7 +513,7 @@ void tst_QMdmmNetworking::signIn_reconnectsPlayerInNonCurrentRoom()
     QVERIFY(p1Sock != nullptr);
 
     bool reconnected = false;
-    connect(p1, &Client::socketReconnectSucceeded, [&reconnected]() { reconnected = true; });
+    connect(p1, &Client::socketReconnectSucceeded, p1, [&reconnected]() { reconnected = true; });
     p1Sock->abort();
 
     QTRY_VERIFY_WITH_TIMEOUT(reconnected, 10000);
@@ -2175,7 +2175,7 @@ void tst_QMdmmNetworking::server_listenErrorAndClose()
 
     QString errorTransport;
     QString errorString;
-    connect(&server, &Server::listenError, [&](const QString &transport, const QString &err) {
+    connect(&server, &Server::listenError, &server, [&](const QString &transport, const QString &err) {
         errorTransport = transport;
         errorString = err;
     });
@@ -3894,7 +3894,7 @@ void tst_QMdmmNetworking::sessionConfiguration_answersAsTheServerConfigurationDo
         {u"playerNumPerRoom"_s, {1, 2, 12}},
     };
 
-    foreach (const KeyProbe &probe, probes) {
+    for (const KeyProbe &probe : std::as_const(probes)) {
         for (int value : probe.values) {
             QTest::newRow(u"%1:%2"_s.arg(probe.key).arg(value).toUtf8().constData()) << QJsonObject {
                 {probe.key, value},

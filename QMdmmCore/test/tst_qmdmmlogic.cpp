@@ -966,13 +966,13 @@ private slots:
     void QMdmmLogicinvariantSweep()
     {
         // K = 6 configurations, each one a different corner of the rule set.
-        QList<QPair<QString, LogicConfiguration>> cases;
-        cases << qMakePair(u"defaults"_s, LogicConfiguration::defaults());
-        cases << qMakePair(u"v1"_s, LogicConfiguration::v1());
+        QList<std::pair<QString, LogicConfiguration>> cases;
+        cases << std::make_pair(u"defaults"_s, LogicConfiguration::defaults());
+        cases << std::make_pair(u"v1"_s, LogicConfiguration::v1());
         {
             LogicConfiguration config = LogicConfiguration::defaults();
             config.setCanBuyOnlyInInitialCity(true);
-            cases << qMakePair(u"buy-only-in-initial-city"_s, config);
+            cases << std::make_pair(u"buy-only-in-initial-city"_s, config);
         }
         {
             // A slash outside the Village costs the attacker its whole HP bar, so the
@@ -980,13 +980,13 @@ private slots:
             LogicConfiguration config = LogicConfiguration::defaults();
             config.setPunishHpModifier(1);
             config.setPunishHpRoundStrategy(LogicConfiguration::RoundDown);
-            cases << qMakePair(u"heavy-punish-round-down"_s, config);
+            cases << std::make_pair(u"heavy-punish-round-down"_s, config);
         }
         {
             LogicConfiguration config = LogicConfiguration::defaults();
             config.setPunishHpModifier(3);
             config.setPunishHpRoundStrategy(LogicConfiguration::PlusOne);
-            cases << qMakePair(u"punish-plus-one"_s, config);
+            cases << std::make_pair(u"punish-plus-one"_s, config);
         }
         {
             // Short caps, so a match reaches its end in a handful of rounds.
@@ -998,7 +998,7 @@ private slots:
             config.setInitialHorseDamage(1);
             config.setMaximumHorseDamage(3);
             config.setPunishHpModifier(0);
-            cases << qMakePair(u"short-caps"_s, config);
+            cases << std::make_pair(u"short-caps"_s, config);
         }
         QCOMPARE(cases.size(), 6);
 

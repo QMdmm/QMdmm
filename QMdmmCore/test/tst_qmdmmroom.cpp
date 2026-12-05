@@ -209,7 +209,7 @@ private slots:
         Player *p2 = r->addPlayer(u"p2"_s);
         Player *p3 = r->addPlayer(u"p3"_s);
 
-        foreach (Player *p, r->players()) {
+        for (Player *p : r->players()) {
             p->setHasKnife(true);
             p->setHasHorse(true);
             p->setHp(1);
@@ -239,7 +239,7 @@ private slots:
         Player *p1 = r->addPlayer(u"p1"_s);
         Player *p2 = r->addPlayer(u"p2"_s);
 
-        foreach (Player *p, r->players()) {
+        for (Player *p : r->players()) {
             p->setKnifeDamage(c.maximumKnifeDamage());
             p->setHorseDamage(c.maximumHorseDamage());
             p->setMaxHp(c.maximumMaxHp());
@@ -248,7 +248,7 @@ private slots:
 
         r->resetUpgrades();
 
-        foreach (Player *p, (QList<Player *> {p1, p2})) {
+        for (Player *p : {p1, p2}) {
             QCOMPARE(p->knifeDamage(), c.initialKnifeDamage());
             QCOMPARE(p->horseDamage(), c.initialHorseDamage());
             QCOMPARE(p->maxHp(), c.initialMaxHp());

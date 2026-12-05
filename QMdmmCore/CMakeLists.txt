@@ -97,7 +97,7 @@ if (NOT BUILD_SHARED_LIBS)
 endif()
 target_compile_definitions(QMdmmCore
     INTERFACE "QT_NO_CAST_FROM_ASCII"
-              "QT_DISABLE_DEPRECATED_BEFORE=0x70000"
+              "QT_ENABLE_STRICT_MODE_UP_TO=0x70000"
               "QMDMM_VERSION=\"${QMdmm_VERSION}\""
 )
 

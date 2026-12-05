@@ -106,22 +106,22 @@ Agent *LogicRunner::addAgent(Agent *agent)
 
     emit d->addPlayer(playerName);
 
-    foreach (Agent *a, d->agents)
+    for (Agent *a : std::as_const(d->agents))
         a->notifyPlayerAdd(playerName, agent->screenName(), agent->state());
 
     // Tell the newly added agent about every player that joined before it.
     // NOTE: iterate over the *existing* agents and report their identities,
     // not the new player's name again (that would duplicate notifyPlayerAdd
     // for the new agent and make the client treat it as a fatal error).
-    foreach (Agent *a, d->agents) {
+    for (Agent *a : std::as_const(d->agents)) {
         if (a != agent)
             agent->notifyPlayerAdd(a->objectName(), a->screenName(), a->state());
     }
 
     if (full()) {
-        foreach (Agent *a, d->agents)
+        for (Agent *a : std::as_const(d->agents))
             a->notifyGameStart();
-        foreach (Agent *a, d->agents)
+        for (Agent *a : std::as_const(d->agents))
             a->notifyRoundStart();
         emit d->roundStart();
     }
@@ -172,7 +172,7 @@ Agent *LogicRunner::reconnectAgent(Agent *agent)
     // what tells the returning player where it and everyone else stands.
     agent->notifyConfiguration();
 
-    foreach (Agent *a, d->agents)
+    for (Agent *a : std::as_const(d->agents))
         agent->notifyPlayerAdd(a->objectName(), a->screenName(), a->state());
 
     return agent;

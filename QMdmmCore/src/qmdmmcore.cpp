@@ -521,7 +521,7 @@ QVariantList Utilities::intList2VariantList(const QList<int> &list)
 {
     QVariantList ret;
     ret.reserve(list.length());
-    foreach (int i, list)
+    for (int i : std::as_const(list))
         ret << i;
     return ret;
 }
@@ -533,7 +533,7 @@ QList<int> Utilities::variantList2IntList(const QVariantList &list)
 {
     QList<int> ret;
     ret.reserve(list.length());
-    foreach (const QVariant &i, list)
+    for (const QVariant &i : std::as_const(list))
         ret << i.toInt();
     return ret;
 }
@@ -546,7 +546,7 @@ QVariantList Utilities::stringList2VariantList(const QList<QString> &list)
 {
     QVariantList ret;
     ret.reserve(list.length());
-    foreach (const QString &i, list)
+    for (const QString &i : std::as_const(list))
         ret << i;
     return ret;
 }
@@ -558,7 +558,7 @@ QStringList Utilities::variantList2StringList(const QVariantList &list)
 {
     QStringList ret;
     ret.reserve(list.length());
-    foreach (const QVariant &i, list)
+    for (const QVariant &i : std::as_const(list))
         ret << i.toString();
     return ret;
 }

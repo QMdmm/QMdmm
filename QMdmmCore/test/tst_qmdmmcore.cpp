@@ -95,7 +95,7 @@ private slots:
         QFETCH(QStringList, result);
 
         QStringList r = Data::rockPaperScissorsWinners(judgers);
-        foreach (const QString &a, result)
+        for (const QString &a : std::as_const(result))
             r.removeOne(a);
 
         QCOMPARE(r, QStringList {});

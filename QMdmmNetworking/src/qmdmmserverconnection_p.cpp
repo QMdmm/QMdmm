@@ -568,7 +568,7 @@ void ServerConnectionP::sendActionOrderRequested(const QList<int> &remainedOrder
 {
     QJsonObject ob;
     QJsonArray arr;
-    foreach (int remainedOrder, remainedOrders)
+    for (int remainedOrder : std::as_const(remainedOrders))
         arr.append(remainedOrder);
     ob.insert(u"remainedOrders"_s, arr);
     ob.insert(u"maximumOrder"_s, maximumOrder);
@@ -692,7 +692,7 @@ void ServerConnectionP::sendUpgradeNotified(const QHash<QString, QList<QMdmmCore
     QJsonObject ob;
     for (QHash<QString, QList<QMdmmCore::Data::UpgradeItem>>::const_iterator it = upgrades.constBegin(); it != upgrades.constEnd(); ++it) {
         QJsonArray arr;
-        foreach (QMdmmCore::Data::UpgradeItem up, it.value())
+        for (QMdmmCore::Data::UpgradeItem up : std::as_const(it.value()))
             arr.append(static_cast<int>(up));
         ob.insert(it.key(), arr);
     }

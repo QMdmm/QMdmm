@@ -64,7 +64,7 @@ private slots:
 
         QJsonObject ob;
 
-        foreach (const ConfigurationTestTriplet &t, testTriplets) {
+        for (const ConfigurationTestTriplet &t : std::as_const(testTriplets)) {
             ob.insert(t.key, t.invalidValue);
             QTest::newRow((t.key + u"-invalid"_s).toUtf8().constData()) << QJsonValue(ob) << false;
             ob.insert(t.key, t.validValue);
@@ -98,7 +98,7 @@ private slots:
         struct ValueProbe
         {
             QString key;
-            QList<QPair<int, bool>> candidates;
+            QList<std::pair<int, bool>> candidates;
         };
 
         static const QList<ValueProbe> probes {
@@ -107,8 +107,8 @@ private slots:
             {u"playerNumPerRoom"_s, {{1, false}, {2, true}, {12, true}}},
         };
 
-        foreach (const ValueProbe &probe, probes) {
-            for (const QPair<int, bool> &candidate : probe.candidates) {
+        for (const ValueProbe &probe : std::as_const(probes)) {
+            for (const std::pair<int, bool> &candidate : probe.candidates) {
                 const QJsonObject probeOb {
                     {probe.key, candidate.first},
                 };
