@@ -2,7 +2,6 @@
 
 #include "qmdmmsessionconfiguration.h"
 
-#include <QPair>
 #include <QString>
 
 #include <cmath>
