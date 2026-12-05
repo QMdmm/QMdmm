@@ -908,7 +908,7 @@ bool ClientP::applyUpgrade(const QHash<QString, QList<QMdmmCore::Data::UpgradeIt
     for (QHash<QString, QList<QMdmmCore::Data::UpgradeItem>>::const_iterator it = upgrades.constBegin(); it != upgrades.constEnd(); ++it) {
         QMdmmCore::Player *up = room->player(it.key());
         const QList<QMdmmCore::Data::UpgradeItem> &items = it.value();
-        foreach (QMdmmCore::Data::UpgradeItem item, items) {
+        for (QMdmmCore::Data::UpgradeItem item : std::as_const(items)) {
             bool success = false;
             switch (item) {
             case QMdmmCore::Data::UpgradeKnife:
@@ -945,7 +945,7 @@ void ClientP::sendActionOrderReply(const QList<int> &order)
     if (socket != nullptr && currentRequest == QMdmmCore::Protocol::RequestActionOrder) {
         currentRequest = QMdmmCore::Protocol::RequestInvalid;
         QJsonArray arr;
-        foreach (int a, order)
+        for (int a : std::as_const(order))
             arr.append(a);
 
         emit socket->sendPacket(QMdmmCore::Packet(QMdmmCore::Protocol::TypeReply, QMdmmCore::Protocol::RequestActionOrder, arr));
@@ -972,7 +972,7 @@ void ClientP::sendUpgradeReply(const QList<QMdmmCore::Data::UpgradeItem> &items)
     if (socket != nullptr && currentRequest == QMdmmCore::Protocol::RequestUpgrade) {
         currentRequest = QMdmmCore::Protocol::RequestInvalid;
         QJsonArray arr;
-        foreach (QMdmmCore::Data::UpgradeItem it, items)
+        for (QMdmmCore::Data::UpgradeItem it : std::as_const(items))
             arr.append(static_cast<int>(it));
 
         emit socket->sendPacket(QMdmmCore::Packet(QMdmmCore::Protocol::TypeReply, QMdmmCore::Protocol::RequestUpgrade, arr));

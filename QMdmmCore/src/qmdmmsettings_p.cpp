@@ -215,7 +215,7 @@ QSettings::Status SettingsP::saveConfig(Settings::Instance instance)
     // rather than pop/restore the group, which would not be thread-safe.
     Q_ASSERT(toBeSaved->group().isEmpty());
 
-    foreach (const QString &key, specifiedConfig->map.keys())
+    for (const QString &key : specifiedConfig->map.keys())
         toBeSaved->setValue(key, specifiedConfig->value(key, {}));
 
     // A file backend writes on sync, not on setValue; until then status() reports NoError

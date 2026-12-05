@@ -170,7 +170,7 @@ template<typename T>
 
     QVariantList ret;
     ret.reserve(list.length());
-    foreach (T i, list)
+    for (T i : std::as_const(list))
         ret << static_cast<int>(i);
     return ret;
 }
@@ -180,7 +180,7 @@ template<typename T>
 {
     QVariantList ret;
     ret.reserve(list.length());
-    foreach (const QFlags<T> &i, list)
+    for (const QFlags<T> &i : std::as_const(list))
         ret << static_cast<int>(typename QFlags<T>::Int(i));
     return ret;
 }

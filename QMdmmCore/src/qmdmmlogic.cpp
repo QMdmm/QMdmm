@@ -291,7 +291,7 @@ bool Logic::actionOrderReply(const QString &playerName, const QList<int> &desire
                 bool accepted = desiredOrder.length() == selections;
 
                 if (accepted) {
-                    foreach (int order, desiredOrder) {
+                    for (int order : std::as_const(desiredOrder)) {
                         if (order == 0) {
                             ++yields;
                         } else if (order >= 1 && order <= maximumOrderNum && !d->confirmedActionOrders.contains(order) && !chosenOrders.contains(order)) {
@@ -312,7 +312,7 @@ bool Logic::actionOrderReply(const QString &playerName, const QList<int> &desire
                     yields = selections;
                 }
 
-                foreach (int order, chosenOrders)
+                for (int order : std::as_const(chosenOrders))
                     d->desiredActionOrders.insert(order, playerName);
                 if (yields > 0)
                     d->actionOrderYields[playerName] += yields;

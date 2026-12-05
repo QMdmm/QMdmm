@@ -296,11 +296,11 @@ inline std::optional<bool> stringToBool(const QString &value)
     };
     // clang-format on
 
-    foreach (const QString &falseValue, falseValues) {
+    for (const QString &falseValue : std::as_const(falseValues)) {
         if (value.compare(falseValue, Qt::CaseInsensitive) == 0)
             return false;
     }
-    foreach (const QString &trueValue, trueValues) {
+    for (const QString &trueValue : std::as_const(trueValues)) {
         if (value.compare(trueValue, Qt::CaseInsensitive) == 0)
             return true;
     }

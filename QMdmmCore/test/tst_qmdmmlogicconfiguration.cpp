@@ -86,7 +86,7 @@ private slots:
 
         QJsonObject ob;
 
-        foreach (const ConfigurationTestTriplet &t, testTriplets) {
+        for (const ConfigurationTestTriplet &t : std::as_const(testTriplets)) {
             ob.insert(t.key, t.invalidValue);
             QTest::newRow((t.key + u"-invalid"_s).toUtf8().constData()) << QJsonValue(ob) << false;
             ob.insert(t.key, t.validValue);

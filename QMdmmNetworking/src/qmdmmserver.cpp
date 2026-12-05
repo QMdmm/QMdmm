@@ -333,19 +333,19 @@ const ServerConfiguration &ServerConfiguration::defaults()
 {
     // clang-format off
     static const ServerConfiguration defaultInstance {
-        qMakePair(u"tcpEnabled"_s, true),
-        qMakePair(u"tcpPort"_s, static_cast<int>(6366U)),
-        qMakePair(u"localEnabled"_s, true),
-        qMakePair(u"localSocketName"_s, u"QMdmm"_s),
-        qMakePair(u"websocketEnabled"_s, true),
-        qMakePair(u"websocketName"_s, u"QMdmm"_s),
-        qMakePair(u"websocketPort"_s, static_cast<int>(6367U)),
-        qMakePair(u"controlPort"_s, 0),
-        qMakePair(u"playerNumPerRoom"_s, 3),
-        qMakePair(u"requestTimeout"_s, 20),
-        qMakePair(u"maximumPacketSize"_s, Socket::DefaultMaximumPacketSize),
-        qMakePair(u"signInTimeout"_s, 5),
-        qMakePair(u"maximumRooms"_s, 0),
+        std::make_pair(u"tcpEnabled"_s, true),
+        std::make_pair(u"tcpPort"_s, static_cast<int>(6366U)),
+        std::make_pair(u"localEnabled"_s, true),
+        std::make_pair(u"localSocketName"_s, u"QMdmm"_s),
+        std::make_pair(u"websocketEnabled"_s, true),
+        std::make_pair(u"websocketName"_s, u"QMdmm"_s),
+        std::make_pair(u"websocketPort"_s, static_cast<int>(6367U)),
+        std::make_pair(u"controlPort"_s, 0),
+        std::make_pair(u"playerNumPerRoom"_s, 3),
+        std::make_pair(u"requestTimeout"_s, 20),
+        std::make_pair(u"maximumPacketSize"_s, Socket::DefaultMaximumPacketSize),
+        std::make_pair(u"signInTimeout"_s, 5),
+        std::make_pair(u"maximumRooms"_s, 0),
     };
     // clang-format on
 
