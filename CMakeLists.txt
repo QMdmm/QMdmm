@@ -163,6 +163,39 @@ set(CMAKE_C_STANDARD_REQUIRED true)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED true)
 
+# The dialect is the standard one, not the compiler's own.  Left on, the flag is
+# -std=gnu++20, which takes the extensions gcc and clang offer: a construct that
+# leans on one builds here and stops building on a compiler that does not have
+# it, and nothing in between says so.  Turning the extensions off narrows the
+# dialect - it does not by itself refuse an extension the narrowed dialect still
+# spells out, which is the pedantic flag below.
+#
+# The C half is empty today: no C source is in the tree and project() above
+# enables CXX alone.  It is set so that a C file added later does not arrive in
+# the wider dialect.
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_C_EXTENSIONS OFF)
+
+# A construct outside the standard is a diagnostic, and here an error.  The
+# extensions switch and this flag answer different questions: with the switch
+# off but no pedantic flag, a compiler still accepts what the narrowed dialect
+# spells out and the tree learns nothing.
+if (MSVC)
+    # MSVC has no -pedantic-errors.  /permissive- is its conformance switch, and
+    # the c++20 dialect already implies it; /Zc:__cplusplus makes __cplusplus
+    # report the dialect instead of 199711L.  Writing them out states the intent
+    # this leg shares with the others rather than leaving it implied.
+    add_compile_options(/permissive- /Zc:__cplusplus)
+else()
+    # The flag covers the translation units this project compiles.  It does not
+    # reach headers the project does not own: Qt arrives through imported
+    # targets, whose include directories CMake passes as system ones, where the
+    # flag does not apply.  If a leg ever reports an extension inside a Qt
+    # header, that arrangement is what to check - not a reason to make this
+    # warning non-fatal, which would readmit our own extensions with it.
+    add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-pedantic-errors>)
+endif()
+
 set(CMAKE_C_VISIBILITY_PRESET hidden)
 set(CMAKE_CXX_VISIBILITY_PRESET hidden)
 set(CMAKE_VISIBILITY_INLINES_HIDDEN true)
