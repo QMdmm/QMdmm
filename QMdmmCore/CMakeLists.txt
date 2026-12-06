@@ -95,9 +95,17 @@ if (NOT BUILD_SHARED_LIBS)
         INTERFACE QMDMM_STATIC
     )
 endif()
+# QT_NO_CAST_FROM_ASCII is this tree's own term of building, not a term a
+# consumer of the installed package has agreed to: a consumer's own construction
+# from a bare literal would stop compiling. QT_ENABLE_STRICT_MODE_UP_TO is the
+# same, and worse -- the set it covers is open and its threshold is a Qt
+# version, so a consumer that upgraded Qt alone would find new ones in force.
+# BUILD_INTERFACE keeps them to the targets built here and out of what
+# install(EXPORT) writes. QMDMM_VERSION stays bare -- that one is this package's
+# interface, and a consumer reads the version off it.
 target_compile_definitions(QMdmmCore
-    INTERFACE "QT_NO_CAST_FROM_ASCII"
-              "QT_ENABLE_STRICT_MODE_UP_TO=0x70000"
+    INTERFACE "$<BUILD_INTERFACE:QT_NO_CAST_FROM_ASCII>"
+              "$<BUILD_INTERFACE:QT_ENABLE_STRICT_MODE_UP_TO=0x70000>"
               "QMDMM_VERSION=\"${QMdmm_VERSION}\""
 )
 
