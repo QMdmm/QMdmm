@@ -25,7 +25,7 @@ public:
     [[nodiscard]] QMdmmNetworking::Client *client();
     [[nodiscard]] const QMdmmNetworking::Client *client() const;
 
-    Q_DISABLE_COPY_MOVE(Bot);
+    Q_DISABLE_COPY_MOVE(Bot)
 
     [[nodiscard]] static Bot *createBot(const QString &style, QMdmmNetworking::Client *parent);
     [[nodiscard]] static bool styleExist(const QString &style);

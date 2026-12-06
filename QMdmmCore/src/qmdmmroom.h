@@ -106,7 +106,7 @@ class QMDMMCORE_EXPORT Room final : public QObject
     Q_OBJECT
 
 public:
-    Q_DISABLE_COPY_MOVE(Room);
+    Q_DISABLE_COPY_MOVE(Room)
 
     explicit Room(LogicConfiguration logicConfiguration, QObject *parent = nullptr);
     ~Room() override;

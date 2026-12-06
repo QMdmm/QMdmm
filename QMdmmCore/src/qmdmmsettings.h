@@ -31,7 +31,7 @@ public:
     };
     Q_ENUM(Instance);
 
-    Q_DISABLE_COPY_MOVE(Settings);
+    Q_DISABLE_COPY_MOVE(Settings)
 
     Settings();
     ~Settings();

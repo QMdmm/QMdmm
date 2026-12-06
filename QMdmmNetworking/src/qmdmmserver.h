@@ -97,7 +97,7 @@ class QMDMMNETWORKING_EXPORT Server : public QObject
     Q_OBJECT
 
 public:
-    Q_DISABLE_COPY_MOVE(Server);
+    Q_DISABLE_COPY_MOVE(Server)
 
     explicit Server(ServerConfiguration serverConfiguration, QMdmmCore::LogicConfiguration logicConfiguration, QObject *parent = nullptr);
     ~Server() override;

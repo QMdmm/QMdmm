@@ -36,7 +36,7 @@ class QMDMMNETWORKING_EXPORT Agent final : public QObject
     Q_PROPERTY(QMdmmCore::Data::AgentState state READ state WRITE setState NOTIFY stateChanged FINAL)
 
 public:
-    Q_DISABLE_COPY_MOVE(Agent);
+    Q_DISABLE_COPY_MOVE(Agent)
 
     explicit Agent(const QString &name, QObject *parent = nullptr);
     ~Agent() override;

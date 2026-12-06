@@ -42,7 +42,7 @@ class QMDMMCORE_EXPORT Player final : public QObject
     Q_PROPERTY(bool alive READ alive STORED false DESIGNABLE false FINAL)
 
 public:
-    Q_DISABLE_COPY_MOVE(Player);
+    Q_DISABLE_COPY_MOVE(Player)
 
     explicit Player(const QString &name, Room *room /* or parent */);
     ~Player() override;

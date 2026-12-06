@@ -372,7 +372,7 @@ struct ConfigurationDirectory final
     {
     }
 
-    Q_DISABLE_COPY_MOVE(ConfigurationDirectory);
+    Q_DISABLE_COPY_MOVE(ConfigurationDirectory)
 };
 
 // Q_DISABLE_COPY_MOVE below deletes copy and move deliberately; the check reads those four
@@ -419,7 +419,7 @@ struct RuntimeDataDirectory final
         std::exit(3);
     }
 
-    Q_DISABLE_COPY_MOVE(RuntimeDataDirectory);
+    Q_DISABLE_COPY_MOVE(RuntimeDataDirectory)
 };
 } // namespace
 

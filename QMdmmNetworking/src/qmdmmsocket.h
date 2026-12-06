@@ -62,7 +62,7 @@ public:
         QString errorString;
     };
 
-    Q_DISABLE_COPY_MOVE(Socket);
+    Q_DISABLE_COPY_MOVE(Socket)
 
     explicit Socket(QTcpSocket *t, QObject *parent = nullptr);
     explicit Socket(QLocalSocket *l, QObject *parent = nullptr);

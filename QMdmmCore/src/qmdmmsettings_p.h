@@ -24,7 +24,7 @@ namespace p {
 
 struct QMDMMCORE_PRIVATE_EXPORT SettingsWrapperP
 {
-    Q_DISABLE_COPY_MOVE(SettingsWrapperP);
+    Q_DISABLE_COPY_MOVE(SettingsWrapperP)
 
     SettingsWrapperP() = default;
     virtual ~SettingsWrapperP();
@@ -45,7 +45,7 @@ struct QMDMMCORE_PRIVATE_EXPORT SettingsWrapperP
 
 struct QMDMMCORE_PRIVATE_EXPORT SettingsWrapperP_QSettings : public SettingsWrapperP
 {
-    Q_DISABLE_COPY_MOVE(SettingsWrapperP_QSettings);
+    Q_DISABLE_COPY_MOVE(SettingsWrapperP_QSettings)
 
     QSettings settings;
 
@@ -72,7 +72,7 @@ struct QMDMMCORE_PRIVATE_EXPORT SettingsWrapperP_QSettings : public SettingsWrap
 
 struct QMDMMCORE_PRIVATE_EXPORT SettingsWrapperP_QVariantMap : public SettingsWrapperP
 {
-    Q_DISABLE_COPY_MOVE(SettingsWrapperP_QVariantMap);
+    Q_DISABLE_COPY_MOVE(SettingsWrapperP_QVariantMap)
 
     QVariantMap map;
     QStringList currentGroup;
@@ -100,7 +100,7 @@ struct QMDMMCORE_PRIVATE_EXPORT SettingsWrapperP_QVariantMap : public SettingsWr
 
 struct QMDMMCORE_PRIVATE_EXPORT SettingsP
 {
-    Q_DISABLE_COPY_MOVE(SettingsP);
+    Q_DISABLE_COPY_MOVE(SettingsP)
 
     std::unique_ptr<SettingsWrapperP_QSettings> globalConfig;
     std::unique_ptr<SettingsWrapperP_QSettings> userConfig;

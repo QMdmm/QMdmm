@@ -32,7 +32,14 @@ if (DOXYGEN_FOUND)
         "Q_ENUM(x)= "
         "Q_ENUM_NS(x)= "
         "Q_DISABLE_COPY(x)=x(const x&)=delete;x&operator=(const x&)=delete;"
-        "Q_DISABLE_COPY_MOVE(x)=x(const x&)=delete;x(x&&)=delete;x&operator=(const x&)=delete;x&operator=(x&&)=delete;"
+        # The call sites are written without a trailing semicolon: the Qt macro
+        # ends with one of its own, and the extra `;` is an empty declaration in
+        # the class body, which GCC's -pedantic reports. Doxygen reads such a
+        # call as a declaration that does not end, so it folds the following
+        # member into it. Expanding to nothing keeps the class pages parsing
+        # correctly; what the macro declares is a deleted copy and move, which
+        # the pages do not need to show.
+        "Q_DISABLE_COPY_MOVE(x)= "
     )
     set(DOXYGEN_SORT_MEMBER_DOCS NO)
     set(DOXYGEN_USE_MDFILE_AS_MAINPAGE "../README.md")

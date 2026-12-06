@@ -30,7 +30,7 @@ class QMDMMNETWORKING_EXPORT LogicRunner final : public QObject
     Q_OBJECT
 
 public:
-    Q_DISABLE_COPY_MOVE(LogicRunner);
+    Q_DISABLE_COPY_MOVE(LogicRunner)
 
     explicit LogicRunner(const QMdmmCore::LogicConfiguration &logicConfiguration, int playerNumPerRoom, QObject *parent = nullptr);
     ~LogicRunner() override;

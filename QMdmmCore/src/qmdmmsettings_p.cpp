@@ -162,7 +162,7 @@ struct InitializeQSettings
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, QDir::home().absoluteFilePath(u".QMdmm"_s));
     }
     ~InitializeQSettings() = default;
-    Q_DISABLE_COPY_MOVE(InitializeQSettings);
+    Q_DISABLE_COPY_MOVE(InitializeQSettings)
 };
 } // namespace
 

@@ -58,7 +58,7 @@ class QMDMMNETWORKING_EXPORT Client final : public QObject
     Q_OBJECT
 
 public:
-    Q_DISABLE_COPY_MOVE(Client);
+    Q_DISABLE_COPY_MOVE(Client)
 
     explicit Client(ClientConfiguration clientConfiguration, QObject *parent = nullptr);
     ~Client() override;

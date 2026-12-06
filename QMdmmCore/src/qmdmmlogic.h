@@ -43,7 +43,7 @@ public:
     };
     Q_ENUM(State)
 
-    Q_DISABLE_COPY_MOVE(Logic);
+    Q_DISABLE_COPY_MOVE(Logic)
 
     explicit Logic(const LogicConfiguration &logicConfiguration, QObject *parent = nullptr);
     ~Logic() override;
