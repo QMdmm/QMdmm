@@ -12,6 +12,9 @@
 #include <QRegularExpression>
 #include <QUrl>
 
+#include <cmath>
+#include <limits>
+
 using namespace Qt::StringLiterals;
 
 namespace QMdmmNetworking {
@@ -111,6 +114,22 @@ bool parseRecordLine(const QByteArray &line, RecordLine &parsed, QString &errorS
     const double milliseconds = stamp.toDouble();
     if (milliseconds < 0) {
         errorString = u"the instant under `t` is before the record could have begun"_s;
+        return false;
+    }
+
+    // A whole number of milliseconds, and one the count holds: JSON numbers are doubles, so a cast
+    // straight to the count would truncate a fraction into an instant nobody recorded, and a value
+    // past what the count holds would wrap rather than being a wrong number -- undefined behaviour
+    // rather than a misread. The bound is written as `>=` rather than `>` because casting the
+    // largest value a qint64 holds to a double rounds it up, so a value equal to that rounded bound
+    // is already past the largest instant the count carries.
+    if (milliseconds != std::floor(milliseconds)) {
+        errorString = u"the instant under `t` is not a whole number of milliseconds"_s;
+        return false;
+    }
+
+    if (milliseconds >= static_cast<double>(std::numeric_limits<qint64>::max())) {
+        errorString = u"the instant under `t` is past what a millisecond count holds"_s;
         return false;
     }
 

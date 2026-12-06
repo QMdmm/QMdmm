@@ -359,6 +359,23 @@ private slots:
         QCOMPARE(line.packet, in);
         QVERIFY(line.direction.has_value() && *line.direction == RecordDirection::In);
         QVERIFY(line.milliseconds.has_value() && *line.milliseconds >= before);
+
+        // An instant the file already holds is read back as it stands: the start of the record and a
+        // moment a long way into it are ordinary values, and the reader hands each back as the
+        // number it was written as rather than turning it down.
+        const QString stamps = dir.filePath(u"stamps.txt"_s);
+        write(stamps, "{\"d\":\">\",\"t\":0,\"p\":" + out + "}\n" + "{\"d\":\">\",\"t\":3600400,\"p\":" + out + "}\n");
+
+        TranscriptReaderP stamped(stamps, RecordRead::Sealed);
+        QVERIFY(stamped.nextLine(line));
+        QCOMPARE(line.packet, out);
+        QVERIFY(line.milliseconds.has_value() && *line.milliseconds == 0);
+
+        QVERIFY(stamped.nextLine(line));
+        QCOMPARE(line.packet, out);
+        QVERIFY(line.milliseconds.has_value() && *line.milliseconds == 3600400);
+
+        QVERIFY(!stamped.nextLine(line));
     }
 
     // A record written before this unit put an envelope in front of each line is still a record: its
@@ -389,30 +406,44 @@ private slots:
 
     // A line that names a packet under `p` is an envelope or it is broken. Nothing reads it as
     // though the whole line were the packet: that would report the fault against the packet, which
-    // is the one part of the line that is not suspect.
+    // is the one part of the line that is not suspect. Each report names the key its fault is under,
+    // so a reader that stopped on the wrong part of the line is caught here as well.
     void aLineWhoseEnvelopeDoesNotHoldUpStopsTheRead()
     {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
         const QString path = dir.filePath(u"broken.txt"_s);
 
-        const QList<QByteArray> broken {
-            "{\"p\":{}}",
-            "{\"d\":\">\",\"p\":{}}",
-            "{\"p\":{},\"t\":12}",
-            "{\"d\":\">\",\"t\":\"soon\",\"p\":{}}",
-            "{\"d\":\">\",\"t\":-1,\"p\":{}}",
-            "{\"d\":\"both\",\"t\":12,\"p\":{}}",
-            "{\"p\":\"not an object\"}",
+        struct Broken
+        {
+            QByteArray line;
+            QByteArray underKey;
         };
 
-        for (const QByteArray &line : broken) {
-            write(path, line + '\n');
+        const QList<Broken> broken {
+            {"{\"p\":{}}", "`t`"},
+            {"{\"d\":\">\",\"p\":{}}", "`t`"},
+            {"{\"p\":{},\"t\":12}", "`d`"},
+            {"{\"d\":\">\",\"t\":\"soon\",\"p\":{}}", "`t`"},
+            {"{\"d\":\">\",\"t\":-1,\"p\":{}}", "`t`"},
+            // A fraction of a millisecond, and an instant past what a millisecond count holds: the
+            // cast would truncate the fraction into an instant nobody recorded, and wrap the value
+            // past what the count holds.
+            {"{\"d\":\">\",\"t\":1.5,\"p\":{}}", "`t`"},
+            {"{\"d\":\">\",\"t\":1e300,\"p\":{}}", "`t`"},
+            {"{\"d\":\"both\",\"t\":12,\"p\":{}}", "`d`"},
+            {"{\"p\":\"not an object\"}", "`p`"},
+        };
+
+        for (const Broken &entry : broken) {
+            write(path, entry.line + '\n');
 
             TranscriptReaderP reader(path, RecordRead::Sealed);
             RecordLine parsed;
-            QVERIFY2(!reader.nextLine(parsed), qPrintable(u"%1 was read as a record line"_s.arg(QString::fromUtf8(line))));
-            QVERIFY2(!reader.errorString().isEmpty(), qPrintable(u"%1 stopped the read without saying why"_s.arg(QString::fromUtf8(line))));
+            QVERIFY2(!reader.nextLine(parsed), qPrintable(u"%1 was read as a record line"_s.arg(QString::fromUtf8(entry.line))));
+            QVERIFY2(!reader.errorString().isEmpty(), qPrintable(u"%1 stopped the read without saying why"_s.arg(QString::fromUtf8(entry.line))));
+            QVERIFY2(reader.errorString().contains(QString::fromUtf8(entry.underKey)),
+                     qPrintable(u"%1 was reported as something wrong with %2"_s.arg(QString::fromUtf8(entry.line), QString::fromUtf8(entry.underKey))));
         }
     }
 
