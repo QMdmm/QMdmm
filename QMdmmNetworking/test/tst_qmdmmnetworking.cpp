@@ -450,6 +450,7 @@ private slots:
     void client_tellsARecordThatStopsEarlyFromOneThatEnds();
     void client_readsACutRecordAsOneThatStopsEarly();
     void client_replayDoesNotPutTheRecordedRequestsToTheWatcher();
+    void client_refusesARecordWrittenBeforeTheConfigurationWasAPair();
     void server_recordsAnAbandonedGameWhereItStopped();
 };
 
@@ -5478,6 +5479,96 @@ void tst_QMdmmNetworking::client_replayDoesNotPutTheRecordedRequestsToTheWatcher
     // nothing. A record passed over whole would leave the room as the client was made with it.
     QCOMPARE(watcher.room()->playerNames().size(), joined.size());
     QVERIFY2(verdictReached, "the record's verdict never reached the seat, so the requests were passed over by a replay that fed nothing");
+}
+
+// A record written before the configuration became a pair is one this client cannot replay: its
+// configuration line holds the rules in the flat shape, and the parser that took that shape answers
+// what it does not know from defaults. Fed through, the game would play to its end by rules nobody
+// set -- and a replay has no socket to report a protocol error on, so nothing along the way would
+// say so. The refusal belongs where the record is taken, which is also where a caller that shows the
+// game learns that it has nothing to show (see QMdmmGameClient::openRecord).
+//
+// Each file below is written by hand: the flat shape is the one no writer produces any more, and
+// the difference between them is the shape of the configuration alone. The pair-shaped one is the
+// positive control -- a gate that turned every configuration down would pass the refusals as well.
+void tst_QMdmmNetworking::client_refusesARecordWrittenBeforeTheConfigurationWasAPair()
+{
+    const QStringList seated {u"seated-a"_s, u"seated-b"_s};
+
+    // Values the receiver does not start with, so the reading is of what the record carried rather
+    // than of what the room held before it.
+    LogicConfiguration conf = LogicConfiguration::defaults();
+    conf.setInitialMaxHp(7);
+    SessionConfiguration session = SessionConfiguration::defaults();
+    session.setPlayerNumPerRoom(4);
+
+    // The shape this receiver used to be handed: one object of rules, with nothing beside them.
+    const QJsonObject flat = QJsonObject(conf);
+    QJsonObject pair;
+    pair.insert(u"logic"_s, QJsonObject(conf));
+    pair.insert(u"session"_s, QJsonObject(session));
+
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    auto writeRecord = [&dir, &seated](const QString &name, const QJsonObject &configuration) {
+        QList<QByteArray> lines;
+        lines << Packet(Protocol::NotifyConfiguration, configuration).serialize();
+        for (const QString &seatedName : seated) {
+            QJsonObject added;
+            added.insert(u"playerName"_s, seatedName);
+            added.insert(u"screenName"_s, seatedName);
+            added.insert(u"agentState"_s, static_cast<int>(Data::StateOnline));
+            lines << Packet(Protocol::NotifyPlayerAdded, added).serialize();
+        }
+        lines << Packet(Protocol::NotifyGameOver, QJsonArray::fromStringList(seated)).serialize();
+
+        const QString path = dir.filePath(name);
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+            return QString();
+        for (const QByteArray &line : lines) {
+            if (file.write(line) != static_cast<qint64>(line.size()))
+                return QString();
+            if (file.write("\n") != 1)
+                return QString();
+        }
+        return path;
+    };
+
+    const QString beforeThePair = writeRecord(u"before-the-pair.txt"_s, flat);
+    const QString afterThePair = writeRecord(u"after-the-pair.txt"_s, pair);
+    QVERIFY(!beforeThePair.isEmpty());
+    QVERIFY(!afterThePair.isEmpty());
+
+    const QRegularExpression flatShapeReported(
+        u"ClientP::replay: line 1 of .* holds the rules in the flat shape, so the record was written before the configuration became a pair"_s);
+
+    // The entry a window opens a record with, and the one that rebuilds a room whole. Each is
+    // refused where the record is taken rather than partway through the game, and says which
+    // line it stopped on and why.
+    Client opened(ClientConfiguration {}, nullptr);
+    QTest::ignoreMessage(QtWarningMsg, flatShapeReported);
+    QVERIFY2(!opened.beginReplay(beforeThePair), "a record written before the pair was taken for a game to show");
+
+    Client rebuilt(ClientConfiguration {}, nullptr);
+    QTest::ignoreMessage(QtWarningMsg, flatShapeReported);
+    QVERIFY2(!rebuilt.replay(beforeThePair), "a record written before the pair was replayed");
+
+    // Nothing of it reached the room, the configuration line least of all: a replay that went on
+    // without it would have played the record's game over, and one that took the flat payload would
+    // have left rules in the room that the file never held.
+    QVERIFY(rebuilt.room()->playerNames().isEmpty());
+    QCOMPARE(rebuilt.room()->logicConfiguration().initialMaxHp(), LogicConfiguration::defaults().initialMaxHp());
+    QVERIFY2(rebuilt.room()->logicConfiguration().initialMaxHp() != conf.initialMaxHp(), "the rules of the refused record reached the room");
+
+    // The positive control: the same file with the configuration in the shape this client reads is
+    // replayed whole, and both halves of the pair are in the room it built.
+    Client played(ClientConfiguration {}, nullptr);
+    QVERIFY(played.replay(afterThePair));
+    QVERIFY(played.replayFinished());
+    QCOMPARE(played.room()->playerNames().size(), seated.size());
+    QCOMPARE(played.room()->logicConfiguration().initialMaxHp(), conf.initialMaxHp());
+    QCOMPARE(played.room()->sessionConfiguration().playerNumPerRoom(), session.playerNumPerRoom());
 }
 
 // A game nobody finished: both players drop while the game is going, so the room ends without

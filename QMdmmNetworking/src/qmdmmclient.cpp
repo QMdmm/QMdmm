@@ -298,7 +298,12 @@ const Agent *Client::agent() const
  * land on the room the first one built. Another record wants another client.
  *
  * The file is parsed whole before any of it is fed, so a record that turns out to be damaged
- * leaves the room as it was instead of landing half a game in it. What a replay leaves out is the
+ * leaves the room as it was instead of landing half a game in it. A configuration line that is not
+ * the pair this client reads -- the rules under @c logic, the session settings under @c session --
+ * is turned down rather than replayed: a flat payload is the shape a record written before the pair
+ * holds, and the parser that took that shape answers what it does not know from defaults, so the
+ * game would play to its end by rules nobody set and nothing along the way would say so. What a
+ * replay leaves out is the
  * traffic of the connection rather than of the game -- this end's own replies, declarations,
  * speech and pings, and the server's version notice and pongs: the answers carry no state, the
  * declarations are already in the file as the broadcasts they produced, and a pong answers a ping

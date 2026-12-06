@@ -1209,6 +1209,21 @@ bool ClientP::takeRecord(const QString &filePath)
             qWarning().noquote() << u"ClientP::replay: line "_s + QString::number(lineNumber) + u" of "_s + filePath + u" is not a packet: "_s + errorString;
             return false;
         }
+        // The configuration is the line a writer opens a record with, and this receiver reads it as
+        // the pair the room sends -- the rules under "logic", the session settings under "session"
+        // (see notifyConfiguration). A record written before that pair holds the rules in the flat
+        // shape instead, which the rules parser takes as a payload whose unknown keys are skipped
+        // and whose rest comes from defaults: fed through, it would replay the game to its end by
+        // rules nobody set. Nothing down that path would say so either, because a replay has no
+        // socket to report a protocol error on, so the shape is refused where the record is taken.
+        if (packet.type() == QMdmmCore::Protocol::TypeNotify && packet.notifyId() == QMdmmCore::Protocol::NotifyConfiguration) {
+            const QJsonObject configuration = packet.value().toObject();
+            if (!configuration.value(u"logic"_s).isObject() || !configuration.value(u"session"_s).isObject()) {
+                qWarning().noquote() << u"ClientP::replay: line "_s + QString::number(lineNumber) + u" of "_s + filePath
+                        + u" holds the rules in the flat shape, so the record was written before the configuration became a pair"_s;
+                return false;
+            }
+        }
         packets << packet;
     }
 
