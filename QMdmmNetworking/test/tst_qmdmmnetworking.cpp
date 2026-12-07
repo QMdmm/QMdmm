@@ -4659,7 +4659,8 @@ void tst_QMdmmNetworking::client_keepsItsOwnRecordOfTheGame()
 // with a single notify missing. The replay of the file as written and the replay without the
 // requests have to end in the room the game left behind in the player whose view the record is --
 // which is the protocol's "only a notify moves state" (doc/protocol.md) held as a reading rather
-// than as a sentence, since the requests in the record are fed too and have to leave the room alone.
+// than as a sentence: a replay reads a record's notifies and passes its requests and replies over,
+// so a cut that leaves those out of the record leaves the reading where it was.
 // The replay with the notify missing has to end somewhere else, or the record would not be carrying
 // what it is supposed to.
 void tst_QMdmmNetworking::client_rebuildsTheGameFromTheNotifiesItRecorded()
