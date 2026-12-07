@@ -65,8 +65,9 @@ QByteArray lineOf(RecordDirection direction, qint64 milliseconds, const QByteArr
 
 qint64 recordMilliseconds()
 {
-    // One clock for the process, started the first time anything asks it for the time. Every writer
-    // reads this one, so that the instants the views of a game carry are the same instants.
+    // One clock for this process, started the first time anything in it asks for the time. Every
+    // writer here reads this one, so the instants the views of a game carry are the same instants.
+    // A program in another process keeps a clock of its own, whose stamps are not on this timeline.
     static const QElapsedTimer clock = [] {
         QElapsedTimer started;
         started.start();

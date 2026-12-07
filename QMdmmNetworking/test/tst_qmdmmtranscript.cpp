@@ -447,10 +447,11 @@ private slots:
         }
     }
 
-    // One clock for the process rather than one per writer: the views of a game are written by
-    // separate writers, and the instants they stamp can only be merged into one timeline if they
-    // all count from the same start.
-    void theTwoViewsOfAGameAreStampedOffOneClock()
+    // One clock for the process rather than one per writer: the views of a game this process writes
+    // are stamped where the appends are, so they line up against each other. A writer in another
+    // process counts from its own start -- what it stamps is not on this timeline, and this case
+    // does not speak for it.
+    void theTwoViewsOfAGameInOneProcessAreStampedOffOneClock()
     {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());

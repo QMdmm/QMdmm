@@ -47,9 +47,14 @@ enum class RecordDirection : uint8_t
 // part (a game's start instant and the viewing player's name).
 
 // Milliseconds since this process began recording, off one monotonic clock shared by every writer in
-// it. The views of one game are written by separate writers; an instant that each of them counted
-// from its own start would put the same event minutes apart in the files, and nothing could merge
-// them into one timeline.
+// the process. The views of one game are written by separate writers; an instant that each of them
+// counted from its own start would put the same event minutes apart in the files, and nothing could
+// line them up against each other.
+//
+// The clock belongs to the process, so an instant compares with another instant that same process
+// stamped. A client records its own view of a game alongside the server and counts from its own
+// start: the instants in its files are not on the server's timeline, and an instant read from a
+// client file does not order against an instant read from a server file.
 QMDMMNETWORKING_PRIVATE_EXPORT qint64 recordMilliseconds();
 
 class QMDMMNETWORKING_PRIVATE_EXPORT TranscriptWriterP final
