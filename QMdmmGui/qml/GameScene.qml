@@ -151,6 +151,15 @@ Item {
         return names;
     }
 
+    // Puts up to `points` of them on the row, as many as the item still has to give, and answers
+    // with how many were placed.
+    function placeUpgradePoints(items, row, points) {
+        const placed = Math.min(points, upgradeOptions[row].remaining);
+        for (let n = 0; n < placed; ++n)
+            items.push(upgradeOptions[row].item);
+        return placed;
+    }
+
     // How the punish HP is rounded, spelled out -- the wire carries only the
     // enum's integer value.
     function punishStrategyName(strategy) {
@@ -278,14 +287,15 @@ Item {
         }
     }
 
-    // One step up or down a row, stopping at the points no other row holds: one row may hold all of
-    // them, and the rows between them hold no more than the request asked for.
+    // One step up or down a row, stopping at the points no other row holds and at what the item
+    // itself still has to give: the core turns down a list that names an item more often than it can
+    // be raised, and then spends the points for the player (see Logic::upgradeReply).
     function stepUpgrade(row, step) {
         if (row < 0 || row >= upgradeCounts.length)
             return;
         const room = upgradeNeed - (upgradePointsSpent() - upgradeCounts[row]);
         const next = upgradeCounts.slice();
-        next[row] = Math.max(0, Math.min(room, next[row] + step));
+        next[row] = Math.max(0, Math.min(room, upgradeOptions[row].remaining, next[row] + step));
         upgradeCounts = next;
         upgradeRemaining = upgradeNeed - upgradePointsSpent();
     }
@@ -301,6 +311,23 @@ Item {
 
     function throwSentText() {
         return qsTr("Sent: %1 \u2713").arg(rpsName(throwSent));
+    }
+
+    // What the Default button sends: the points on the maximum HP first -- the button says so, and
+    // `preferred` names that item off the core's numbering -- as far as it still goes, and then
+    // wherever the offer has room, in the order the rows are in. An item the player cannot raise is
+    // not on the offer, so a point meant for it would come back as a list the core turns down and
+    // then spends itself, knife first: the button pays out within the offer instead.
+    function upgradeDefaultItems() {
+        const items = [];
+        let pointLeft = upgradeNeed;
+        for (let i = 0; i < upgradeOptions.length && pointLeft > 0; ++i) {
+            if (upgradeOptions[i].preferred)
+                pointLeft -= placeUpgradePoints(items, i, pointLeft);
+        }
+        for (let i = 0; i < upgradeOptions.length && pointLeft > 0; ++i)
+            pointLeft -= placeUpgradePoints(items, i, pointLeft);
+        return items;
     }
 
     function upgradeItemName(item) {
@@ -1014,12 +1041,9 @@ Item {
                         width: 200
 
                         onClicked: {
-                            // Every point on the maximum HP, as one list: the same reply the rows
-                            // above build, without stepping each row into place.
-                            const items = [];
-                            for (let i = 0; i < upgradeNeed; ++i)
-                                items.push(2);
-                            game.replyUpgrade(items);
+                            // The same reply the rows above build, without stepping each row into
+                            // place: what the offer allows, on the maximum HP first.
+                            game.replyUpgrade(upgradeDefaultItems());
                             activeRequest = "";
                         }
                     }

@@ -1011,6 +1011,16 @@ TestCase {
         compare(options[0].item, 0);
         compare(options[1].item, 1);
         compare(options[2].item, 2);
+
+        // What each item still has to give is read off the same room, and the item the page's
+        // default spends on first is the maximum HP: the case holds the reading to the room's own
+        // numbers and the flag to the number the core gives that item.
+        compare(options[0].remaining, game.logicConfiguration.maximumKnifeDamage - game.logicConfiguration.initialKnifeDamage);
+        compare(options[1].remaining, game.logicConfiguration.maximumHorseDamage - game.logicConfiguration.initialHorseDamage);
+        compare(options[2].remaining, game.logicConfiguration.maximumMaxHp - game.logicConfiguration.initialMaxHp);
+        compare(options[0].preferred, false);
+        compare(options[1].preferred, false);
+        compare(options[2].preferred, true);
     }
 
     // The ask this side still owes an answer to, taken from what the negotiation has recorded so

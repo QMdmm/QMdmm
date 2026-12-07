@@ -261,6 +261,13 @@ public:
     // tst_gameclient.qml that reads the list off a room it filled through a server).
     Q_INVOKABLE bool fillRoom(QObject *bridge, int seats) const;
 
+    // How many points each upgrade item still has to give, written into the mirror room's rules:
+    // the ceiling of a track is where this side stands plus that number, and the offer a page builds
+    // is what the ceilings leave room for. A negative number leaves that track's ceiling alone, so a
+    // case moves only the track it is about. False when the bridge has no room or no player of its
+    // own in it.
+    Q_INVOKABLE bool setPointsLeftOnEachItem(QObject *bridge, int knife, int horse, int maxHp) const;
+
     // Read the action-order reply the bridge sends next: what reaches the agent, which is where a
     // choice handed over from the screen ends. Installed before the press: the bridge's reply call
     // returns nothing, so the agent's own signal is where the press can be read. False when the
@@ -409,6 +416,37 @@ bool QMdmmBridgeDriver::fillRoom(QObject *bridge, int seats) const
         player->setPlace(isThisSide ? QMdmmCore::Data::Village : seat);
     }
 
+    return true;
+}
+
+bool QMdmmBridgeDriver::setPointsLeftOnEachItem(QObject *bridge, int knife, int horse, int maxHp) const
+{
+    const auto *game = qobject_cast<const QMdmmGameClient *>(bridge);
+    if (game == nullptr)
+        return false;
+
+    auto *client = game->findChild<QMdmmNetworking::Client *>();
+    if (client == nullptr)
+        return false;
+
+    QMdmmCore::Room *room = client->room();
+    if (room == nullptr)
+        return false;
+
+    // The player's own standing, read off the room rather than off anything the case handed in: a
+    // ceiling is the number that player can reach, which is where it stands plus what is left.
+    const QMdmmCore::Player *me = room->player(game->localName());
+    if (me == nullptr)
+        return false;
+
+    QMdmmCore::LogicConfiguration configuration = room->logicConfiguration();
+    if (knife >= 0)
+        configuration.setMaximumKnifeDamage(me->knifeDamage() + knife);
+    if (horse >= 0)
+        configuration.setMaximumHorseDamage(me->horseDamage() + horse);
+    if (maxHp >= 0)
+        configuration.setMaximumMaxHp(me->maxHp() + maxHp);
+    room->setLogicConfiguration(configuration);
     return true;
 }
 
@@ -648,6 +686,7 @@ public slots:
         coreEnumValues.insert(u"punishRoundUp"_s, static_cast<int>(QMdmmCore::LogicConfiguration::RoundUp));
         coreEnumValues.insert(u"punishPlusOne"_s, static_cast<int>(QMdmmCore::LogicConfiguration::PlusOne));
         coreEnumValues.insert(u"actionMove"_s, static_cast<int>(QMdmmCore::Data::Move));
+        coreEnumValues.insert(u"upgradeMaxHp"_s, static_cast<int>(QMdmmCore::Data::UpgradeMaxHp));
         engine->rootContext()->setContextProperty(u"coreEnumValues"_s, coreEnumValues);
 
         // The names of the bridge's own state enum, read off its meta object here for the case in

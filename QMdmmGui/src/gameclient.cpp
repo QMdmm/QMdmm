@@ -958,17 +958,23 @@ QVariantList QMdmmGameClient::getUpgradeOptions() const
     if (p == nullptr)
         return ret;
 
-    auto add = [&](QMdmmCore::Data::UpgradeItem item, const QString &label) {
+    // What an item still has to give comes with it: a point placed past that is part of a list the
+    // core turns down and then spends itself (see Logic::upgradeReply), so the page has to know the
+    // bound to keep inside it. `preferred` names the item that page's Default button spends on
+    // first, read off the core's own numbering here rather than spelled out by the page.
+    auto add = [&](QMdmmCore::Data::UpgradeItem item, const QString &label, int remaining) {
         QVariantMap m;
         m.insert(u"item"_s, static_cast<int>(item));
         m.insert(u"label"_s, label);
+        m.insert(u"remaining"_s, remaining);
+        m.insert(u"preferred"_s, item == QMdmmCore::Data::UpgradeMaxHp);
         ret.append(m);
     };
     if (p->canUpgradeKnife())
-        add(QMdmmCore::Data::UpgradeKnife, tr("Upgrade knife damage"));
+        add(QMdmmCore::Data::UpgradeKnife, tr("Upgrade knife damage"), p->upgradeKnifeRemainingTimes());
     if (p->canUpgradeHorse())
-        add(QMdmmCore::Data::UpgradeHorse, tr("Upgrade horse damage"));
+        add(QMdmmCore::Data::UpgradeHorse, tr("Upgrade horse damage"), p->upgradeHorseRemainingTimes());
     if (p->canUpgradeMaxHp())
-        add(QMdmmCore::Data::UpgradeMaxHp, tr("Upgrade max HP"));
+        add(QMdmmCore::Data::UpgradeMaxHp, tr("Upgrade max HP"), p->upgradeMaxHpRemainingTimes());
     return ret;
 }

@@ -820,6 +820,128 @@ TestCase {
             compare(sent[i], scene.upgradeOptions[i].item, "entry " + i + " names the row it came from");
     }
 
+    // A row stops where its own item runs out, not only where the other rows leave room: the core
+    // turns down a list that names an item more often than it can be raised, and then spends the
+    // points itself. Asking for a point more than the other items have left is that state, and the
+    // ceilings written below are what put it there.
+    function test_aRowStopsWhereItsItemRunsOut() {
+        const win = createTemporaryObject(windowComponent, testCase);
+        verify(win !== null, "the host window should be created");
+
+        const scene = makeScene(win.contentItem);
+
+        game.connectOnline("QMdmmUnstartedServer", "Tester");
+        verify(bridgeDriver.fillRoom(game, 2), "the bridge has a room to fill");
+        verify(bridgeDriver.setPointsLeftOnEachItem(game, 1, 1, 0), "each of the other items has one point left to give");
+        verify(bridgeDriver.watchUpgradeReplies(game), "a started bridge has an agent to read the reply off");
+
+        const options = game.getUpgradeOptions();
+        compare(options.length, 2, "the offer holds the items that still have a point to give");
+        for (let i = 0; i < options.length; ++i)
+            compare(options[i].remaining, 1, "one point left on the item row " + i + " is for");
+
+        game.requestUpgrade(2);
+        verifyOnlyPageIsUp(scene, "upgrade");
+
+        const rows = findAllByObjectName(scene, "upgradeSlotNext");
+        compare(rows.length, options.length, "one row per item on offer");
+        verify(waitForRendering(rows[0]), "the row should reach the screen");
+
+        mouseClick(rows[0]);
+        compare(scene.upgradeCounts[0], 1, "the one point the item can take");
+        mouseClick(rows[0]);
+        compare(scene.upgradeCounts[0], 1, "the item ran out, so a second press adds nothing");
+
+        const confirm = findByObjectName(scene, "upgradeConfirm");
+        verify(confirm !== null, "the page should have its confirm");
+        verify(!confirm.enabled, "the point still unspent keeps the confirm off");
+
+        mouseClick(rows[1]);
+        compare(scene.upgradeCounts[1], 1, "the other item takes its one point");
+        verify(confirm.enabled, "every point placed opens the confirm");
+
+        mouseClick(confirm);
+
+        const sent = bridgeDriver.lastUpgradeReply();
+        compare(sent.length, 2, "one entry per point");
+        compare(sent[0], options[0].item, "the first point names the row it was placed on");
+        compare(sent[1], options[1].item, "and the second names the other row");
+    }
+
+    // The Default button reads the offer it has: an item the player cannot raise is not on that
+    // offer, so a list naming it is one the core turns down and then spends itself, knife first --
+    // a button that says "HP" while the server raises something else. The ceiling below is what puts
+    // the maximum HP out of reach of a player standing at its maximum, which is the state the
+    // button's own list could not see.
+    function test_theDefaultButtonSpendsOnlyWhatTheOfferHolds() {
+        const win = createTemporaryObject(windowComponent, testCase);
+        verify(win !== null, "the host window should be created");
+
+        const scene = makeScene(win.contentItem);
+
+        game.connectOnline("QMdmmUnstartedServer", "Tester");
+        verify(bridgeDriver.fillRoom(game, 2), "the bridge has a room to fill");
+        verify(bridgeDriver.setPointsLeftOnEachItem(game, -1, -1, 0), "the maximum HP stands at its ceiling, so it has nothing left to give");
+        verify(bridgeDriver.watchUpgradeReplies(game), "a started bridge has an agent to read the reply off");
+
+        const options = game.getUpgradeOptions();
+        verify(options.length > 0, "a player with room to raise something is offered it");
+        for (let i = 0; i < options.length; ++i)
+            verify(options[i].item !== coreEnumValues.upgradeMaxHp, "the maximum HP is off the offer");
+
+        game.requestUpgrade(options.length);
+        verifyOnlyPageIsUp(scene, "upgrade");
+
+        const button = findByObjectName(scene, "upgradeDefault");
+        verify(button !== null, "the page should have its default");
+        verify(waitForRendering(button), "the default should reach the screen");
+        mouseClick(button);
+
+        // One entry per point asked for, and nothing on the list the offer does not hold.
+        const sent = bridgeDriver.lastUpgradeReply();
+        compare(sent.length, options.length, "one entry per point the request asked for");
+        for (let i = 0; i < sent.length; ++i)
+            verify(sent[i] !== coreEnumValues.upgradeMaxHp, "the maximum HP is not named at all");
+
+        let placed = 0;
+        for (let i = 0; i < options.length; ++i) {
+            let named = 0;
+            for (let j = 0; j < sent.length; ++j) {
+                if (sent[j] === options[i].item)
+                    ++named;
+            }
+            verify(named <= options[i].remaining, "no item is named more often than it can be raised");
+            placed += named;
+        }
+        compare(placed, sent.length, "every entry names an item the offer holds");
+    }
+
+    // The other half of the same button: what it spends on first. A fresh room offers the maximum
+    // HP, so the one point a round pays goes there. Kept apart from the case above, so that a button
+    // which only ever follows the offer's order fails in exactly one of them.
+    function test_theDefaultButtonSpendsOnTheMaximumHpFirst() {
+        const win = createTemporaryObject(windowComponent, testCase);
+        verify(win !== null, "the host window should be created");
+
+        const scene = makeScene(win.contentItem);
+
+        game.connectOnline("QMdmmUnstartedServer", "Tester");
+        verify(bridgeDriver.fillRoom(game, 2), "the bridge has a room to fill");
+        verify(bridgeDriver.watchUpgradeReplies(game), "a started bridge has an agent to read the reply off");
+
+        game.requestUpgrade(1);
+        verifyOnlyPageIsUp(scene, "upgrade");
+
+        const button = findByObjectName(scene, "upgradeDefault");
+        verify(button !== null, "the page should have its default");
+        verify(waitForRendering(button), "the default should reach the screen");
+        mouseClick(button);
+
+        const sent = bridgeDriver.lastUpgradeReply();
+        compare(sent.length, 1, "the one point the request asked for");
+        compare(sent[0], coreEnumValues.upgradeMaxHp, "the maximum HP is where the button spends first");
+    }
+
     // Nothing on the strip pages: the page belongs to the request. A press is what a player would
     // try first, so it is what the case does -- on a page the open request did not bring up.
     function test_theStripCannotPage() {
