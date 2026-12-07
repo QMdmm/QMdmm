@@ -133,6 +133,20 @@ Read these before touching code:
        cannot be spelled out.
   - `auto foo(auto b) { return bar(b); }` template is not allowed even after C++20. use
     `template<typename T> typename decltype(bar(std::declval<T>())) foo(T b) { return bar(b); }`
+  - A file-scope string literal is written out as well, and which spelling
+    fits is decided by what the code does with the literal's width.
+    `constexpr char name[] = "...";` is the spelling for a literal whose width
+    is part of the code -- a format counted off into a length beside it -- and
+    for one handed to an API that takes the array itself, as `QByteArrayView`
+    and `QString` do: the length arrives with the array and is not looked for
+    again. `constexpr const char *name = "...";` is the spelling for a literal
+    handed to an API that takes a pointer and scans for the terminator, which
+    is what `QByteArray` does with it: an array decays on the way in, and
+    `cppcoreguidelines-pro-bounds-array-to-pointer-decay` reports that decay
+    at each use. `QMdmmNetworking/src/qmdmmtranscript_p.cpp` carries each
+    spelling where that rule puts it -- the stamp format and the file suffix
+    as arrays, the envelope keys (`direction`, `instant`, `packet`) as
+    pointers.
 - In test code (i.e. `test/`)
   - Use whatever convenient for testing: `auto` is fine there, including
     `auto *x = new ...` where the concrete type is plain to write out.
