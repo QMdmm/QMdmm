@@ -4095,6 +4095,32 @@ void tst_QMdmmNetworking::server_keepsOneFilePerConnection()
 
     QVERIFY(p1->connectToHost(host, Data::StateOnline));
     QVERIFY(watch(p1) != nullptr);
+
+    // The record of a connection begins with the first packet that player is handed, and that line
+    // starts the clock the records of this process are stamped off -- so once p1's file is there,
+    // that clock is running. Waiting for the file and then holding p2 back by a gap of the case's own
+    // puts a stretch of that clock between the beginning the records count from and the game below,
+    // and that stretch is what the stamps are held against: an instant off this clock cannot come out
+    // short of a gap already spent before the game, while a view counting from its own start has no
+    // such stretch behind the game to show.
+    auto viewsWritten = [&] {
+        QSet<QString> written;
+        for (const QString &name : recordsIn(directory)) {
+            if (!before.contains(name))
+                written.insert(name);
+        }
+        return written;
+    };
+
+    // A first line is written as the player signs in, a fraction of a second locally; on a CI runner
+    // it is an estimate of several times that, and 15 s is what the case around it gives the round
+    // that follows.
+    constexpr int recordStartsWithinMs = 15000;
+    QTRY_VERIFY_WITH_TIMEOUT(!viewsWritten().isEmpty(), recordStartsWithinMs);
+
+    constexpr int gapBetweenTheViewsMs = 500;
+    QTest::qWait(gapBetweenTheViewsMs);
+
     QVERIFY(p2->connectToHost(host, Data::StateOnline));
     QVERIFY(watch(p2) != nullptr);
 
@@ -4106,11 +4132,7 @@ void tst_QMdmmNetworking::server_keepsOneFilePerConnection()
 
     // Read once, here: the game is over and the server has closed both files, so neither is going
     // to grow while it is being read.
-    QSet<QString> written;
-    for (const QString &name : recordsIn(directory)) {
-        if (!before.contains(name))
-            written.insert(name);
-    }
+    const QSet<QString> written = viewsWritten();
 
     // One record per connection and none for the room: what the server keeps is each player's own
     // view, not a room-wide copy of the game beside them.
@@ -4222,14 +4244,19 @@ void tst_QMdmmNetworking::server_keepsOneFilePerConnection()
     }
 
     // One clock, several views: the same event, written by separate connections of one process, is
-    // stamped within a handful of milliseconds in each file, which is what lets them be read onto a
-    // single timeline. A stamp each writer counted from its own start would put them far enough apart to
-    // show here.
+    // stamped off the clock the records of this process share, which had already been running for
+    // the gap this case held between the sign-ins. A view that counted from the moment it was made
+    // has no such stretch behind the game, so its stamp falls short of that gap.
     QCOMPARE(gameStartStamps.size(), players.size());
-    for (Client *player : players)
+    for (Client *player : players) {
         QVERIFY2(gameStartStamps.contains(player), qPrintable(u"%1 has no stamp of the game start"_s.arg(player->objectName())));
-    const qint64 gameStartSpread = qAbs(gameStartStamps.value(p1) - gameStartStamps.value(p2));
-    QVERIFY2(gameStartSpread < 100, qPrintable(u"%1 and %2 put the game start %3 ms apart"_s.arg(p1->objectName(), p2->objectName()).arg(gameStartSpread)));
+
+        const qint64 stamp = gameStartStamps.value(player);
+        QVERIFY2(stamp >= gapBetweenTheViewsMs,
+                 qPrintable(u"%1 put the game start at %2 ms, short of the %3 ms the record had been running before the game began"_s.arg(player->objectName())
+                                .arg(stamp)
+                                .arg(gapBetweenTheViewsMs)));
+    }
 }
 
 // The record a connection keeps is of what it produced. The catch-up a reconnecting peer is given

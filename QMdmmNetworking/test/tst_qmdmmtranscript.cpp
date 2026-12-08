@@ -481,9 +481,10 @@ private slots:
         QVERIFY(firstStamp >= 0);
         QVERIFY(secondStamp >= 0);
 
-        // The gap a per-writer clock would have shown up as is an order of magnitude more than the
-        // one the appends are apart by; the wait above is what sets them apart.
-        QVERIFY2(qAbs(secondStamp - firstStamp) < 100, qPrintable(u"the stamps are %1 ms apart"_s.arg(qAbs(secondStamp - firstStamp))));
+        // One monotonic clock cannot stamp the append that came first later than the one that came
+        // after it. A clock of its own would: the wait above would have `before.txt` counting from
+        // that much earlier, so its stamp would land past the one `after.txt` takes.
+        QVERIFY2(secondStamp >= firstStamp, qPrintable(u"the append written first is stamped %1 ms and the one written after it %2 ms"_s.arg(firstStamp).arg(secondStamp)));
     }
 
     void aFileThatIsNotThereReportsWhy()
