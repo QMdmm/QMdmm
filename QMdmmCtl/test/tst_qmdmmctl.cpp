@@ -84,10 +84,10 @@ constexpr qsizetype heldAnswerSize = static_cast<qsizetype>(1024) * 1024;
 // could not say.
 //
 // Readings: on the machine this was written on the run ends 506 ms past the byte at worst of nine
-// runs (500 to 506, 2026-11-20). No per-case figure is published for a CI runner -- the slowest
-// cell of run 42679855189 (windows Debug) reads 10.36 s for the whole suite it belongs to -- so
-// 2500 ms is an estimate: several times the local reading, and half of the five seconds of restarted
-// clock it has to stay inside.
+// runs (500 to 506, 2026-11-20). No per-case figure is published for a CI runner -- ctest prints
+// one line per suite, and the slowest cell of run 48058348968 (windows Debug) reads 10.46 s for
+// the whole suite it belongs to, which no case in it can cost more than -- so 2500 ms is five
+// times the local reading, and half of the five seconds of restarted clock it has to stay inside.
 constexpr int giveUpAfterTheLastByteMs = 2500;
 
 // How much of an answer the program says it had taken in when it gave up, read out of the reason it
@@ -157,9 +157,10 @@ quint16 freePort()
 // do, and what it has to prevent is a case that hangs instead of failing.
 //
 // Readings: on the machine this was written on the knock arrives in well under a second. No
-// per-case figure is published for a CI runner -- the slowest cell of run 42679855189 (windows
-// Debug) reads 10.36 s for the whole suite that holds most of these cases -- so fifteen seconds is
-// an estimate, well over ten times the local reading.
+// per-case figure is published for a CI runner -- ctest prints one line per suite, and the slowest
+// cell of run 48058348968 (windows Debug) reads 10.46 s for the whole suite that holds most of
+// these cases -- so fifteen seconds sits above what any cell has given that whole suite, and well
+// over ten times the local reading.
 constexpr int theRunKnocksWithinMs = 15000;
 
 // A stand-in for the control plane: it answers one connection with the bytes a case hands it.

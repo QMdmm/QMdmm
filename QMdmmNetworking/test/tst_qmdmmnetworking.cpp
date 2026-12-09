@@ -4112,9 +4112,9 @@ void tst_QMdmmNetworking::server_keepsOneFilePerConnection()
         return written;
     };
 
-    // A first line is written as the player signs in, a fraction of a second locally; on a CI runner
-    // it is an estimate of several times that, and 15 s is what the case around it gives the round
-    // that follows.
+    // A first line is written as the player signs in, a fraction of a second locally; a runner
+    // publishes one line for the whole suite and no per-case time, so 15 s is what the case around
+    // it gives the round that follows.
     constexpr int recordStartsWithinMs = 15000;
     QTRY_VERIFY_WITH_TIMEOUT(!viewsWritten().isEmpty(), recordStartsWithinMs);
 
@@ -4125,8 +4125,10 @@ void tst_QMdmmNetworking::server_keepsOneFilePerConnection()
     QVERIFY(watch(p2) != nullptr);
 
     // The bound on the whole round, both players answering from this process's event loop. A local
-    // run deals the round in a fraction of a second; the same round on a CI runner is the estimate
-    // of several times that, and 15 s is what the cases around this one give the same wait.
+    // run deals the round in a fraction of a second, and 15 s is what the cases around this one
+    // give the same wait. No per-case time is published for a runner -- ctest prints one line per
+    // suite, and that line reads 42.91 s on windows Debug to 49.28 s on macos-latest Debug across
+    // cells of run 48058348968 -- so how much of it this round costs is not a reading to be had.
     constexpr int roundFinishesWithinMs = 15000;
     QTRY_VERIFY_WITH_TIMEOUT(over, roundFinishesWithinMs);
 
@@ -4573,8 +4575,10 @@ void tst_QMdmmNetworking::client_keepsItsOwnRecordOfTheGame()
     QVERIFY(watch(p2) != nullptr);
 
     // The bound on the whole round, both players answering from this process's event loop. A local
-    // run deals the round in a fraction of a second; the same round on a CI runner is the estimate
-    // of several times that, and 15 s is what the cases around this one give the same wait.
+    // run deals the round in a fraction of a second, and 15 s is what the cases around this one
+    // give the same wait. No per-case time is published for a runner -- ctest prints one line per
+    // suite, and that line reads 42.91 s on windows Debug to 49.28 s on macos-latest Debug across
+    // cells of run 48058348968 -- so how much of it this round costs is not a reading to be had.
     constexpr int roundFinishesWithinMs = 15000;
     QTRY_VERIFY_WITH_TIMEOUT(p1Over && p2Over, roundFinishesWithinMs);
 
@@ -4944,8 +4948,8 @@ void tst_QMdmmNetworking::client_playsARecordOnePacketAtATime()
     constexpr int pacedHp = 7;
     constexpr int intervalMs = 100;
     // The record played at 100 ms a packet is over well inside half a second on a build tree. Ten
-    // times that is the bound: no runner has read this case yet, so the number is an estimate to
-    // correct rather than a derivation.
+    // times that is the bound: a runner publishes one line for the whole suite and no per-case
+    // time, so there is no per-case reading this number could be corrected against.
     constexpr int playbackFinishesWithinMs = 4000;
 
     LogicConfiguration conf = LogicConfiguration::defaults();
@@ -5140,8 +5144,8 @@ void tst_QMdmmNetworking::logic_reachesTheVerdictTheRecordingHolds()
 
     // The bound on the whole round, both players answering from this process's event loop. A local
     // run deals the round in a fraction of a second -- this case costs the suite well under a second
-    // of its run -- and the same round on a CI runner is the estimate of several times that; 15 s is
-    // what the cases around this one give the same wait.
+    // of its run -- and no per-case time is published for a runner, so 15 s is what the cases
+    // around this one give the same wait.
     constexpr int roundFinishesWithinMs = 15000;
     QTRY_VERIFY_WITH_TIMEOUT(p1Over && p2Over, roundFinishesWithinMs);
 
@@ -5611,8 +5615,8 @@ void tst_QMdmmNetworking::server_recordsAnAbandonedGameWhereItStopped()
     // and the bound is the one the round waits in this file carry.
     constexpr int filledWithinMs = 15000;
     // The abort is one socket close on each side and the server's teardown of the room: a fraction
-    // of a second on a build tree. Ten times that is the bound. No runner has read this case yet,
-    // so the number is an estimate to correct rather than a derivation.
+    // of a second on a build tree. Ten times that is the bound: a runner publishes one line for
+    // the whole suite and no per-case time, so the multiple of the local reading is what it rests on.
     constexpr int abandonedWithinMs = 15000;
 
     // The default rules, and a game that cannot end by itself within the case: neither player is

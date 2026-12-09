@@ -22,10 +22,10 @@ TestCase {
     //
     // Five runs on a development tree reached the action ask in 103 to 410 ms, having answered one
     // to four throws, and no gap between two asks read above 105 ms. CI keeps no per-case time to
-    // quote here -- its junit report stays in the build tree -- so fifteen seconds is an estimate
-    // rather than a number a runner gave: the arm Release cell of run 43478855105 read twelve
-    // throws asked across sixty seconds, about five seconds apiece, and this is three of those. A
-    // cell that runs it out reports the silence it saw, which is the number to correct this with.
+    // quote here -- its junit report stays in the build tree -- so no runner hands this wait a
+    // reading of its own: the arm Release cell of run 43478855105 read twelve throws asked across
+    // sixty seconds, about five seconds apiece, and fifteen seconds is three of those gaps. A cell
+    // that runs it out reports the silence it saw, which is where a reading would come from.
     readonly property int firstActionSilenceMs: 15000
     property var game: null
 
@@ -767,8 +767,8 @@ TestCase {
             }
             wait(100);
         }
-        // The message carries the silence, which is what the bound above measures: the first cell
-        // to run it out hands back the number this estimate is to be corrected against.
+        // The message carries the silence, which is what the bound above measures: a cell that
+        // runs it out hands back the number right here, where the failure quotes it.
         var waited = Date.now() - askBeganAt;
         var reading = answered + " throws answered over " + waited + " ms, " + (Date.now() - lastAskAt) + " ms since the last ask";
         verify(asked.count >= 1, "the match has to ask this side to act: " + reading);
