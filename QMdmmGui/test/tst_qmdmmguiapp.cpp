@@ -210,12 +210,11 @@ constexpr int RecordStoppedForMs = 300;
 
 // How long the two records of the pace case get to play out. The one at the pace a record starts at
 // carries more packets than a short one and is over in about a second and a half on this machine;
-// a runner publishes one line for the whole suite and no per-case time, and that line reads 2.29 s
-// (ubuntu Debug) to 3.31 s (macos-26-intel MinSizeRel) across the ubuntu, Windows, macos and
-// macos-26-intel cells of run 48058348968, which is what the case sits inside. Fifteen seconds is
-// ten times the local reading and above what the whole suite has cost anywhere, and three waits of
-// that length still fit the sixty seconds the suite is given. What the case asserts is which of the
-// two finishes first, not how long either took.
+// a runner publishes one line for the whole suite and no per-case time, and that line reads 2.23 s
+// (ubuntu-latest MinSizeRel) to 3.35 s (macos-26-intel Release) in run 48058348968, which is what
+// the case sits inside. Fifteen seconds is ten times the local reading and above what the whole
+// suite has cost anywhere, and three waits of that length still fit the sixty seconds the suite is
+// given. What the case asserts is which of the two finishes first, not how long either took.
 constexpr int RecordPlaysWithinMs = 15000;
 
 } // namespace

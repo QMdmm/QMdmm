@@ -4112,9 +4112,10 @@ void tst_QMdmmNetworking::server_keepsOneFilePerConnection()
         return written;
     };
 
-    // A first line is written as the player signs in, a fraction of a second locally; a runner
-    // publishes one line for the whole suite and no per-case time, so 15 s is what the case around
-    // it gives the round that follows.
+    // A first line is written as the player signs in, a fraction of a second into a case that runs
+    // 1.24 s here in full. A runner publishes one line for the whole suite and no per-case time,
+    // so 15 s is twelve times the local reading and what the case around it gives the round that
+    // follows.
     constexpr int recordStartsWithinMs = 15000;
     QTRY_VERIFY_WITH_TIMEOUT(!viewsWritten().isEmpty(), recordStartsWithinMs);
 
@@ -4127,8 +4128,8 @@ void tst_QMdmmNetworking::server_keepsOneFilePerConnection()
     // The bound on the whole round, both players answering from this process's event loop. A local
     // run deals the round in a fraction of a second, and 15 s is what the cases around this one
     // give the same wait. No per-case time is published for a runner -- ctest prints one line per
-    // suite, and that line reads 42.91 s on windows Debug to 49.28 s on macos-latest Debug across
-    // cells of run 48058348968 -- so how much of it this round costs is not a reading to be had.
+    // suite, and that line reads 42.52 s (windows Release) to 53.93 s (macos-latest MinSizeRel) in
+    // run 48058348968 -- so how much of it this round costs is not a reading to be had.
     constexpr int roundFinishesWithinMs = 15000;
     QTRY_VERIFY_WITH_TIMEOUT(over, roundFinishesWithinMs);
 
@@ -4577,8 +4578,8 @@ void tst_QMdmmNetworking::client_keepsItsOwnRecordOfTheGame()
     // The bound on the whole round, both players answering from this process's event loop. A local
     // run deals the round in a fraction of a second, and 15 s is what the cases around this one
     // give the same wait. No per-case time is published for a runner -- ctest prints one line per
-    // suite, and that line reads 42.91 s on windows Debug to 49.28 s on macos-latest Debug across
-    // cells of run 48058348968 -- so how much of it this round costs is not a reading to be had.
+    // suite, and that line reads 42.52 s (windows Release) to 53.93 s (macos-latest MinSizeRel) in
+    // run 48058348968 -- so how much of it this round costs is not a reading to be had.
     constexpr int roundFinishesWithinMs = 15000;
     QTRY_VERIFY_WITH_TIMEOUT(p1Over && p2Over, roundFinishesWithinMs);
 
