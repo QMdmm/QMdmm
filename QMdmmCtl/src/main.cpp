@@ -11,6 +11,7 @@
 #include <QJsonParseError>
 #include <QTcpSocket>
 
+#include <array>
 #include <cstdlib>
 #include <iostream>
 
@@ -65,18 +66,27 @@ QString helpText()
 Commands:
   status                             Print the server's status snapshot, byte for byte as
                                      the control plane serves it.
+  service <action>                   Install, uninstall, start, stop, enable or disable a
+                                     server as a service of the platform's own manager. The
+                                     actions are install, uninstall, start, stop, enable and
+                                     disable: install is the one that takes the parameters
+                                     below, and the rest read them back from the description
+                                     it writes.
 
 Options:
   -p, --control-port <port>          The port the server's control plane listens on, i.e. the
-                                     value that server was given with --control-port.
+                                     value that server was given with --control-port. Taken by
+                                     status and by service install; the other actions read it
+                                     back from the description.
   -h, --help                         Print this table and exit.
   -v, --version                      Print the version and exit.
 
 The control plane is off on a server that was not given a port for it, so there is no default
 to fall back to: status always needs --control-port.
 
-Starting, stopping and enabling a server through the platform's own service manager is not
-implemented yet; this program only asks.
+A service action is read and checked and then refused: this build writes no description for a
+service manager to start the program from, so nothing is installed, started or enabled through
+one yet.
 )"_s;
 }
 
@@ -95,6 +105,95 @@ implemented yet; this program only asks.
 [[noreturn]] void reject(const QString &message)
 {
     giveUp(message, exitRejectedRun);
+}
+
+// The actions `service` has, and which of them carries the parameters.
+//
+// `install` is the one: what it is given is what the description is written from, and from then on
+// the port lives in that file rather than on a command line. The rest are told nothing -- a `start`
+// that could also be given a port would leave the same thing in two places, and it is the one in the
+// file that the manager starts the program with -- so each of them turns down a `--control-port` of
+// its own.
+//
+// A table rather than a chain of comparisons: the actions a run may name are then one list, read by
+// the lookup below rather than repeated beside it.
+struct ServiceAction
+{
+    const char *name;
+    bool takesTheParameters;
+};
+
+// clang-format off
+constexpr std::array serviceActions {
+    ServiceAction {.name = "install", .takesTheParameters = true},
+    ServiceAction {.name = "uninstall", .takesTheParameters = false},
+    ServiceAction {.name = "start", .takesTheParameters = false},
+    ServiceAction {.name = "stop", .takesTheParameters = false},
+    ServiceAction {.name = "enable", .takesTheParameters = false},
+    ServiceAction {.name = "disable", .takesTheParameters = false},
+};
+// clang-format on
+
+// The action of that name, or nothing if the run named something else.
+const ServiceAction *serviceActionNamed(const QString &name)
+{
+    for (const ServiceAction &action : serviceActions) {
+        if (name == QLatin1String(action.name))
+            return &action;
+    }
+    return nullptr;
+}
+
+// The form a service description takes on the platform this was built for.
+//
+// Named rather than counted or guessed: what is missing is a different file on each platform, and a
+// reader who is told which one to look for can tell whether it is still missing.
+constexpr const char *descriptionThisPlatformTakes()
+{
+#ifdef Q_OS_LINUX
+    return "a systemd user unit";
+#elif defined(Q_OS_MACOS)
+    return "a LaunchAgent plist";
+#elif defined(Q_OS_WIN)
+    return "a WinSW configuration";
+#else
+    return "a description in that platform's own form";
+#endif
+}
+
+// Where an action ends for now, and why it ends by refusing rather than by reporting success.
+//
+// The service half of this program is a description file that says how the platform's own manager is
+// to start the program, and the one call that hands it over. Neither is in the tree -- each
+// platform's description belongs to the piece of work that owns that platform, and none of them is
+// here -- and this program forks nothing, watches nothing and retries nothing of its own, so an
+// action that has been read and checked has nowhere to go.
+//
+// It therefore ends here, with the reason on stderr and nothing on stdout: a run that printed
+// nothing and exited 0 would be a caller believing a service had been installed, started or
+// stopped. The description is named in the reason, because which one is missing is what a reader
+// has to know to tell whether it is still missing.
+//
+// `uninstall` with nothing installed ends the same way, and that is not a shortcut: with no
+// description to look for, this build cannot tell a service that was never installed from one it
+// cannot see, so it says what is missing rather than reporting that something was taken away.
+[[noreturn]] void stopWhereThePlatformHalfWouldBegin(const QString &what)
+{
+    reject(
+        u"service %1: this build writes no service description -- %2 is the form this platform takes -- so nothing was changed and no service manager was asked to do anything."_s
+            .arg(what, QString::fromLatin1(descriptionThisPlatformTakes())));
+}
+
+// The port a run was given, or the refusal a value that is not one gets. `status` and `service
+// install` turn down the same values, so the reading is one reading.
+quint16 readControlPort(const QString &text)
+{
+    bool portIsANumber = false;
+    const uint port = text.toUInt(&portIsANumber);
+    if (!portIsANumber || port == 0 || port > 65535)
+        reject(u"--control-port takes a port number, not '%1'."_s.arg(text));
+
+    return static_cast<quint16>(port);
 }
 
 // Whether what came back is the snapshot the control plane serves.
@@ -246,7 +345,7 @@ int main(int argc, char *argv[])
     parser.addOption(QCommandLineOption(QStringList {u"h"_s, u"help"_s}));
     parser.addVersionOption();
     parser.addOption(QCommandLineOption(QStringList {u"p"_s, u"control-port"_s}, {}, u"port"_s));
-    parser.addPositionalArgument(u"command"_s, u"the command to run; only 'status' exists"_s);
+    parser.addPositionalArgument(u"command"_s, u"the command to run and, for service, the action it takes"_s);
 
     parser.process(a);
 
@@ -258,27 +357,51 @@ int main(int argc, char *argv[])
     const QStringList commands = parser.positionalArguments();
     if (commands.isEmpty())
         reject(u"No command given. Run with --help for the list."_s);
-    if (commands.size() > 1)
-        reject(u"One command at a time; got: %1. Run with --help for the list."_s.arg(commands.join(u", "_s)));
 
     const QString &command = commands.first();
-    if (command != u"status"_s)
+    const QStringList arguments = commands.mid(1);
+
+    if (command == u"status"_s) {
+        if (!arguments.isEmpty())
+            reject(u"status takes no argument of its own; got: %1. Run with --help for the list."_s.arg(arguments.join(u", "_s)));
+
+        const QString portText = parser.value(u"control-port"_s);
+        if (portText.isEmpty())
+            reject(u"status needs --control-port: a server without one has no control plane to ask."_s);
+
+        QString failure;
+        const QByteArray snapshot = fetchSnapshot(readControlPort(portText), &failure);
+        if (!failure.isEmpty())
+            giveUp(failure, exitNoAnswer);
+
+        writeSnapshot(snapshot);
+        return 0;
+    }
+
+    if (command != u"service"_s)
         reject(u"Unknown command: %1. Run with --help for the list."_s.arg(command));
 
+    if (arguments.isEmpty())
+        reject(u"service needs an action: install, uninstall, start, stop, enable or disable. Run with --help for the list."_s);
+    if (arguments.size() > 1)
+        reject(u"One service action at a time; got: %1. Run with --help for the list."_s.arg(arguments.join(u", "_s)));
+
+    const QString &actionName = arguments.first();
+    const ServiceAction *action = serviceActionNamed(actionName);
+    if (action == nullptr)
+        reject(u"Unknown service action: %1. Run with --help for the list."_s.arg(actionName));
+
     const QString portText = parser.value(u"control-port"_s);
+
+    if (!action->takesTheParameters) {
+        if (!portText.isEmpty())
+            reject(u"service %1 takes no --control-port: the port a service runs with is the one in its description, which install wrote."_s.arg(actionName));
+
+        stopWhereThePlatformHalfWouldBegin(u"%1, which would be carried out through that description"_s.arg(actionName));
+    }
+
     if (portText.isEmpty())
-        reject(u"status needs --control-port: a server without one has no control plane to ask."_s);
+        reject(u"service install needs --control-port: it is what the description is written from, and it is how status reaches the server afterwards."_s);
 
-    bool portIsANumber = false;
-    const uint port = portText.toUInt(&portIsANumber);
-    if (!portIsANumber || port == 0 || port > 65535)
-        reject(u"--control-port takes a port number, not '%1'."_s.arg(portText));
-
-    QString failure;
-    const QByteArray snapshot = fetchSnapshot(static_cast<quint16>(port), &failure);
-    if (!failure.isEmpty())
-        giveUp(failure, exitNoAnswer);
-
-    writeSnapshot(snapshot);
-    return 0;
+    stopWhereThePlatformHalfWouldBegin(u"%1 --control-port %2, whose parameters that description would hold"_s.arg(actionName).arg(static_cast<int>(readControlPort(portText))));
 }

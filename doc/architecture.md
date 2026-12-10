@@ -129,5 +129,8 @@ socket, and replays the round events the client missed so its mirror converges
   placeholder and refuses to start.
 - **`QMdmmCtl`** — the operator tool. It asks a running `QMdmmServer` for the
   snapshot its control plane serves and prints it unchanged, so what an
-  operator sees is the server's own reading rather than a second one. It starts
-  nothing, keeps no state and takes no part in a game.
+  operator sees is the server's own reading rather than a second one. Its
+  `service` command names the actions that would hand a server to the platform's
+  own service manager and refuses each of them: the description a manager is
+  told how to start the program from is written per platform, and none is in the
+  tree. It starts nothing, keeps no state and takes no part in a game.

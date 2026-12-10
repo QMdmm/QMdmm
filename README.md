@@ -55,7 +55,7 @@ config-gated (`enableLetMove`).
 | `QMdmmServer` | Standalone server program | Runs; full CLI configuration |
 | `QMdmmGui` | Graphical client (QML) | Playable: a local game (a spawned `QMdmmServer` process + `QMdmmBot` processes) or an online one; a recorded match can be opened and watched |
 | `QMdmmBot` | Scripted client that plays automatically via a bot strategy | Runs; `knifePreferred` / `horsePreferred` implemented, `rl` not implemented (exits at startup) |
-| `QMdmmCtl` | Operator tool (asks a running server for its status) | Runs; `status` implemented, service management not implemented |
+| `QMdmmCtl` | Operator tool (asks a running server for its status) | Runs; `status` implemented; the `service` actions are read and refused, no platform description yet |
 
 In other words: the GUI plays full games now. A local game starts a `QMdmmServer`
 process of its own and joins it over a local socket, and fills the other seats by

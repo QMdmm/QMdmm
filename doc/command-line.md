@@ -50,8 +50,12 @@ therefore covers both, and that line is what tells them apart.
 ## QMdmmCtl
 
 `QMdmmCtl` is the operator tool. It asks a running server a question and prints
-the answer, and it does nothing else: it starts nothing, keeps no state, writes
+the answer, and it names the actions that would hand that server to the
+platform's own service manager. It starts nothing itself, keeps no state, writes
 no log and takes no part in a game.
+
+- `-h`, `--help` -- print the usage table and exit with status 0.
+- `-v`, `--version` -- print the project version and exit with status 0.
 
 ### status
 
@@ -60,8 +64,6 @@ no log and takes no part in a game.
 - `-p`, `--control-port <port>` -- the port that server was given with
   `--control-port`. Required: a server without one has no control plane to ask,
   so there is no default to fall back to.
-- `-h`, `--help` -- print the usage table and exit with status 0.
-- `-v`, `--version` -- print the project version and exit with status 0.
 
 The snapshot is written out exactly as it arrived, down to the absence of a
 trailing newline, so it can be compared with the same answer read any other way:
@@ -92,14 +94,43 @@ the same way. The reason says how many bytes had arrived when the program
 stopped reading, and does not claim either way that the answer had ended --
 stopping at the bound is what happens instead of waiting to find out.
 
-A command line that is refused -- no command, more than one, an unknown one,
-`status` without `--control-port`, or a value that is not a port -- is reported
-on stderr with status 3, the status the other programs use for a configuration
-they will not run with. An option the program does not know is refused by Qt's
-own option parser with status 1, as it is there.
+### service
 
-Starting, stopping and enabling a server through the platform's own service
-manager is not implemented yet; asking is all this program does.
+`service <action>` names what is to be done about a server as a service of the
+platform's own manager: `install`, `uninstall`, `start`, `stop`, `enable` and
+`disable`, one action per run.
+
+- `install` -- the one action that takes the parameters. `--control-port` is
+  required here: it is what the description is written from, and the description
+  is how the manager starts the program afterwards.
+- `uninstall`, `start`, `stop`, `enable`, `disable` -- each turns down a
+  `--control-port` of its own. The port a service runs with is the one in its
+  description, so a second one on the command line would leave the same thing in
+  two places, and the file is the one the manager reads.
+
+The description is a file of the platform's own kind -- a systemd user unit, a
+LaunchAgent plist, a WinSW configuration -- and each of them is written by the
+piece of work that owns that platform rather than by this program on its own
+behalf. None of them is in the tree yet, so every action is read and checked and
+then refused: the reason on stderr names the form this platform takes, nothing
+goes to stdout, and the run exits with status 3. A run that exited 0 would be
+one whose caller believes a service had been installed or stopped, which is why
+the refusal is not silent.
+
+Nothing here forks, watches or retries anything of its own: the manager is what
+starts, stops and enables the program, and this program's part is to hand it a
+description and ask. `uninstall` ends the same way as the rest while there is no
+description to look for -- with none, a service that was never installed and one
+this build cannot see read the same, and the reason says what is missing rather
+than reporting that something was taken away.
+
+A command line that is refused -- no command, a command it does not know, a
+`status` with an argument of its own, a `service` with no action or with an
+unknown one, `status` or `service install` without `--control-port`, a
+`--control-port` given to an action that takes none, or a value that is not a
+port -- is reported on stderr with status 3, the status the other programs use
+for a configuration they will not run with. An option the program does not know
+is refused by Qt's own option parser with status 1, as it is there.
 
 ## QMdmmServer
 

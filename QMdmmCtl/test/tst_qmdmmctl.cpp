@@ -346,6 +346,11 @@ class tst_QMdmmCtl : public QObject
 
 private slots:
     void help_printsTheTableAndExitsZero();
+    void helpNamesEveryServiceAction();
+    void theServiceActions_areRecognisedAndRefused_data();
+    void theServiceActions_areRecognisedAndRefused();
+    void installWithoutItsParameter_isRefused();
+    void anActionThatTakesNoParameters_refusesTheOnesItWasGiven();
     void status_printsWhatTheControlPlaneServesByteForByte();
     void status_exitsNonZeroWhenNothingAnswers();
     void answerThatNeverEnds_exitsOneWithinTheDeadline();
@@ -368,6 +373,86 @@ void tst_QMdmmCtl::help_printsTheTableAndExitsZero()
     QCOMPARE(result.exitCode, 0);
     QVERIFY(result.standardOutput.contains("Usage: QMdmmCtl6"));
     QVERIFY(result.standardOutput.contains("--control-port"));
+}
+
+// The actions `service` takes are what a caller reads off this table, so every one of them has to be
+// there -- and the list of them is read out of the program rather than written down here, because an
+// extra copy would be one more thing to keep together by hand.
+//
+// The names are asked for as words: the table's prose also says "installed" and "started", so a name
+// looked for as a fragment would be found in a sentence that never listed it.
+void tst_QMdmmCtl::helpNamesEveryServiceAction()
+{
+    QFile source(QString::fromLatin1(QMDMMCTL_SOURCE));
+    QVERIFY2(source.open(QIODevice::ReadOnly), qPrintable(source.fileName() + u": "_s + source.errorString()));
+
+    static const QRegularExpression actionEntry(u"\\{\\.name = \"([a-z]+)\", \\.takesTheParameters = (?:true|false)\\}"_s);
+
+    QStringList actions;
+    QRegularExpressionMatchIterator matches = actionEntry.globalMatch(QString::fromLocal8Bit(source.readAll()));
+    while (matches.hasNext())
+        actions.append(matches.next().captured(1));
+
+    QVERIFY2(!actions.isEmpty(), "no service action was read out of the program's source");
+
+    const RunResult result = runCtl({u"--help"_s});
+    QCOMPARE(result.exitStatus, QProcess::NormalExit);
+    QCOMPARE(result.exitCode, 0);
+
+    const QString table = QString::fromLatin1(result.standardOutput);
+    for (const QString &action : actions) {
+        const QRegularExpression asAWord(u"\\b%1\\b"_s.arg(action));
+        QVERIFY2(asAWord.match(table).hasMatch(), qPrintable(u"--help does not name the service action '%1'"_s.arg(action)));
+    }
+}
+
+// An action `service` names is read, checked and then refused, and it is refused for the reason that
+// is in the way rather than as an unknown word: the description a platform's own manager would be
+// told how to start the program from is not in the tree, so nothing is installed, started, stopped,
+// enabled or disabled.
+//
+// The status is 3 rather than 0 for that reason, and it is what tells this apart from an action that
+// was carried out: a run that printed nothing and came back a success would be a caller believing a
+// service had been installed or stopped. The row is checked for the reason rather than for the
+// status alone, because an unknown action leaves with 3 as well -- what separates the two is the
+// sentence, not the code.
+void tst_QMdmmCtl::theServiceActions_areRecognisedAndRefused_data()
+{
+    QTest::addColumn<QStringList>("arguments");
+
+    // `install` is the action that carries the parameters, so it is given one: without it the run is
+    // refused for the missing parameter instead, which is a case of its own below.
+    QTest::newRow("install") << QStringList {u"service"_s, u"install"_s, u"--control-port"_s, u"7000"_s};
+    QTest::newRow("uninstall") << QStringList {u"service"_s, u"uninstall"_s};
+    QTest::newRow("start") << QStringList {u"service"_s, u"start"_s};
+    QTest::newRow("stop") << QStringList {u"service"_s, u"stop"_s};
+    QTest::newRow("enable") << QStringList {u"service"_s, u"enable"_s};
+    QTest::newRow("disable") << QStringList {u"service"_s, u"disable"_s};
+}
+
+void tst_QMdmmCtl::theServiceActions_areRecognisedAndRefused()
+{
+    QFETCH(QStringList, arguments);
+
+    const RunResult result = runCtl(arguments);
+
+    QCOMPARE(result.exitStatus, QProcess::NormalExit);
+    QCOMPARE(result.exitCode, 3);
+    QVERIFY2(result.standardOutput.isEmpty(), qPrintable(QString::fromLocal8Bit(result.standardOutput)));
+
+    const QString reason = QString::fromLocal8Bit(result.standardError);
+    QVERIFY2(reason.contains(u"no service description"_s), qPrintable(reason));
+    QVERIFY2(!reason.contains(u"Unknown service action"_s), qPrintable(reason));
+
+    // And the action's own name is in the reason, so a run that answered about some other action
+    // would not pass here.
+    QVERIFY2(reason.contains(arguments.at(1)), qPrintable(reason));
+
+    // `install` is the one that was given a parameter, and the value it was given is carried to
+    // where the description would be written from -- the reason names it, which is where a caller can
+    // see that the parameter was read at all.
+    if (arguments.at(1) == u"install"_s)
+        QVERIFY2(reason.contains(u"--control-port 7000"_s), qPrintable(reason));
 }
 
 // The whole point of the tool: what it prints is the snapshot, unaltered.
@@ -653,6 +738,13 @@ void tst_QMdmmCtl::rejectedCommandLines_exitThree_data()
     QTest::newRow("portIsNotANumber") << QStringList {u"status"_s, u"--control-port"_s, u"not-a-port"_s};
     QTest::newRow("portIsZero") << QStringList {u"status"_s, u"--control-port"_s, u"0"_s};
     QTest::newRow("portIsAboveTheRange") << QStringList {u"status"_s, u"--control-port"_s, u"65536"_s};
+
+    // The service actions: one has to be named, it has to be one the program knows, the parameters
+    // belong to `install` alone, and `install` is not much without the one it writes down.
+    QTest::newRow("serviceWithoutAnAction") << QStringList {u"service"_s};
+    QTest::newRow("twoServiceActions") << QStringList {u"service"_s, u"start"_s, u"stop"_s};
+    QTest::newRow("unknownServiceAction") << QStringList {u"service"_s, u"frobnicate"_s};
+    QTest::newRow("uninstallWithNothingInstalled") << QStringList {u"service"_s, u"uninstall"_s};
 }
 
 void tst_QMdmmCtl::rejectedCommandLines_exitThree()
@@ -665,6 +757,40 @@ void tst_QMdmmCtl::rejectedCommandLines_exitThree()
     QCOMPARE(result.exitCode, 3);
     QVERIFY2(result.standardOutput.isEmpty(), qPrintable(QString::fromLocal8Bit(result.standardOutput)));
     QVERIFY2(!result.standardError.isEmpty(), "a rejected run said nothing about why");
+}
+
+// `install` is the action that writes the description, and the port is the one parameter it writes
+// into it: a run that was given none would have nothing to put there, and the description it went on
+// to write would name a port the caller never chose.
+void tst_QMdmmCtl::installWithoutItsParameter_isRefused()
+{
+    const RunResult result = runCtl({u"service"_s, u"install"_s});
+
+    QCOMPARE(result.exitStatus, QProcess::NormalExit);
+    QCOMPARE(result.exitCode, 3);
+    QVERIFY2(result.standardOutput.isEmpty(), qPrintable(QString::fromLocal8Bit(result.standardOutput)));
+
+    const QString reason = QString::fromLocal8Bit(result.standardError);
+    QVERIFY2(reason.contains(u"needs --control-port"_s), qPrintable(reason));
+}
+
+// The parameters belong to `install` alone. An action that took a `--control-port` of its own would
+// leave the port in two places -- the command line and the description -- and the description is the
+// one a manager starts the program from, so the command line's would be the copy nothing reads.
+//
+// The reason is what this case is about rather than the exit status: a refusal leaves with 3
+// whatever it is about, so the status alone would pass on a run that refused the action for some
+// other reason entirely.
+void tst_QMdmmCtl::anActionThatTakesNoParameters_refusesTheOnesItWasGiven()
+{
+    const RunResult result = runCtl({u"service"_s, u"start"_s, u"--control-port"_s, u"7000"_s});
+
+    QCOMPARE(result.exitStatus, QProcess::NormalExit);
+    QCOMPARE(result.exitCode, 3);
+    QVERIFY2(result.standardOutput.isEmpty(), qPrintable(QString::fromLocal8Bit(result.standardOutput)));
+
+    const QString reason = QString::fromLocal8Bit(result.standardError);
+    QVERIFY2(reason.contains(u"takes no --control-port"_s), qPrintable(reason));
 }
 
 // The list of endings, held together from all three sides at once.
