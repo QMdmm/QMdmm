@@ -29,6 +29,18 @@ TestCase {
     readonly property int firstActionSilenceMs: 15000
     property var game: null
 
+    // How many matches one reply may take before this case calls its premise failed, rather than
+    // the answer it got wrong. A match that has asked the throws throwAsksToWaitForAnOrder gives
+    // it without offering a single order cannot offer one afterwards: the contest needs three
+    // live seats, and once one dies the throw among the two that are left always leaves one
+    // winner. Nothing about that match improves by waiting, so what repairs it is another match,
+    // where the room is full again -- and this case has to tell that from an order that went
+    // unanswered, which is a real failure. That many matches is the estimate: enough that one
+    // spoiled match does not decide the case, small enough that a case whose matches are spoiled
+    // still ends rather than hangs. A cell that restarts reports how many matches it took, which
+    // is where a reading would come from -- CI keeps none of its own.
+    readonly property int matchesToWaitForAnOrder: 3
+
     // What one match is given to offer this side an order, in the match's own unit: how many
     // times it asked for a throw. A round is contested in about a third of the cases (see the
     // orders case below), so the first contest is a couple of rounds away -- six runs on a
@@ -633,8 +645,9 @@ TestCase {
         // two that are left always leaves one winner, so the match may never offer a second
         // contest. Run 41490034141 (ubuntu-26.04-arm, MinSizeRel) read forty throws asked and one
         // order offered for exactly that reason. Each reply therefore gets a match of its own,
-        // where all three seats are alive again: the first names an order, the second gives the
-        // whole negotiation up.
+        // with another behind it if the first loses a seat before the contest is offered (see
+        // matchesToWaitForAnOrder) -- each of them starting with the room full: the first names an
+        // order, the second gives the whole negotiation up.
         //
         // The negotiation can ask more than once, too: an order two players name is settled by a
         // throw of its own, and a throw that comes out level asks both of them again. Every ask is
@@ -664,69 +677,90 @@ TestCase {
             var giveItUp = match === 1;
             var replyName = giveItUp ? "the give-up" : "a named order";
 
-            game.playerCount = 3;
-            game.startLocalGame("Tester");
-            tryCompare(game, "gameState", "playing", 15000);
-
-            var throwsBefore = throwAsked.count;
-            var offersBefore = orderAsked.count;
-            var answeredOffers = 0;
-            var taken = false;
-            var settleFrom = 0;
+            // One reply may take more than one match: a match whose seats do not stay alive never
+            // offers a contest at all, which leaves the question this case asks unanswered rather
+            // than answered wrongly. See matchesToWaitForAnOrder for what repairs that.
             var settled = false;
-            var startedAt = Date.now();
-            var lastAskAt = startedAt;
-            var asksSeen = throwAsked.count + actionAsked.count + orderAsked.count;
-            while (!settled) {
-                if (throwAsked.count - throwsBefore >= throwAsksToWaitForAnOrder)
-                    break;
-                if (Date.now() - lastAskAt >= watchdogDeadlineMs)
-                    break;
-                if (game.gameState !== "playing")
-                    break;
-                // Anything the match asks of this side is the match going on, and it is what the
-                // bound above gives it time to do: a round costs a runner seconds, so a bound on
-                // how long the case has run is not the same as a bound on silence.
-                var asks = throwAsked.count + actionAsked.count + orderAsked.count;
-                if (asks > asksSeen) {
-                    asksSeen = asks;
-                    lastAskAt = Date.now();
-                }
-                if (throwAsked.count > answeredThrows) {
-                    answeredThrows = throwAsked.count;
-                    game.replyRps(0);
-                }
-                if (actionAsked.count > answeredActions) {
-                    answeredActions = actionAsked.count;
-                    game.replyAction(0, "", -1);
-                }
-                if (orderAsked.count > offersBefore + answeredOffers) {
-                    var offer = theOrderStillOwedAnAnswer(orderAsked, offersBefore, answeredOffers);
-                    if (!taken) {
-                        taken = true;
-                        verify(offer[0].length >= 1, "there has to be an order to pick from: " + JSON.stringify(offer));
-                        verify(offer[1] >= 1, "the range the orders come from has to be told: " + JSON.stringify(offer));
-                        verify(offer[2] >= 1, "at least one selection is asked of this player: " + JSON.stringify(offer));
+            var played = 0;
+            var reading = "";
+            while (!settled && played < matchesToWaitForAnOrder) {
+                ++played;
+                game.playerCount = 3;
+                game.startLocalGame("Tester");
+                tryCompare(game, "gameState", "playing", 15000);
 
-                        settleFrom = resolved.count;
+                var throwsBefore = throwAsked.count;
+                var offersBefore = orderAsked.count;
+                var answeredOffers = 0;
+                var taken = false;
+                var settleFrom = 0;
+                var wentSilent = false;
+                var startedAt = Date.now();
+                var lastAskAt = startedAt;
+                var asksSeen = throwAsked.count + actionAsked.count + orderAsked.count;
+                while (!settled) {
+                    if (throwAsked.count - throwsBefore >= throwAsksToWaitForAnOrder)
+                        break;
+                    if (Date.now() - lastAskAt >= watchdogDeadlineMs) {
+                        wentSilent = true;
+                        break;
                     }
-                    ++answeredOffers;
-                    if (giveItUp)
-                        game.yieldActionOrder(offer[2]);
-                    else
-                        game.replyActionOrder([offer[0][0]]);
+                    if (game.gameState !== "playing")
+                        break;
+                    // Anything the match asks of this side is the match going on, and it is what
+                    // the bound above gives it time to do: a round costs a runner seconds, so a
+                    // bound on how long the case has run is not the same as a bound on silence.
+                    var asks = throwAsked.count + actionAsked.count + orderAsked.count;
+                    if (asks > asksSeen) {
+                        asksSeen = asks;
+                        lastAskAt = Date.now();
+                    }
+                    if (throwAsked.count > answeredThrows) {
+                        answeredThrows = throwAsked.count;
+                        game.replyRps(0);
+                    }
+                    if (actionAsked.count > answeredActions) {
+                        answeredActions = actionAsked.count;
+                        game.replyAction(0, "", -1);
+                    }
+                    if (orderAsked.count > offersBefore + answeredOffers) {
+                        var offer = theOrderStillOwedAnAnswer(orderAsked, offersBefore, answeredOffers);
+                        if (!taken) {
+                            taken = true;
+                            verify(offer[0].length >= 1, "there has to be an order to pick from: " + JSON.stringify(offer));
+                            verify(offer[1] >= 1, "the range the orders come from has to be told: " + JSON.stringify(offer));
+                            verify(offer[2] >= 1, "at least one selection is asked of this player: " + JSON.stringify(offer));
+
+                            settleFrom = resolved.count;
+                        }
+                        ++answeredOffers;
+                        if (giveItUp)
+                            game.yieldActionOrder(offer[2]);
+                        else
+                            game.replyActionOrder([offer[0][0]]);
+                    }
+                    if (taken && resolved.count > settleFrom)
+                        settled = true;
+                    wait(100);
                 }
-                if (taken && resolved.count > settleFrom)
-                    settled = true;
-                wait(100);
+                // The counts go into the message: a run that runs out of asks, out of the deadline
+                // or out of match has a different repair, and only these numbers tell them apart.
+                // The silence is counted too, the deadline above being a bound on it.
+                var waited = Date.now() - startedAt;
+                var offersThisMatch = orderAsked.count - offersBefore;
+                reading = replyName + " over " + waited + " ms, " + (throwAsked.count - throwsBefore) + " throws asked, " + offersThisMatch + " orders offered (" + answeredOffers
+                        + " answered), " + (Date.now() - lastAskAt) + " ms since the last ask";
+                game.disconnectAll();
+                // A match that never offered an order did not put the question this case asks, so
+                // what it leaves behind is a premise that did not hold rather than an answer to
+                // judge: the room did not stay full, and another match starts with every seat
+                // alive again. Silence is not that -- a match that stopped asking is about the
+                // program, and another match does not repair it.
+                if (settled || wentSilent || offersThisMatch > 0)
+                    break;
             }
-            // The counts go into the message: a run that runs out of asks, out of the deadline or
-            // out of match has a different repair, and only these numbers tell them apart. The
-            // silence is counted too, the deadline above being a bound on it.
-            var waited = Date.now() - startedAt;
-            var reading = replyName + " over " + waited + " ms, " + (throwAsked.count - throwsBefore) + " throws asked, " + (orderAsked.count - offersBefore) + " orders offered ("
-                    + answeredOffers + " answered), " + (Date.now() - lastAskAt) + " ms since the last ask";
-            verify(settled, reading + " has to leave the orders confirmed");
+            var restarted = played > 1 ? " (" + played + " matches were played, none of them offering an order)" : "";
+            verify(settled, reading + " has to leave the orders confirmed" + restarted);
             game.disconnectAll();
         }
     }
