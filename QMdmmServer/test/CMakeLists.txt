@@ -113,6 +113,7 @@ endif()
 # naming any -o suppresses it, and the runners whose logs do carry the plain one should keep it.
 add_test(NAME "QMdmmServer - server cli - Qt6" COMMAND tst_qmdmmserver6 "-o" "-,txt" "-o" "tst_QMdmmServerCli${Qt6_VERSION_MAJOR}.xml,junitxml")
 
-# See the note in QMdmmCore/test/CMakeLists.txt for how the bound is chosen. The slowest
-# reading this case has across the CI cells is 5.43 s, and six times that is below the floor.
-set_tests_properties("QMdmmServer - server cli - Qt6" PROPERTIES TIMEOUT 60)
+# See the note in QMdmmCore/test/CMakeLists.txt for how the bound is chosen. Across the cells
+# of run 48058348968 this case reads 6.20 s (ubuntu-latest MinSizeRel) to 12.90 s
+# (windows-latest Debug), and six times the slowest is 77.4 s, which rounds up to 120 s.
+set_tests_properties("QMdmmServer - server cli - Qt6" PROPERTIES TIMEOUT 120)

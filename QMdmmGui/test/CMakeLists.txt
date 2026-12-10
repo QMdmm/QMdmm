@@ -122,9 +122,11 @@ target_compile_definitions(tst_qmdmmguiapp6 PRIVATE
 add_test(NAME "QMdmmGui - application - Qt6" COMMAND tst_qmdmmguiapp6 "-o" "-,txt" "-o" "tst_QMdmmGuiApp${Qt6_VERSION_MAJOR}.xml,junitxml")
 
 # See the note in QMdmmCore/test/CMakeLists.txt for how the bound is chosen. The smoke test
-# drives whole games and reads up to 56.78 s, so six times that rounds up to 360 s; the
-# application case only reaches main() and reads up to 0.40 s, which takes the floor.
-set_tests_properties("QMdmmGui - gui smoke - Qt6" PROPERTIES TIMEOUT 360)
+# drives whole games: across the cells of run 48058348968 it reads 48.81 s (ubuntu-latest
+# MinSizeRel) to 308.53 s (windows-latest Debug), so six times the slowest rounds up to
+# 1860 s; the application case only reaches main() and reads up to 0.40 s, which takes the
+# floor.
+set_tests_properties("QMdmmGui - gui smoke - Qt6" PROPERTIES TIMEOUT 1860)
 set_tests_properties("QMdmmGui - application - Qt6" PROPERTIES TIMEOUT 60)
 
 # To prevent initializing a real display in headless CI run, recognize the CI
