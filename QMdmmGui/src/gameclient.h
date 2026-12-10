@@ -130,11 +130,14 @@ public:
     // openRecord for what starts one, and QMdmmNetworking::Client::beginReplay for the pace it runs
     // on). None of them does anything while no record is open.
     //
-    // The interval between packets is not something a record holds -- it is a game's packets and
-    // nothing about when they were played -- so it is this side's to choose: setRecordSpeed divides
-    // the pace a record starts at, and a paused record is one that is handed nothing rather than one
-    // that is handed slowly. A record that has played out is still open, since the window goes on
-    // showing it: an entry asked for then has nothing left to hand over, rather than being gone.
+    // The interval between packets is the record's own when it was written with one: a line carries
+    // the instant its packet went over the wire, and the distance between two of them is the wait
+    // before the second (see QMdmmNetworking::Client::nextReplayInterval). A record written before
+    // that carries none, and the pace is then this side's to choose: setRecordSpeed divides it. On
+    // either kind of record the speed divides, and a paused record is one that is handed nothing
+    // rather than one that is handed slowly. A record that has played out is still open, since the
+    // window goes on showing it: an entry asked for then has nothing left to hand over, rather than
+    // being gone.
     Q_INVOKABLE void pauseRecord();
     Q_INVOKABLE void resumeRecord();
     Q_INVOKABLE bool stepRecord();

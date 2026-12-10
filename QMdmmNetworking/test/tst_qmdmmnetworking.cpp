@@ -445,6 +445,7 @@ private slots:
     void client_keepsItsOwnRecordOfTheGame();
     void client_rebuildsTheGameFromTheNotifiesItRecorded();
     void client_playsARecordOnePacketAtATime();
+    void client_playsARecordAtThePaceItWasWritten();
     void logic_reachesTheVerdictTheRecordingHolds();
     void viewOfRecord_readsTheViewOutOfTheName();
     void client_tellsARecordThatStopsEarlyFromOneThatEnds();
@@ -5032,6 +5033,144 @@ void tst_QMdmmNetworking::client_playsARecordOnePacketAtATime()
     const qsizetype held = stopped.room()->playerNames().size();
     QTest::qWait(4 * intervalMs);
     QCOMPARE(stopped.room()->playerNames().size(), held);
+}
+
+// A record written with the instant of each packet is played at the distances between them rather
+// than at a beat the caller picked (see Client::nextReplayInterval), and a packet stamped in the same
+// millisecond as the one before it waits for nothing -- which is a wait of no time, not a replay that
+// stopped. A speed divides those distances, which is what a viewer asking for a faster playback is
+// asking for.
+//
+// The stamps begin well above zero because a real record does: its first line is stamped with however
+// long the program had been up. A wait read off the stamp itself rather than off the distance to the
+// one before it would be an hour here rather than a beat. The pace a caller would otherwise choose is
+// set to something other than the record's own distance, so that a wait read off the pace cannot pass
+// for one read off the record.
+void tst_QMdmmNetworking::client_playsARecordAtThePaceItWasWritten()
+{
+    // A value the room does not start with, so the packet carrying the rules is visible in the room
+    // rather than equal to what it held before that packet.
+    constexpr int pacedHp = 7;
+    constexpr int fixedPaceMs = 100;
+    constexpr qint64 firstInstantMs = 3600000;
+    constexpr int distanceMs = 400;
+    constexpr int fasterSpeed = 2;
+    // The record played at the caller's pace carries a distance of its own beside a pair of lines
+    // stamped alike: on a build tree that is half a second of waiting, and a runner publishes one line
+    // for the whole suite rather than a per-case time, so ten times it is the bound this waits under
+    // rather than a reading of its own.
+    constexpr int playbackFinishesWithinMs = 5000;
+
+    LogicConfiguration conf = LogicConfiguration::defaults();
+    conf.setInitialMaxHp(pacedHp);
+
+    const QStringList joined {u"stamped-a"_s, u"stamped-b"_s};
+    QJsonObject configuration;
+    configuration.insert(u"logic"_s, QJsonObject(conf));
+    configuration.insert(u"session"_s, QJsonObject(SessionConfiguration::defaults()));
+
+    // A line as this tree writes one: the direction and the instant in front of the packet.
+    const auto stampedLine = [](const Packet &packet, qint64 instant) {
+        QJsonObject envelope;
+        envelope.insert(u"d"_s, u">"_s);
+        envelope.insert(u"t"_s, instant);
+        envelope.insert(u"p"_s, QJsonDocument::fromJson(packet.serialize()).object());
+        return QJsonDocument(envelope).toJson(QJsonDocument::Compact);
+    };
+
+    QList<QByteArray> stamped;
+    stamped << stampedLine(Packet(Protocol::NotifyConfiguration, configuration), firstInstantMs);
+    // The first seat joined in the same millisecond as the rules were handed over: a game sends two
+    // packets inside one millisecond, and that is a wait of no time rather than a wait nobody wrote
+    // down.
+    stamped << stampedLine(
+        Packet(Protocol::NotifyPlayerAdded, QJsonObject {{u"playerName"_s, joined.at(0)}, {u"screenName"_s, joined.at(0)}, {u"agentState"_s, static_cast<int>(Data::StateOnline)}}),
+        firstInstantMs);
+    stamped << stampedLine(
+        Packet(Protocol::NotifyPlayerAdded, QJsonObject {{u"playerName"_s, joined.at(1)}, {u"screenName"_s, joined.at(1)}, {u"agentState"_s, static_cast<int>(Data::StateOnline)}}),
+        firstInstantMs + distanceMs);
+
+    // The same game without the instant in front of its lines, which is how a record written before
+    // this tree kept them reads.
+    QList<QByteArray> unstamped;
+    unstamped << Packet(Protocol::NotifyConfiguration, configuration).serialize();
+    for (const QString &name : joined) {
+        QJsonObject added;
+        added.insert(u"playerName"_s, name);
+        added.insert(u"screenName"_s, name);
+        added.insert(u"agentState"_s, static_cast<int>(Data::StateOnline));
+        unstamped << Packet(Protocol::NotifyPlayerAdded, added).serialize();
+    }
+
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const auto writeRecord = [](const QString &path, const QList<QByteArray> &lines) {
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+            return false;
+        for (const QByteArray &line : lines) {
+            if (file.write(line) != static_cast<qint64>(line.size()))
+                return false;
+            if (file.write("\n") != 1)
+                return false;
+        }
+        return true;
+    };
+
+    const QString stampedPath = dir.filePath(u"stamped.txt"_s);
+    const QString unstampedPath = dir.filePath(u"unstamped.txt"_s);
+    QVERIFY2(writeRecord(stampedPath, stamped), qPrintable(stampedPath));
+    QVERIFY2(writeRecord(unstampedPath, unstamped), qPrintable(unstampedPath));
+
+    // What a packet waits, packet by packet, with nothing pacing in between: nothing at all between
+    // two packets stamped alike, then the distance between two stamps. The record is read one packet
+    // at a time here, so each wait is read where that packet stood rather than after the record had
+    // played on.
+    Client stepped(ClientConfiguration {}, nullptr);
+    QVERIFY(stepped.beginReplay(stampedPath));
+    QVERIFY(stepped.stepReplay());
+    QCOMPARE(stepped.nextReplayInterval(), 0);
+    QVERIFY(stepped.stepReplay());
+    QCOMPARE(stepped.nextReplayInterval(), distanceMs);
+    QVERIFY(stepped.stepReplay());
+    QVERIFY(stepped.replayFinished());
+    QCOMPARE(stepped.nextReplayInterval(), 0);
+
+    // The speed is a divisor of those distances rather than of the pace: the first packet still waits
+    // the pace, and the one after it waits the record's own distance divided by the speed.
+    Client faster(ClientConfiguration {}, nullptr);
+    QVERIFY(faster.beginReplay(stampedPath));
+    faster.setReplaySpeed(fasterSpeed);
+    faster.setReplayInterval(fixedPaceMs);
+    QCOMPARE(faster.nextReplayInterval(), fixedPaceMs);
+    QVERIFY(faster.stepReplay());
+    QVERIFY(faster.stepReplay());
+    QCOMPARE(faster.nextReplayInterval(), distanceMs / fasterSpeed);
+
+    Client unstampedRecord(ClientConfiguration {}, nullptr);
+    QVERIFY(unstampedRecord.beginReplay(unstampedPath));
+    unstampedRecord.setReplayInterval(fixedPaceMs);
+    QVERIFY(unstampedRecord.stepReplay());
+    // Not zero: a record that says nothing about when its packets were played waits the pace, and a
+    // wait read off a missing instant as though it were zero would hand the rest of it over at once.
+    QCOMPARE(unstampedRecord.nextReplayInterval(), fixedPaceMs);
+
+    // And the pacer takes those distances rather than the pace: the second seat lands a distance after
+    // the first, measured from the signal the first one raises, so the reading is of the wait between
+    // them rather than of how long the case took. A wait cannot come back sooner than the distance it
+    // was given.
+    Client paced(ClientConfiguration {}, nullptr);
+    QVERIFY(paced.beginReplay(stampedPath));
+    paced.setReplayInterval(fixedPaceMs);
+    QElapsedTimer apart;
+    int seats = 0;
+    connect(paced.room(), &QMdmmCore::Room::playerAdded, &paced, [&apart, &seats](const QString &) {
+        if (++seats == 1)
+            apart.start();
+    });
+    QTRY_COMPARE_WITH_TIMEOUT(seats, 2, playbackFinishesWithinMs);
+    QVERIFY2(apart.elapsed() >= distanceMs,
+             qPrintable(u"the second seat landed %1 ms after the first, sooner than the %2 ms the record stamped between them"_s.arg(apart.elapsed()).arg(distanceMs)));
 }
 
 // The game a record holds, fed back into a fresh Logic rather than into a room: the rules it was

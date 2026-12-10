@@ -19,6 +19,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 
 // NOLINTBEGIN(misc-non-private-member-variables-in-classes): This is private header
 
@@ -63,9 +64,11 @@ public:
     // record already.
     bool beginReplay(const QString &filePath);
     void setReplayInterval(int milliseconds);
+    void setReplaySpeed(int speed);
     bool stepReplay();
     [[nodiscard]] bool replayFinished() const;
     [[nodiscard]] bool replayEndsWithTheGameOver() const;
+    [[nodiscard]] int nextReplayInterval() const;
 
     Client *q;
     ClientConfiguration clientConfiguration;
@@ -89,6 +92,10 @@ public:
     // packets are then the caller's to hand over (see stepReplay).
     QTimer *replayPacer;
     int replayInterval;
+    // How many times faster than the record's own pace the replay plays. It divides the distances
+    // the record's instants spell out: the pace above is the caller's clock, and a caller asking for
+    // a faster playback is asking for the game's own to go by quicker, not for that clock to change.
+    int replaySpeed;
     QString host;
     int reconnectAttempts;
     bool reconnectInProgress;
@@ -215,6 +222,11 @@ private:
     // beside the packets because a line the client cannot hand over is reported from where it is
     // fed, one packet at a time, rather than from where the file was read.
     QList<QMdmmCore::Packet> replayPackets;
+    // The instant each of those packets was written at, where its line carries one: the record's
+    // own timeline, kept beside the packets so that the wait before a packet can be read off the
+    // file rather than chosen. A line written before the envelope existed carries no instant, and
+    // the whole record then has none -- the pace is the caller's.
+    QList<std::optional<qint64>> replayMilliseconds;
     qsizetype replayIndex;
     QString replayPath;
 

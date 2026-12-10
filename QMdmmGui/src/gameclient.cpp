@@ -51,11 +51,12 @@ constexpr int REQUEST_TIMEOUT_SECONDS = 20;
 constexpr int ProcessStartTimeoutMs = 5000;
 constexpr int ProcessShutdownTimeoutMs = 5000;
 
-// The beat a record is played at when the viewer has asked for no other, in milliseconds per
-// packet, handed out by QMdmmGameClient::setRecordSpeed. It is this side's own number rather than
-// the record's: a record is a game's packets and nothing about when they were played (see
-// QMdmmNetworking::Client::beginReplay), so somebody has to choose a beat, and this is one a round
-// can be followed at. The speeds the window offers are divisions of it.
+// The beat a record is played at when it carries no pace of its own, in milliseconds per packet,
+// handed out by QMdmmGameClient::setRecordSpeed. A record written with the instant of each packet
+// carries one, and is played at the distances between them rather than at this (see
+// QMdmmNetworking::Client::nextReplayInterval); a record written before that says nothing about when
+// its packets were played, so somebody has to choose a beat for it, and this is one a round can be
+// followed at. The speeds the window offers are divisions of it.
 constexpr int RecordPaceMs = 100;
 
 // The two programs a local game runs as child processes, named the way the build tree and the
@@ -705,9 +706,15 @@ bool QMdmmGameClient::openRecord(const QString &filePath)
     // so that the first packet waits for it like every other (see pauseRecord). A record that turns
     // out to be unreadable leaves nothing to drive: beginReplay's refusal is the same one replay's
     // is, and the teardown below says the pace is gone again.
+    //
+    // The beat is the fallback: a record written with the instant of each packet plays at the
+    // distances between them, and the speed divides those (see Client::setReplaySpeed). The pace and
+    // the speed are both handed over before the record is taken, so the first wait is the one this
+    // window asked for.
     m_recordOpen = true;
     m_recordPaused = false;
     emit recordOpenChanged();
+    m_human->setReplaySpeed(m_recordSpeed);
     m_human->setReplayInterval(RecordPaceMs / m_recordSpeed);
 
     if (!m_human->beginReplay(filePath)) {
@@ -746,6 +753,7 @@ void QMdmmGameClient::resumeRecord()
         return;
 
     m_recordPaused = false;
+    m_human->setReplaySpeed(m_recordSpeed);
     m_human->setReplayInterval(RecordPaceMs / m_recordSpeed);
 }
 
@@ -767,9 +775,12 @@ void QMdmmGameClient::setRecordSpeed(int speed)
     m_recordSpeed = speed;
 
     // Asked for while the record is stopped, this is the speed it goes on at; asked for while it
-    // plays, it takes effect from the next packet.
-    if (m_recordOpen && !m_recordPaused)
+    // plays, it takes effect from the next packet. The beat a record without instants waits and the
+    // divisor a record with them waits by are set together, so that the two do not fall out of step.
+    if (m_recordOpen && !m_recordPaused) {
+        m_human->setReplaySpeed(m_recordSpeed);
         m_human->setReplayInterval(RecordPaceMs / m_recordSpeed);
+    }
 }
 
 bool QMdmmGameClient::recordOpen() const

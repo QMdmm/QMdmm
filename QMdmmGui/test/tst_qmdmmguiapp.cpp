@@ -5,6 +5,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QMenu>
 #include <QMenuBar>
@@ -180,6 +181,26 @@ QByteArray recordOfAGame(const QString &view, const QString &other, int chatLine
     return lines;
 }
 
+// The same game as a record of it holds, with the instant of each packet in front of it: the shape
+// this tree writes, and the one a replay reads its pace off (see
+// QMdmmNetworking::Client::nextReplayInterval). @p instant is given to every line, so the game is one
+// whose packets went over the wire inside a single millisecond.
+QByteArray recordOfAGameWithInstants(const QByteArray &bare, qint64 instant)
+{
+    QByteArray stamped;
+    for (const QByteArray &line : bare.split('\n')) {
+        if (line.isEmpty())
+            continue;
+        QJsonObject envelope;
+        envelope.insert(u"d"_s, u">"_s);
+        envelope.insert(u"t"_s, instant);
+        envelope.insert(u"p"_s, QJsonDocument::fromJson(line).object());
+        stamped += QJsonDocument(envelope).toJson(QJsonDocument::Compact);
+        stamped += '\n';
+    }
+    return stamped;
+}
+
 // Writes @p contents at @p path, and says whether it did.
 bool writeFile(const QString &path, const QByteArray &contents)
 {
@@ -256,6 +277,7 @@ private slots:
     void theWindow_offersItsRecordEntry();
     void theWindow_showsTheSeatItsRecordWasWrittenFrom();
     void theWindow_drivesThePaceOfARecord();
+    void theWindow_playsARecordAtThePaceItWasWritten();
 
 private:
     // The home this process resolves, which is where a window that is closed leaves its size.
@@ -663,6 +685,51 @@ void tst_QMdmmGuiApp::theWindow_drivesThePaceOfARecord()
 
     QTRY_COMPARE_WITH_TIMEOUT(slow->gameState(), u"gameover"_s, RecordPlaysWithinMs);
     QCOMPARE(slow->players().size(), qsizetype(2));
+}
+
+// A record written with the instant of each packet is played at it rather than at the beat a record
+// without one starts at (see QMdmmNetworking::Client::nextReplayInterval, and openRecord for where
+// the pace and the speed are handed over). The game here is one whose packets went over the wire
+// inside a single millisecond, so a window reading the record's own pace is done almost as soon as it
+// starts while one playing the same game at the beat is still going.
+//
+// The reading is that comparison between two windows over two records of the same game -- which of
+// the two is over first -- rather than a claim about how fast the machine they ran on is, the same
+// form the speed half of the pace case above takes.
+void tst_QMdmmGuiApp::theWindow_playsARecordAtThePaceItWasWritten()
+{
+    const QString stampedSeat = u"Seat E"_s;
+    const QString bareSeat = u"Seat F"_s;
+
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+
+    const QByteArray bare = recordOfAGame(bareSeat, u"Seat G"_s, 10);
+    const QString bareRecord = recordPathFor(directory.path(), bareSeat);
+    QVERIFY2(writeFile(bareRecord, bare), qPrintable(bareRecord));
+
+    // The same game line for line, with an instant in front of each of them.
+    const QString stampedRecord = recordPathFor(directory.path(), stampedSeat);
+    QVERIFY2(writeFile(stampedRecord, recordOfAGameWithInstants(recordOfAGame(stampedSeat, u"Seat H"_s, 10), 0)), qPrintable(stampedRecord));
+
+    MainWindow stampedWindow(u""_s, u""_s);
+    MainWindow bareWindow(u""_s, u""_s);
+    auto *stamped = stampedWindow.findChild<QMdmmGameClient *>();
+    auto *bareClient = bareWindow.findChild<QMdmmGameClient *>();
+    QVERIFY(stamped != nullptr);
+    QVERIFY(bareClient != nullptr);
+
+    QVERIFY(stamped->openRecord(stampedRecord));
+    QVERIFY(bareClient->openRecord(bareRecord));
+
+    // Both records are open on the same game; the one whose lines carry instants is over while the
+    // one without them is still handing its packets over at the beat.
+    QTRY_COMPARE_WITH_TIMEOUT(stamped->gameState(), u"gameover"_s, RecordPlaysWithinMs);
+    QVERIFY2(bareClient->gameState() != u"gameover"_s, "the record without instants played out no slower than the one carrying them");
+    QCOMPARE(stamped->players().size(), qsizetype(2));
+
+    QTRY_COMPARE_WITH_TIMEOUT(bareClient->gameState(), u"gameover"_s, RecordPlaysWithinMs);
+    QCOMPARE(bareClient->players().size(), qsizetype(2));
 }
 
 QTEST_MAIN(tst_QMdmmGuiApp)

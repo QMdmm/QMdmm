@@ -80,6 +80,8 @@ public:
 
     bool beginReplay(const QString &filePath);
     void setReplayInterval(int milliseconds);
+    void setReplaySpeed(int speed);
+    [[nodiscard]] int nextReplayInterval() const;
     bool stepReplay();
     [[nodiscard]] bool replayFinished() const;
     [[nodiscard]] bool replayEndsWithTheGameOver() const;

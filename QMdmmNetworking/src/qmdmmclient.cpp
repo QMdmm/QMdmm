@@ -332,7 +332,9 @@ bool Client::replay(const QString &filePath)
  *
  * The same record @c replay takes, held instead of played: the file is read and checked whole, and
  * nothing of it reaches the room until the packets are handed over -- by @c stepReplay one at a
- * time, or by @c setReplayInterval for a pace. The refusals are @c replay's refusals too: a client
+ * time, or by @c setReplayInterval for a pace. A record written with the instant of each packet is
+ * at that pace rather than at the one set: the distances between its lines are the game's own (see
+ * @c nextReplayInterval). The refusals are @c replay's refusals too: a client
  * on a connection cannot take a record, and a client that has already taken one cannot take a
  * second.
  *
@@ -352,13 +354,49 @@ bool Client::beginReplay(const QString &filePath)
  * in only when @c stepReplay hands them over. That is what pausing is. A pace set before a record
  * is taken (@c beginReplay) is honoured from the first packet.
  *
- * The wait is measured between packets and not from the record: a record holds the packets of a
- * game and nothing about when they were played (see @c replay), so the pace is the clock a replay
- * runs on.
+ * This is the wait of a record that carries none of its own: a record written before the instant of
+ * each packet was kept beside it, or one whose lines have no instant. A record that carries them is
+ * played at the distances between them instead (see @c nextReplayInterval), and this pace is then
+ * what its first packet waits. @c setReplaySpeed divides those distances; it does not touch this
+ * pace, which is the caller's clock rather than the game's.
  */
 void Client::setReplayInterval(int milliseconds)
 {
     d->setReplayInterval(milliseconds);
+}
+
+/**
+ * @brief set how many times faster than the record's own pace a replay plays
+ * @param speed the multiplier; 1 plays the game at the pace it was played at
+ *
+ * The distances a record's own instants spell out are divided by this, which is what a caller
+ * asking for a faster playback is asking for. It takes effect from the next packet, since the wait
+ * of a packet is read when that packet is armed. A record whose lines carry no instant has none of
+ * these distances and is unaffected by it: the pace of such a record is the caller's to choose (see
+ * @c setReplayInterval). A speed of zero or less is read as one, since a divisor has to be one.
+ */
+void Client::setReplaySpeed(int speed)
+{
+    d->setReplaySpeed(speed);
+}
+
+/**
+ * @brief the wait before the packet next in line
+ * @return the wait in milliseconds, or 0 when there is nothing left to hand over
+ *
+ * A record written with the instant of each packet says how long the game took between them, and
+ * this is that distance: what the pacer waits before handing the next packet over, and what a
+ * caller that drives the playback itself with @c stepReplay waits. A record whose lines carry no
+ * instant has no such distances, and the pace @c setReplayInterval set is returned instead -- so a
+ * caller that paces a replay outside this class asks this rather than assuming the record holds a
+ * timeline.
+ *
+ * Zero is a wait of no time, not a stopped replay: two packets of a game may go over the wire in
+ * the same millisecond, and a paused replay is one whose pace is zero rather than one whose wait is.
+ */
+int Client::nextReplayInterval() const
+{
+    return d->nextReplayInterval();
 }
 
 /**

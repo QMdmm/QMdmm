@@ -16,6 +16,7 @@
 #include <QScopeGuard>
 
 #include <algorithm>
+#include <limits>
 
 using namespace Qt::StringLiterals;
 
@@ -94,6 +95,7 @@ ClientP::ClientP(ClientConfiguration clientConfiguration, Client *q)
     , reconnectTimer(new QTimer(this))
     , replayPacer(new QTimer(this))
     , replayInterval(0)
+    , replaySpeed(1)
     , reconnectAttempts(0)
     , reconnectInProgress(false)
     , connected(false)
@@ -1129,9 +1131,11 @@ bool ClientP::beginReplay(const QString &filePath)
         return false;
 
     // A pace set before the record was taken is honoured from here on; with none set the packets
-    // wait for stepReplay().
+    // wait for stepReplay(). What the first wait is: the pace, because the record says nothing
+    // about when the game began relative to itself -- the first line's own instant is the program's
+    // uptime, not a distance.
     if (replayInterval > 0 && !replayFinished())
-        replayPacer->start(replayInterval);
+        replayPacer->start(nextReplayInterval());
     return true;
 }
 
@@ -1144,7 +1148,49 @@ void ClientP::setReplayInterval(int milliseconds)
     // fast one but no pacing at all: the pacer is asked for the next packet only while there is
     // one to ask for and an interval to wait.
     if (replayInterval > 0 && !replayFinished())
-        replayPacer->start(replayInterval);
+        replayPacer->start(nextReplayInterval());
+}
+
+void ClientP::setReplaySpeed(int speed)
+{
+    // A speed is a divisor, so nothing at or below zero is one: an unasked-for speed is the pace the
+    // game was written at. It takes effect from the next packet, because the wait of a packet is
+    // read when that packet is armed rather than when the speed is set.
+    replaySpeed = speed > 0 ? speed : 1;
+}
+
+int ClientP::nextReplayInterval() const
+{
+    if (replayFinished())
+        return 0;
+
+    // A record written with an envelope carries the instant each packet went over the wire, and the
+    // wait before a packet is then the distance to the one before it: the game is played at the pace
+    // it was played at, which is a reading off the file rather than a beat the caller picked. The
+    // first packet has no packet before it, so it waits the pace.
+    //
+    // Two lines stamped the same millisecond are two packets in one instant, and no wait between them
+    // is the right one: zero is a wait of no time here, not the pacer being off (that is a pace of
+    // zero, and a pace of zero never gets as far as asking). A whole number of milliseconds divided
+    // by a speed lands on zero the same way, for gaps shorter than the speed.
+    const qsizetype next = replayIndex;
+    if (next > 0 && next < replayMilliseconds.size()) {
+        const std::optional<qint64> previousInstant = replayMilliseconds.at(next - 1);
+        const std::optional<qint64> nextInstant = replayMilliseconds.at(next);
+        if (previousInstant.has_value() && nextInstant.has_value()) {
+            const qint64 distance = *nextInstant - *previousInstant;
+            // A clock that went backwards would give a negative distance, and a timer takes a
+            // negative wait as no wait at all rather than as the end of the record. An instant is a
+            // count of milliseconds, so a distance past what a timer's own count holds is clamped
+            // rather than truncated into a shorter wait.
+            if (distance <= 0)
+                return 0;
+            const qint64 scaled = distance / replaySpeed;
+            return scaled > std::numeric_limits<int>::max() ? std::numeric_limits<int>::max() : static_cast<int>(scaled);
+        }
+    }
+
+    return replayInterval;
 }
 
 bool ClientP::stepReplay()
@@ -1167,11 +1213,13 @@ void ClientP::replayPacerTimeout()
     if (!feedOneRecordedPacket())
         return;
 
-    // Re-armed from the packet just fed rather than left as a repeating timer: the interval read
-    // here is the one in force now, and a record whose last packet has just gone in stops the
-    // pacer instead of waking up for nothing.
+    // Re-armed from the packet just fed rather than left as a repeating timer: the wait read here is
+    // the one for the packet next in line, which is the record's own distance when it was written
+    // with instants and the pace when it was not. A record whose last packet has just gone in stops
+    // the pacer instead of waking up for nothing, and a pace of zero stops it by itself and then
+    // never gets here.
     if (replayInterval > 0 && !replayFinished())
-        replayPacer->start(replayInterval);
+        replayPacer->start(nextReplayInterval());
 }
 
 bool ClientP::takeRecord(const QString &filePath)
@@ -1197,8 +1245,11 @@ bool ClientP::takeRecord(const QString &filePath)
     }
 
     // Parsed whole before any of it is fed: a file whose lines are not all packets has to leave
-    // the room as it was rather than land the lines ahead of the bad one in it.
+    // the room as it was rather than land the lines ahead of the bad one in it. The instant of each
+    // line is kept beside it, because the pace of the playback is read off these rather than chosen
+    // (see nextReplayInterval); a line written before records carried one leaves none.
     QList<QMdmmCore::Packet> packets;
+    QList<std::optional<qint64>> milliseconds;
     RecordLine line;
     qsizetype lineNumber = 0;
     while (record.nextLine(line)) {
@@ -1225,6 +1276,7 @@ bool ClientP::takeRecord(const QString &filePath)
             }
         }
         packets << packet;
+        milliseconds << line.milliseconds;
     }
 
     // The loop above ends on the end of the file or on a line the reader could not make a record
@@ -1244,6 +1296,7 @@ bool ClientP::takeRecord(const QString &filePath)
         = !packets.isEmpty() && packets.constLast().type() == QMdmmCore::Protocol::TypeNotify && packets.constLast().notifyId() == QMdmmCore::Protocol::NotifyGameOver;
 
     replayPackets = std::move(packets);
+    replayMilliseconds = std::move(milliseconds);
     replayIndex = 0;
     replayPath = filePath;
     replayed = true;
