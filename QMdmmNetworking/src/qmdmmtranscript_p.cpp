@@ -240,6 +240,11 @@ bool TranscriptWriterP::isOpen() const
     return file.isOpen();
 }
 
+QString TranscriptWriterP::filePath() const
+{
+    return path;
+}
+
 QString TranscriptWriterP::errorString() const
 {
     return error;

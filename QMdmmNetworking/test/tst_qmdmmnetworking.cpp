@@ -441,7 +441,7 @@ private slots:
     void sessionConfiguration_answersAsTheServerConfigurationDoes_data();
     void sessionConfiguration_answersAsTheServerConfigurationDoes();
     void server_keepsOneFilePerConnection();
-    void server_recordDoesNotHoldWhatTheCatchUpResends();
+    void server_catchUpHandsOverWhatTheRecordHolds();
     void client_keepsItsOwnRecordOfTheGame();
     void client_rebuildsTheGameFromTheNotifiesItRecorded();
     void client_playsARecordOnePacketAtATime();
@@ -3972,7 +3972,9 @@ void tst_QMdmmNetworking::sessionConfiguration_answersAsTheServerConfigurationDo
 // The readings it is held against are taken from the client's own socket: the packets that went out
 // of it and the packets that came into it, in order, each kept as the bytes it serialized to. That
 // is the same stream the server writes, read from the other end, and it cannot be produced by the
-// recorder.
+// recorder. A peer that never leaves its socket is handed everything the seat produces, so here the
+// file and the socket's reading hold the same packets; what a seat produces with no socket to put it
+// on is the subject of `server_catchUpHandsOverWhatTheRecordHolds`.
 //
 // The record does not begin with the connection but with the first packet a player is handed: the
 // version notice and the sign-in that answers it are the two ends talking before there is a player,
@@ -4263,24 +4265,24 @@ void tst_QMdmmNetworking::server_keepsOneFilePerConnection()
     }
 }
 
-// The record a connection keeps is of what it produced. The catch-up a reconnecting peer is given
-// is not a second production: those round events were produced once, when this connection
-// broadcast them, and re-sending them is how a peer that was away is handed what it did not
-// receive. So the file gains no line for the catch-up -- a record that took a line per transmission
-// would end up holding the round's events twice over.
+// The record a connection keeps is of what its seat was produced in the game, which is not the same
+// as what reached the peer: a packet produced while the peer is away has no socket to go out on, and
+// the record holds it all the same. That production is what the catch-up hands the peer when it comes
+// back, and the file is the only place it exists -- so the case below both reads that line out of the
+// record of the seat that was away, and holds that the catch-up wrote no line of its own. A record
+// that took a line per transmission would end up holding the round's events twice over.
 //
-// A drop leaves an event behind in the action phase: the room answers the request that was in
-// flight for the player that is gone with the default reply, and broadcasts the action -- a round
-// event this connection produces with no socket to write it through, so its record never sees it.
-// The peer gets it back on reconnect, and that is when the file is read: the event arrived over the
-// wire and is still not in the record. Held against the record of the peer that stayed, which holds
-// the action, so the line this case looks for is one the game produced.
+// A drop leaves events behind in the action phase: the room answers the request that was in flight
+// for the player that is gone with the default reply, and broadcasts the action -- a round event this
+// connection produces with no socket to put it on the wire. The peer is handed it on reconnect, and
+// so are a change in another player's state and something that player said, each produced while it
+// was away.
 //
 // Which of the two is asked first is the room's to decide, so the case drops whichever it asked and
 // holds the other's answer: that is what keeps the action phase from finishing, and with it the
 // room from ending the game over the absent player (LogicRunnerP::upgradeResult) before the
 // reconnect.
-void tst_QMdmmNetworking::server_recordDoesNotHoldWhatTheCatchUpResends()
+void tst_QMdmmNetworking::server_catchUpHandsOverWhatTheRecordHolds()
 {
     const QString directory = QMdmmCore::Global::runtimeDataDirectory() + u"/transcript"_s;
     auto recordsIn = [](const QString &path) {
@@ -4337,6 +4339,21 @@ void tst_QMdmmNetworking::server_recordDoesNotHoldWhatTheCatchUpResends()
     wireAnAutoPlayer(p1, Data::Rock);
     wireAnAutoPlayer(p2, Data::Scissors);
 
+    // Every round event each peer is handed, counted for as long as the case runs. A peer sits
+    // through the ones the room produced before it left and is handed the rest on reconnect, so this
+    // ends up equal to the round-event lines its record holds -- and a catch-up that skipped none of
+    // the events the peer already had would run this past that count.
+    QHash<Client *, int> roundEventsHanded;
+    auto countRoundEvents = [&roundEventsHanded, &server](Client *player) {
+        Agent *agent = player->agent();
+        connect(agent, &Agent::rockPaperScissorsNotified, &server, [&roundEventsHanded, player](const QHash<QString, Data::RockPaperScissors> &) { ++roundEventsHanded[player]; });
+        connect(agent, &Agent::actionOrderNotified, &server, [&roundEventsHanded, player](const QStringList &) { ++roundEventsHanded[player]; });
+        connect(agent, &Agent::actionNotified, &server, [&roundEventsHanded, player](const QString &, Data::Action, const QString &, int) { ++roundEventsHanded[player]; });
+        connect(agent, &Agent::upgradeNotified, &server, [&roundEventsHanded, player](const QHash<QString, QList<Data::UpgradeItem>> &) { ++roundEventsHanded[player]; });
+    };
+    countRoundEvents(p1);
+    countRoundEvents(p2);
+
     // One exchange of the action phase, from the ask to the answer it is given for a player that is
     // gone. A local run answers it in a fraction of a second; `server_keepsOneFilePerConnection`
     // puts the same 15 s on a whole round, which is several of these exchanges, and that is the
@@ -4359,29 +4376,6 @@ void tst_QMdmmNetworking::server_recordDoesNotHoldWhatTheCatchUpResends()
     QTRY_VERIFY_WITH_TIMEOUT(askedSecond != nullptr, exchangeArrivesWithinMs);
     QCOMPARE(askedSecond, stayed);
 
-    bool caughtUp = false;
-    bool listening = false;
-    connect(dropped->agent(), &Agent::actionNotified, &server, [&caughtUp, &listening, dropped](const QString &playerName, Data::Action, const QString &, int) {
-        if (listening && playerName == dropped->objectName())
-            caughtUp = true;
-    });
-
-    bool reconnected = false;
-    connect(dropped->agent(), &Agent::configurationNotified, &server, [&reconnected]() { reconnected = true; });
-
-    // A fresh sign-in on a seat the room kept: the server finds the offline agent and takes the
-    // reconnect path, which is where the catch-up is sent. The room is full, so a sign-in read as a
-    // new player would be turned away rather than seated, which is why the branch this case reads is
-    // the reconnect one.
-    listening = true;
-    QVERIFY(dropped->connectToHost(host, Data::StateOnline));
-    QTRY_VERIFY_WITH_TIMEOUT(reconnected, exchangeArrivesWithinMs);
-
-    // The catch-up did reach the peer: the action the room produced while it was away is in its
-    // hands now, and the peer was away when the room produced it, so the replay is what put it
-    // there.
-    QTRY_VERIFY_WITH_TIMEOUT(caughtUp, exchangeArrivesWithinMs);
-
     QSet<QString> written;
     for (const QString &name : recordsIn(directory)) {
         if (!before.contains(name))
@@ -4399,12 +4393,12 @@ void tst_QMdmmNetworking::server_recordDoesNotHoldWhatTheCatchUpResends()
         return QString();
     };
 
-    // The actions a record holds, in order, parsed back out of the lines.
-    auto actionsIn = [](const QString &path) {
-        QList<Packet> actions;
+    // What a record holds, parsed back out of its lines.
+    auto packetsIn = [](const QString &path) {
+        QList<Packet> packets;
         QFile file(path);
         if (!file.open(QIODevice::ReadOnly))
-            return actions;
+            return packets;
 
         const QByteArray contents = file.readAll();
         QList<QByteArray> lines = contents.split('\n');
@@ -4414,14 +4408,52 @@ void tst_QMdmmNetworking::server_recordDoesNotHoldWhatTheCatchUpResends()
         QString recordProblem;
         const QList<QMdmmNetworking::p::RecordLine> recordLines = recordLinesOf(lines, &recordProblem);
         if (!recordProblem.isEmpty())
-            return actions;
+            return packets;
 
-        for (const QMdmmNetworking::p::RecordLine &recordLine : recordLines) {
-            const Packet packet = Packet::fromJson(recordLine.packet);
+        for (const QMdmmNetworking::p::RecordLine &recordLine : recordLines)
+            packets << Packet::fromJson(recordLine.packet);
+        return packets;
+    };
+
+    auto actionsIn = [&packetsIn](const QString &path) {
+        QList<Packet> actions;
+        for (const Packet &packet : packetsIn(path)) {
             if (packet.type() == Protocol::TypeNotify && packet.notifyId() == Protocol::NotifyAction)
                 actions << packet;
         }
         return actions;
+    };
+
+    // How many lines of that notification a record holds. Read off the file rather than off the peer:
+    // the file is the reading this case is about, and a line in it is what the catch-up has to give.
+    auto countNotify = [&packetsIn](const QString &path, Protocol::NotifyId notifyId) {
+        int count = 0;
+        for (const Packet &packet : packetsIn(path)) {
+            if (packet.type() == Protocol::TypeNotify && packet.notifyId() == notifyId)
+                ++count;
+        }
+        return count;
+    };
+
+    // The round events a record holds: the ones the client counts off its own reception, named the
+    // way QMdmmCore names them rather than the way this case names them.
+    auto roundEventsIn = [&packetsIn](const QString &path) {
+        int count = 0;
+        for (const Packet &packet : packetsIn(path)) {
+            if (packet.type() != Protocol::TypeNotify)
+                continue;
+            switch (packet.notifyId()) {
+            case Protocol::NotifyRockPaperScissors:
+            case Protocol::NotifyActionOrder:
+            case Protocol::NotifyAction:
+            case Protocol::NotifyUpgrade:
+                ++count;
+                break;
+            default:
+                break;
+            }
+        }
+        return count;
     };
 
     const QString stayedRecord = recordOf(stayed);
@@ -4439,10 +4471,90 @@ void tst_QMdmmNetworking::server_recordDoesNotHoldWhatTheCatchUpResends()
     for (const Packet &stayedAction : stayedActions)
         QCOMPARE(stayedAction.value().toObject().value(u"playerName"_s).toString(), dropped->objectName());
 
-    // And the record of the connection that produced it holds nothing for it: it was produced with
-    // no socket to write it through, and the catch-up that put it on the wire afterwards is a
-    // transmission of an event the connection had already produced, not another production.
-    QCOMPARE(actionsIn(droppedRecord).size(), 0);
+    // What the record already holds of the other player's state and of what it has said, before the
+    // game produces any more of either, so that the lines produced while the peer was away can be told
+    // from the ones it was still there for: a seat's state changed when it signed in as well, and that
+    // line is one the peer did receive.
+    const int stateChangesSoFar = countNotify(droppedRecord, Protocol::NotifyAgentStateChanged);
+    const int speechesSoFar = countNotify(droppedRecord, Protocol::NotifySpoken);
+
+    // More of what the game produced while that peer was away, and each of these goes to every seat:
+    // a change in the other player's state, and something the other player said. The absent seat's
+    // record is the one that has to hold them, since nothing was put on the wire for it at the time.
+    stayed->agent()->setManaged(true);
+    stayed->agent()->speak(u"still here"_s);
+    QTRY_VERIFY_WITH_TIMEOUT(countNotify(droppedRecord, Protocol::NotifySpoken) > speechesSoFar
+                                 && countNotify(droppedRecord, Protocol::NotifyAgentStateChanged) > stateChangesSoFar,
+                             exchangeArrivesWithinMs);
+    const int stateChangesWhileAway = countNotify(droppedRecord, Protocol::NotifyAgentStateChanged) - stateChangesSoFar;
+    const int speechesWhileAway = countNotify(droppedRecord, Protocol::NotifySpoken) - speechesSoFar;
+    QVERIFY(stateChangesWhileAway >= 1);
+    QVERIFY(speechesWhileAway >= 1);
+
+    // The action lines the record holds before the catch-up runs. Whatever the catch-up wrote into
+    // the file would show up as more of them: it puts lines that are already in it on the wire.
+    const qsizetype actionsWhileAway = actionsIn(droppedRecord).size();
+    QVERIFY(actionsWhileAway >= 1);
+
+    // What the peer is handed on reconnect, counted per kind: the difference between a count that
+    // matches the record's and one short of it is the whole question -- a catch-up that sent a line
+    // twice would show up here, and a record that gained a line for it would show up below.
+    int actionsCaughtUp = 0;
+    int speechesCaughtUp = 0;
+    int stateChangesCaughtUp = 0;
+    bool listening = false;
+    // Whether the state snapshot has arrived. The snapshot carries every player's state as well (see
+    // LogicRunner::reconnectAgent), so a state change the catch-up hands over has to be read before
+    // it: after the snapshot the same reading would come from the snapshot and not from the catch-up.
+    bool snapshotArrived = false;
+    connect(dropped->agent(), &Agent::actionNotified, &server, [&actionsCaughtUp, &listening, dropped](const QString &playerName, Data::Action, const QString &, int) {
+        if (listening && playerName == dropped->objectName())
+            ++actionsCaughtUp;
+    });
+    connect(dropped->agent(), &Agent::speakNotified, &server, [&speechesCaughtUp, &listening](const QString &, const QString &content) {
+        if (listening && content == u"still here"_s)
+            ++speechesCaughtUp;
+    });
+    connect(dropped, &Client::agentStateChanged, &server, [&stateChangesCaughtUp, &listening, &snapshotArrived, stayed](const QString &playerName, Data::AgentState state) {
+        if (listening && !snapshotArrived && playerName == stayed->objectName() && state.testFlag(Data::StateMaskTrust))
+            ++stateChangesCaughtUp;
+    });
+
+    bool reconnected = false;
+    connect(dropped->agent(), &Agent::configurationNotified, &server, [&reconnected, &snapshotArrived]() {
+        snapshotArrived = true;
+        reconnected = true;
+    });
+
+    // A fresh sign-in on a seat the room kept: the server finds the offline agent and takes the
+    // reconnect path, which is where the catch-up is sent. The room is full, so a sign-in read as a
+    // new player would be turned away rather than seated, which is why the branch this case reads is
+    // the reconnect one.
+    listening = true;
+    QVERIFY(dropped->connectToHost(host, Data::StateOnline));
+    QTRY_VERIFY_WITH_TIMEOUT(reconnected, exchangeArrivesWithinMs);
+
+    // The catch-up did reach the peer, and handed over each line the record holds of what was
+    // produced while it was away -- once, not twice: the action the room produced in its absence, the
+    // other player's state change, and what that player said. The peer was away when the game
+    // produced them, so the replay is what put them in its hands; the record's own count is what says
+    // how many there were to hand over. A state change read after the snapshot has arrived is not
+    // counted, since the snapshot carries that state too and would answer for it either way.
+    QTRY_COMPARE_WITH_TIMEOUT(actionsCaughtUp, static_cast<int>(actionsWhileAway), exchangeArrivesWithinMs);
+    QTRY_COMPARE_WITH_TIMEOUT(speechesCaughtUp, speechesWhileAway, exchangeArrivesWithinMs);
+    QTRY_COMPARE_WITH_TIMEOUT(stateChangesCaughtUp, stateChangesWhileAway, exchangeArrivesWithinMs);
+
+    // And nothing the peer had already been handed came back. The count it reports is what draws that
+    // line: the round events before it are the ones it sat through, and a catch-up that skipped none
+    // of them would have it read that stretch of the round a second time. What it has been handed in
+    // all therefore comes to the number of round-event lines its record holds -- no more, which is
+    // what a repeated line would make it, and no fewer, which is what a dropped one would.
+    QTRY_COMPARE_WITH_TIMEOUT(roundEventsHanded.value(dropped), roundEventsIn(droppedRecord), exchangeArrivesWithinMs);
+
+    // And the record gained nothing for the catch-up: those lines were produced once, when this
+    // connection wrote them, and what happened here was a transmission of them, not another
+    // production. A record that took a line per transmission would hold the round's events twice over.
+    QCOMPARE(actionsIn(droppedRecord).size(), actionsWhileAway);
 }
 
 // The record a client keeps of the game it played: its own account of the game, in a file of its

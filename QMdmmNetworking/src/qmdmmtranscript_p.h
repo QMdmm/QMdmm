@@ -76,6 +76,11 @@ public:
     // the lines it had; this is the orderly end, not the only one.
     void close();
 
+    // The file this writer keeps, which is where a reader of the same record has to look. The name
+    // is not one to spell again later: it carries the instant the first line was written at, and
+    // asking for a name after that instant spells a different file.
+    [[nodiscard]] QString filePath() const;
+
     [[nodiscard]] bool isOpen() const;
     [[nodiscard]] QString errorString() const;
 

@@ -188,8 +188,9 @@ void LogicRunnerP::requestRpsForAction(const QStringList &playerNames)
 // NOLINTNEXTLINE(readability-make-member-function-const)
 void LogicRunnerP::rpsResult(const QHash<QString, QMdmmCore::Data::RockPaperScissors> &replies)
 {
-    // Each agent records the round event it broadcasts in its connection's roundEventLog (see
-    // ServerConnectionP::sendRockPaperScissorsNotified), for the per-agent reconnect catch-up.
+    // Each agent broadcasts the round event to every seat, and each seat's connection writes it into
+    // that seat's record as it is produced (see ServerConnectionP::recordPacket). The record is what
+    // a reconnecting peer's catch-up reads, so there is no separate per-round log to keep.
     for (Agent *agent : std::as_const(agents))
         agent->notifyRockPaperScissors(replies);
 }
@@ -275,22 +276,11 @@ void LogicRunnerP::upgradeResult(const QHash<QString, QList<QMdmmCore::Data::Upg
     for (Agent *agent : std::as_const(agents))
         agent->notifyRoundStart();
 
-    // A new round begins: drop the previous round's events so the next round's log restarts empty
-    // (the client resets its per-round event counter on notifyRoundStart, mirroring this).
-    for (ServerConnectionP *conn : std::as_const(connections))
-        conn->clearRoundEventLog();
-
     emit roundStart();
 }
 
 void LogicRunnerP::roundOver()
 {
-    // The round's action phase is over: drop each connection's round-event log. A reconnect from
-    // here on is in the upgrade phase or the next round, where the old round's events are no longer
-    // needed.
-    for (ServerConnectionP *conn : std::as_const(connections))
-        conn->clearRoundEventLog();
-
     for (Agent *agent : std::as_const(agents))
         agent->notifyRoundOver();
 }

@@ -24,11 +24,11 @@ class TranscriptWriterP;
 enum class RecordDirection : uint8_t;
 
 // The server-side plumbing for one connected player: the socket, the request timer, the silence
-// deadline, the current request state, the protocol dispatch tables, and the round-event log. It is
-// a *companion* to an Agent (composition, not inheritance): the Agent owns the player identity
-// (name / screen name / state), while the ServerConnectionP owns everything tied to the wire. This
-// split lets a socket-less local agent exist later without dragging socket machinery into the
-// Agent type.
+// deadline, the current request state, the protocol dispatch tables, and the record of the game this
+// player's seat was part of. It is a *companion* to an Agent (composition, not inheritance): the
+// Agent owns the player identity (name / screen name / state), while the ServerConnectionP owns
+// everything tied to the wire. This split lets a socket-less local agent exist later without
+// dragging socket machinery into the Agent type.
 class QMDMMNETWORKING_PRIVATE_EXPORT ServerConnectionP : public QObject
 {
     Q_OBJECT
@@ -80,19 +80,25 @@ public:
     // forever is a decision about a request, not about a connection that may already be gone.
     QTimer *heartbeatDeadline;
 
-    // Round-event log: every round-event packet this connection has broadcast (rps / action-order
-    // / action / upgrade), in send order. The list index IS the round-event sequence number (events
-    // are appended in broadcast order, and the client counts one per event it receives), so no
-    // explicit sequence is stored and no sorting is needed. Used for the per-agent precise
-    // catch-up on reconnect (backlog "precise catch-up"): a reconnecting client is replayed only
-    // the events it missed, in send order.
-    QList<QMdmmCore::Packet> roundEventLog;
-
-    void clearRoundEventLog();
+    // The catch-up a peer that comes back is given: every line the record holds after the last
+    // round event the peer says it was handed, put on the wire in the order it was written. The
+    // record is the only place those events still exist -- each was produced once, when this
+    // connection broadcast it, and the file holds that production (see recordPacket). What the peer
+    // reports is how many round events it received before it went away, counted from the round it
+    // was playing: the scan therefore begins at the round that was current when the socket went
+    // away, which the record itself says (its round-start line), and not at the last round start in
+    // the file, which may be one the peer never reached.
     void replayMissedRoundEvents(int lastRoundEventSeq) const;
 
-    // Reconnect on the wire layer (D-018): rebind the socket and replay the round events the
-    // reconnecting client missed. The logic-side half of a reconnect (restore online/trust +
+    // The catch-up above, addressed in the record's own numbering: how many lines this connection
+    // has written into the record so far, and the same count as it stood when the socket went away.
+    // The count as it stood then is what tells the lines produced before the peer left from the ones
+    // produced while it was away, and so which round start the peer had reached.
+    qsizetype recordLines;
+    qsizetype recordLinesWhenTheSocketWentAway;
+
+    // Reconnect on the wire layer (D-018): rebind the socket and replay what the reconnecting client
+    // missed. The logic-side half of a reconnect (restore online/trust +
     // state snapshot) lives on LogicRunner::reconnectAgent, which only deals with agents.
     void reconnect(Socket *_socket, int lastRoundEventSeq);
 
@@ -163,12 +169,14 @@ private:
     void emitPacket(const QMdmmCore::Packet &packet);
 
     // Adds one packet to this player's record of the game: everything this connection produces and
-    // everything it receives, in the order it went over the wire, one packet to a line. The file
-    // is created by the first packet and closed once the game over has been written into it, after
-    // which the record takes nothing more, and it belongs to this connection alone -- the up-link
-    // lines in it are the ones this player sent, never another player's. A packet the connection
-    // could not put on the wire (no socket left to send it on) is not recorded, because it is not
-    // part of what the game did. The direction is given by the caller: this end knows which way the
+    // everything it receives, in the order they were produced and received, one packet to a line. The
+    // file is created by the first packet and closed once the game over has been written into it,
+    // after which the record takes nothing more, and it belongs to this connection alone -- the
+    // up-link lines in it are the ones this player sent, never another player's. What it holds is
+    // what this seat was produced in the game, which is not the same as what reached the peer: a
+    // packet produced while the peer was away has no socket to go out on, and the record keeps it
+    // all the same, because that production is what the catch-up hands the peer when it comes back
+    // and nothing else holds it. The direction is given by the caller: this end knows which way the
     // packet it is handing over was going, and the packet does not say.
     void recordPacket(const QMdmmCore::Packet &packet, RecordDirection direction);
 

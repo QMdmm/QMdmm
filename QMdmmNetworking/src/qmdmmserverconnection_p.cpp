@@ -97,6 +97,8 @@ ServerConnectionP::ServerConnectionP(Agent *agent, const QMdmmCore::LogicConfigu
     , requestTimeoutEnabled(sessionConfiguration.requestTimeout() > 0)
     , requestTimer(new QTimer(this))
     , heartbeatDeadline(new QTimer(this))
+    , recordLines(0)
+    , recordLinesWhenTheSocketWentAway(0)
     , recordState(RecordState::Recording)
 {
     // The record of the game this connection carries. Both directions are written from a single
@@ -199,6 +201,11 @@ void ServerConnectionP::onSocketDisconnected()
         socket->deleteLater();
         socket = nullptr;
     }
+
+    // The record as it stood when the peer left. Lines written after this one were produced for a
+    // seat nobody was listening to yet, and are what the catch-up has to hand over (see
+    // replayMissedRoundEvents); the lines up to it are the ones the peer was there for.
+    recordLinesWhenTheSocketWentAway = recordLines;
 
     // The deadline is about a peer that is holding a socket; with no socket there is nothing left
     // to give up on. A reconnect arms it again through setSocket().
@@ -638,7 +645,6 @@ void ServerConnectionP::sendRockPaperScissorsNotified(const QHash<QString, QMdmm
     for (QHash<QString, QMdmmCore::Data::RockPaperScissors>::const_iterator it = replies.constBegin(); it != replies.constEnd(); ++it)
         ob.insert(it.key(), static_cast<int>(it.value()));
     QMdmmCore::Packet packet(QMdmmCore::Protocol::NotifyRockPaperScissors, ob);
-    roundEventLog.append(packet);
     emitPacket(packet);
 }
 
@@ -648,7 +654,6 @@ void ServerConnectionP::sendActionOrderNotified(const QStringList &result)
     for (const QString &playerName : result)
         arr.append(playerName);
     QMdmmCore::Packet packet(QMdmmCore::Protocol::NotifyActionOrder, arr);
-    roundEventLog.append(packet);
     emitPacket(packet);
 }
 
@@ -678,7 +683,6 @@ void ServerConnectionP::sendActionNotified(const QString &playerName, QMdmmCore:
     }
 
     QMdmmCore::Packet packet(QMdmmCore::Protocol::NotifyAction, ob);
-    roundEventLog.append(packet);
     emitPacket(packet);
 }
 
@@ -697,31 +701,94 @@ void ServerConnectionP::sendUpgradeNotified(const QHash<QString, QList<QMdmmCore
         ob.insert(it.key(), arr);
     }
     QMdmmCore::Packet packet(QMdmmCore::Protocol::NotifyUpgrade, ob);
-    roundEventLog.append(packet);
     emitPacket(packet);
-}
-
-void ServerConnectionP::clearRoundEventLog()
-{
-    roundEventLog.clear();
 }
 
 void ServerConnectionP::replayMissedRoundEvents(int lastRoundEventSeq) const
 {
-    // roundEventLog is ordered by send order, and its index IS the round-event sequence number
-    // (see roundEventLog in qmdmmlogicrunner_p.h), which equals the client's received-event
-    // counter. Replaying in-place needs no sorting: skip the first `lastRoundEventSeq` events the
-    // client already got and re-send the rest, in order.
+    // The catch-up is read out of the record this connection wrote, line by line: the events are in
+    // there because they were produced once, when this connection broadcast them (see recordPacket),
+    // and the file is the only place that production is still held. Straight onto the socket, not
+    // through emitPacket: what happens here is a transmission of what the connection produced
+    // earlier, not another production, and a record that took a line per transmission would end up
+    // holding the round's events twice over.
     //
-    // Straight onto the socket, not through emitPacket: these events were produced once, when this
-    // connection broadcast them, so the record either has the line written for each or turned it
-    // down while there was no socket to write through. What happens here is a transmission of what
-    // the connection produced earlier, not another production, and a record that took a line per
-    // transmission would end up with the round's events twice over.
+    // Which lines the peer missed: it reports how many round events it was handed before it went
+    // away, so the answer is everything after the last of them. The count is the round's own -- a
+    // client counts from the round start it received last, and starts over at the next one -- so the
+    // scan begins at the round start that was current when the socket went away. That line is found
+    // among the lines the record held before the socket went away, and not by taking the last round
+    // start in the file: a round may have started while the peer was away, and skipping the count it
+    // reports out of that round would skip events it never saw.
     if (socket == nullptr)
         return;
-    for (int i = lastRoundEventSeq; i < roundEventLog.size(); ++i)
-        emit socket->sendPacket(roundEventLog.at(i));
+    if (lastRoundEventSeq < 0)
+        return;
+    if (transcript == nullptr)
+        return;
+
+    // The file the writer opened, asked for rather than spelled again: a record's name carries the
+    // instant its first line was written at, so a name made here would point at a file that does not
+    // exist.
+    TranscriptReaderP reader(transcript->filePath(), RecordRead::Growing);
+    QList<RecordLine> lines;
+    RecordLine line;
+    while (reader.nextLine(line))
+        lines.append(line);
+    if (!reader.errorString().isEmpty()) {
+        qWarning().noquote() << u"the catch-up for "_s + agent->objectName() + u" reads no record: "_s + reader.errorString();
+        return;
+    }
+
+    auto isOut = [](const RecordLine &recordLine) { return recordLine.direction.has_value() && *recordLine.direction == RecordDirection::Out; };
+    auto isRoundEvent = [](QMdmmCore::Protocol::NotifyId notifyId) {
+        return notifyId == QMdmmCore::Protocol::NotifyRockPaperScissors || notifyId == QMdmmCore::Protocol::NotifyActionOrder || notifyId == QMdmmCore::Protocol::NotifyAction
+            || notifyId == QMdmmCore::Protocol::NotifyUpgrade;
+    };
+
+    qsizetype roundStart = -1;
+    for (qsizetype i = 0; i < recordLinesWhenTheSocketWentAway && i < lines.size(); ++i) {
+        if (!isOut(lines.at(i)))
+            continue;
+        const QMdmmCore::Packet packet = QMdmmCore::Packet::fromJson(lines.at(i).packet);
+        if (packet.type() == QMdmmCore::Protocol::TypeNotify && packet.notifyId() == QMdmmCore::Protocol::NotifyRoundStart)
+            roundStart = i;
+    }
+    if (roundStart < 0)
+        return;
+
+    // The line the peer's count puts it at: the round event a peer that has been handed `n` of them
+    // is waiting for the next one after. A peer that reports more events than the record holds never
+    // got past this round, so there is nothing here it did not already have.
+    qsizetype from = roundStart + 1;
+    int handed = 0;
+    bool found = lastRoundEventSeq == 0;
+    for (qsizetype i = roundStart + 1; i < lines.size() && !found; ++i) {
+        if (!isOut(lines.at(i)))
+            continue;
+        const QMdmmCore::Packet packet = QMdmmCore::Packet::fromJson(lines.at(i).packet);
+        if (packet.type() != QMdmmCore::Protocol::TypeNotify || !isRoundEvent(packet.notifyId()))
+            continue;
+        ++handed;
+        if (handed == lastRoundEventSeq) {
+            from = i + 1;
+            found = true;
+        }
+    }
+    if (!found)
+        return;
+
+    // Everything after that line, in the order it was written. Only the down-link is sent -- the
+    // up-link lines are the peer's own packets, and a line that is not a notify is a request, which
+    // the room asked and answered in its own time and which a catch-up must not ask again.
+    for (qsizetype i = from; i < lines.size(); ++i) {
+        if (!isOut(lines.at(i)))
+            continue;
+        const QMdmmCore::Packet packet = QMdmmCore::Packet::fromJson(lines.at(i).packet);
+        if (packet.type() != QMdmmCore::Protocol::TypeNotify)
+            continue;
+        emit socket->sendPacket(packet);
+    }
 }
 
 void ServerConnectionP::reconnect(Socket *_socket, int lastRoundEventSeq)
@@ -730,10 +797,9 @@ void ServerConnectionP::reconnect(Socket *_socket, int lastRoundEventSeq)
     // socket to nullptr before this point, so nothing gets double-deleted.
     setSocket(_socket);
 
-    // Precise catch-up: replay the round events the client missed. The client reported how many
-    // round events it received before the drop (lastRoundEventSeq); every event this connection
-    // broadcast while the client was gone is replayed in send order, skipping the first
-    // `lastRoundEventSeq` (already received). See replayMissedRoundEvents.
+    // Precise catch-up: replay what the client missed. The client reported how many round events it
+    // received before the drop (lastRoundEventSeq); every line this connection produced after the
+    // last of those is replayed in the order it was written. See replayMissedRoundEvents.
     replayMissedRoundEvents(lastRoundEventSeq);
 }
 
@@ -761,12 +827,11 @@ void ServerConnectionP::recordPacket(const QMdmmCore::Packet &packet, RecordDire
     if (recordState != RecordState::Recording)
         return;
 
-    // A packet this connection has no socket left to put on the wire never reaches the peer, so it
-    // is not part of the game this file is the record of. The receiving side cannot arrive here
-    // without a socket: its own caller has already turned away.
-    if (socket == nullptr)
-        return;
-
+    // No socket is not a reason to leave the packet out. What this seat was produced in the game is
+    // the record's subject, and a packet produced while the peer is away is precisely what the
+    // catch-up hands it on reconnect (see replayMissedRoundEvents) -- dropping it here would leave
+    // that part of the game in no file at all. The up-link side cannot arrive here without a socket:
+    // its own caller has already turned away.
     if (!transcript)
         transcript = std::make_unique<TranscriptWriterP>(transcriptFilePath(agent->objectName()));
 
@@ -777,6 +842,7 @@ void ServerConnectionP::recordPacket(const QMdmmCore::Packet &packet, RecordDire
         qWarning().noquote() << u"the record of "_s + agent->objectName() + u" stops here: "_s + transcript->errorString();
         return;
     }
+    ++recordLines;
 
     // The game over is the last thing the record holds, so the file is closed when that line is in
     // it rather than when the connection goes away: the two are not the same moment, and a
