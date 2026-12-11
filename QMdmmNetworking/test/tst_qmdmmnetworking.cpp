@@ -5158,7 +5158,7 @@ void tst_QMdmmNetworking::client_playsARecordAtThePaceItWasWritten()
     // And the pacer takes those distances rather than the pace: the second seat lands a distance after
     // the first, measured from the signal the first one raises, so the reading is of the wait between
     // them rather than of how long the case took. A wait cannot come back sooner than the distance it
-    // was given.
+    // was given -- the pacer is a precise timer for that reason, since a coarse one may wake early.
     Client paced(ClientConfiguration {}, nullptr);
     QVERIFY(paced.beginReplay(stampedPath));
     paced.setReplayInterval(fixedPaceMs);

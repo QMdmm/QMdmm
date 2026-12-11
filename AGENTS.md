@@ -301,6 +301,10 @@ Read these before touching code:
   yourself -- it cannot come back sooner than the time you held it -- but not
   against a ceiling, because a ceiling is a statement about the machine, and
   the machine the assertion runs on is not the one it was written on.
+- That lower bound is only as good as the thing that holds the delay. A
+  `QTimer` is a `Qt::CoarseTimer` unless told otherwise, and a coarse timer may
+  wake up to 5% sooner than the interval it was given, so a delay it holds is
+  not a floor; make it `Qt::PreciseTimer` before relying on one.
 
 ### Counts in comments and documentation
 

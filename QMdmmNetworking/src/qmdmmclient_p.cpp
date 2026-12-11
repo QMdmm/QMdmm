@@ -147,7 +147,15 @@ ClientP::ClientP(ClientConfiguration clientConfiguration, Client *q)
     // The pacer of a stepwise replay. Single-shot and re-armed by its own slot: a repeating timer
     // whose interval is changed mid-flight restarts on the new one immediately, which would move
     // the next packet closer than the caller asked for.
+    //
+    // Precise, unlike the timers above it: what this one holds is the pace of a replay, and a pace
+    // is a promise that the next packet does not arrive before the instant the record gives it. A
+    // QTimer is a coarse timer by default and a coarse timer may wake up to 5% sooner than the
+    // interval it was given -- CI cells read 392, 393 and 394 ms for a distance of 400 -- so the
+    // promise only holds on a precise one. A replay waits hundreds of milliseconds per packet,
+    // where the extra wakeup costs nothing worth counting.
     replayPacer->setSingleShot(true);
+    replayPacer->setTimerType(Qt::PreciseTimer);
     replayPacer->setObjectName(u"replayPacer"_s);
     connect(replayPacer, &QTimer::timeout, this, &ClientP::replayPacerTimeout);
 }
