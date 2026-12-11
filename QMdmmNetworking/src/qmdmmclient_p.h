@@ -127,11 +127,17 @@ public:
     QMdmmCore::Protocol::RequestId currentRequest;
     QMdmmCore::Data::AgentState initialState;
 
-    // Number of round events received this round. The client increments this counter by one for
-    // every round-event notify it receives (and resets it on notifyRoundStart), and reports it on
-    // reconnect for the precise catch-up (see backlog "precise catch-up"). Its value doubles as
-    // the last received round-event sequence number.
-    int lastRoundEventSeq;
+    // How many notifications from agents this client has been handed, counted once per packet at
+    // the dispatcher (see socketPacketReceived) rather than in each handler, and counted before the
+    // handler judges the payload: the number is of what came over the wire, which is what the
+    // server lines its record up against for the catch-up (see
+    // ServerConnectionP::replayMissedNotifies). A line the handler turns away is a line the record
+    // holds and the client has seen, so leaving it out of the number would put the peer one behind
+    // the line it was actually given, and the catch-up would hand that line over again.
+    //
+    // Counted from the record's own beginning: it starts at zero and is never reset, so it also
+    // stands for the record line the peer had reached when it went away.
+    int receivedNotifyCount;
 
     void requestRockPaperScissors(const QJsonValue &value);
     void requestActionOrder(const QJsonValue &value);

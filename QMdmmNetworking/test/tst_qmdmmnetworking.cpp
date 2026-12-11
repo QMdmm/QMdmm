@@ -442,6 +442,7 @@ private slots:
     void sessionConfiguration_answersAsTheServerConfigurationDoes();
     void server_keepsOneFilePerConnection();
     void server_catchUpHandsOverWhatTheRecordHolds();
+    void client_reportsEveryNotifyItWasHanded();
     void client_keepsItsOwnRecordOfTheGame();
     void client_rebuildsTheGameFromTheNotifiesItRecorded();
     void client_playsARecordOnePacketAtATime();
@@ -4435,8 +4436,10 @@ void tst_QMdmmNetworking::server_catchUpHandsOverWhatTheRecordHolds()
         return count;
     };
 
-    // The round events a record holds: the ones the client counts off its own reception, named the
-    // way QMdmmCore names them rather than the way this case names them.
+    // The round events a record holds, named the way QMdmmCore names them rather than the way this
+    // case names them. They are what closes the case below: the peer reports a count of the
+    // notifications it was handed, and what it ends up holding of these has to come to the number
+    // of them the record holds.
     auto roundEventsIn = [&packetsIn](const QString &path) {
         int count = 0;
         for (const Packet &packet : packetsIn(path)) {
@@ -4545,16 +4548,106 @@ void tst_QMdmmNetworking::server_catchUpHandsOverWhatTheRecordHolds()
     QTRY_COMPARE_WITH_TIMEOUT(stateChangesCaughtUp, stateChangesWhileAway, exchangeArrivesWithinMs);
 
     // And nothing the peer had already been handed came back. The count it reports is what draws that
-    // line: the round events before it are the ones it sat through, and a catch-up that skipped none
-    // of them would have it read that stretch of the round a second time. What it has been handed in
-    // all therefore comes to the number of round-event lines its record holds -- no more, which is
-    // what a repeated line would make it, and no fewer, which is what a dropped one would.
+    // line: the notifications before it are the ones it was handed, and a catch-up that skipped none
+    // of them would have it read that stretch again. What it has been handed in all
+    // therefore comes to the number of round-event lines its record holds -- no more, which is what
+    // a repeated line would make it, and no fewer, which is what a dropped one would.
     QTRY_COMPARE_WITH_TIMEOUT(roundEventsHanded.value(dropped), roundEventsIn(droppedRecord), exchangeArrivesWithinMs);
 
     // And the record gained nothing for the catch-up: those lines were produced once, when this
     // connection wrote them, and what happened here was a transmission of them, not another
     // production. A record that took a line per transmission would hold the round's events twice over.
     QCOMPARE(actionsIn(droppedRecord).size(), actionsWhileAway);
+}
+
+// What a sign-in reports is how many notifications from agents the client was handed, and the server
+// lines its record up against that number when it catches the peer up (see
+// ServerConnectionP::replayMissedNotifies). The number is therefore a reading of the wire and not of
+// what the client could put to use: the line is in the record either way, so a count that left an
+// unusable one out would have the catch-up hand that line over again on top of the ones it is for.
+//
+// The peer is a raw TCP server, which is what lets the case put a payload on the wire that the
+// handler turns away -- and turning one away is not a quiet refusal on this side: the handler's own
+// guard reports a protocol error, so the client drops that connection and opens another. The number
+// is read off the sign-in of that next connection, the same field the server reads, arriving over
+// the same wire, and the drop in between is what makes the case need nothing to wait on: the line
+// whose arrival has to be shown is the one that ended the connection.
+//
+// The first sign-in carries the number as well, and it is zero there: the version notice the client
+// has just answered is from the server half rather than from an agent, so it is not one of these.
+void tst_QMdmmNetworking::client_reportsEveryNotifyItWasHanded()
+{
+    QTcpServer rawServer;
+    QVERIFY(rawServer.listen(QHostAddress::LocalHost, 0));
+
+    QList<int> reportedCounts;
+    int linksAccepted = 0;
+
+    // clang-format off
+    // Left as written: the formatter folds this into one line whose length is the argument list,
+    // which is harder to read than the split form it replaces.
+    auto put = [](QTcpSocket *socket, QMdmmCore::Protocol::NotifyId notifyId, const QJsonValue &value) {
+        socket->write(QMdmmCore::Packet(notifyId, value).serialize().append('\n'));
+    };
+    // clang-format on
+
+    QObject::connect(&rawServer, &QTcpServer::newConnection, &rawServer, [&rawServer, &reportedCounts, &linksAccepted, &put]() {
+        QTcpSocket *socket = rawServer.nextPendingConnection();
+        ++linksAccepted;
+
+        // The number every sign-in carries, read off the wire in the order the sign-ins arrive.
+        QObject::connect(socket, &QTcpSocket::readyRead, socket, [socket, &reportedCounts]() {
+            while (socket->canReadLine()) {
+                const QMdmmCore::Packet packet = QMdmmCore::Packet::fromJson(socket->readLine());
+                if (packet.type() == QMdmmCore::Protocol::TypeNotify && packet.notifyId() == QMdmmCore::Protocol::NotifySignIn)
+                    reportedCounts << packet.value().toObject().value(u"receivedNotifyCount"_s).toInt();
+            }
+        });
+
+        QJsonObject version;
+        version.insert(u"versionNumber"_s, QMdmmCore::Global::version().toString());
+        version.insert(u"protocolVersion"_s, QMdmmCore::Protocol::version());
+        put(socket, QMdmmCore::Protocol::NotifyVersion, version);
+
+        // The game as the record knows it, and then the line the client cannot use. Written after
+        // the greeting on the same socket and read in that order: the sign-in the greeting draws is
+        // sent from inside its own handler, so it is on the wire before either of these.
+        if (linksAccepted == 1) {
+            QJsonObject game;
+            game.insert(u"logic"_s, LogicConfiguration::defaults());
+            game.insert(u"session"_s, SessionConfiguration::defaults());
+            put(socket, QMdmmCore::Protocol::NotifyConfiguration, game);
+
+            QJsonObject ghost;
+            ghost.insert(u"playerName"_s, u"ghost"_s);
+            ghost.insert(u"screenName"_s, u"ghost"_s);
+            ghost.insert(u"agentState"_s, 0);
+            put(socket, QMdmmCore::Protocol::NotifyPlayerAdded, ghost);
+
+            // An action for a player the client has never been told about: the handler turns it away
+            // without applying anything, and the guard it returns through drops the connection.
+            QJsonObject stray;
+            stray.insert(u"playerName"_s, u"nobody"_s);
+            stray.insert(u"action"_s, static_cast<int>(Data::DoNothing));
+            put(socket, QMdmmCore::Protocol::NotifyAction, stray);
+        }
+
+        socket->flush();
+    });
+
+    auto *client = new Client(ClientConfiguration(), &rawServer);
+
+    QVERIFY(client->connectToHost(u"qmdmm://127.0.0.1:%1"_s.arg(rawServer.serverPort()), Data::StateOnline));
+
+    // A sign-in per connection: the one that opened the game, and the one the connection was
+    // reopened with.
+    QTRY_COMPARE_WITH_TIMEOUT(static_cast<int>(reportedCounts.size()), 2, 10000);
+    QCOMPARE(reportedCounts.at(0), 0);
+
+    // Everything the client was handed over that connection, the turned-away action included: the
+    // configuration, the player added, and the action. A count of what the handlers applied would
+    // read one less here, and the catch-up would then hand that line over once more.
+    QCOMPARE(reportedCounts.at(1), 3);
 }
 
 // The record a client keeps of the game it played: its own account of the game, in a file of its

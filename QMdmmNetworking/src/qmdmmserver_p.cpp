@@ -126,14 +126,15 @@ void ServerP::signIn(Socket *socket, const QJsonValue &packetValue)
 #undef CONF
 #undef CONVERTAGENTSTATE
 
-        // The client reports how many round events it received before a drop, so the server can
-        // replay only the events it missed (precise catch-up). A fresh sign-in omits the field and
-        // defaults to 0 -- harmless, since a fresh room has an empty round-event log.
-        int lastRoundEventSeq = 0;
-        if (ob.contains(u"lastRoundEventSeq"_s)) {
-            QJsonValue vlastRoundEventSeq = ob.value(u"lastRoundEventSeq"_s);
-            if (vlastRoundEventSeq.isDouble())
-                lastRoundEventSeq = vlastRoundEventSeq.toInt();
+        // The client reports how many notifications from agents it was handed before a drop, so the
+        // server can replay only what came after the last of them (precise catch-up). A fresh
+        // sign-in omits the field and defaults to 0 -- harmless, since a seat that has just joined
+        // has no record to catch up on.
+        int receivedNotifyCount = 0;
+        if (ob.contains(u"receivedNotifyCount"_s)) {
+            QJsonValue vreceivedNotifyCount = ob.value(u"receivedNotifyCount"_s);
+            if (vreceivedNotifyCount.isDouble())
+                receivedNotifyCount = vreceivedNotifyCount.toInt();
         }
 
         // Reconnect path: a reconnecting player may live in ANY room, not just `current`. `current`
@@ -158,7 +159,7 @@ void ServerP::signIn(Socket *socket, const QJsonValue &packetValue)
                 return;
             }
 
-            conn->reconnect(socket, lastRoundEventSeq);
+            conn->reconnect(socket, receivedNotifyCount);
             if (runner->reconnectAgent(existing) != nullptr)
                 return;
 

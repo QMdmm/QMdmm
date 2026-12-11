@@ -103,7 +103,7 @@ ClientP::ClientP(ClientConfiguration clientConfiguration, Client *q)
     , newestAnsweredPing(-1)
     , currentRequest(QMdmmCore::Protocol::RequestInvalid)
     , initialState(QMdmmCore::Data::StateOffline)
-    , lastRoundEventSeq(0)
+    , receivedNotifyCount(0)
     , replayIndex(0)
     , recordState(RecordState::Recording)
     , replayed(false)
@@ -392,10 +392,11 @@ void ClientP::notifyVersion(const QJsonValue &value)
     signInOb.insert(u"playerName"_s, q->objectName());
     signInOb.insert(u"screenName"_s, clientConfiguration.screenName());
     signInOb.insert(u"agentState"_s, static_cast<int>(initialState));
-    // Report how many round events this client received before a drop, so the server can replay
-    // only the events it missed (precise catch-up). On a fresh sign-in this is 0 and the server's
-    // empty round-event log means nothing extra is replayed.
-    signInOb.insert(u"lastRoundEventSeq"_s, lastRoundEventSeq);
+    // Report how many notifications from agents this client had been handed before a drop, so the
+    // server can replay only what came after the last of them (see
+    // ServerConnectionP::replayMissedNotifies). On a fresh sign-in nothing has been handed over yet
+    // and there is no record to catch up on, so the zero needs no special case on either side.
+    signInOb.insert(u"receivedNotifyCount"_s, receivedNotifyCount);
     emit socket->sendPacket(QMdmmCore::Packet(QMdmmCore::Protocol::NotifySignIn, signInOb));
 
     // The connection is back and we re-signed in. Stop the retry loop and tell
@@ -597,8 +598,6 @@ void ClientP::notifyRoundStart(const QJsonValue &value [[maybe_unused]])
     // Without this, players would stay at the default Village place and every
     // place-dependent action (BuyKnife/Move/Slash/...) would fail locally.
     room->prepareForRoundStart();
-    // A new round begins: reset the round-event counter.
-    lastRoundEventSeq = 0;
     selfAgent->notifyRoundStart();
 }
 
@@ -631,7 +630,6 @@ void ClientP::notifyRockPaperScissors(const QJsonValue &value)
         replies.insert(playerName, rps);
     }
 
-    ++lastRoundEventSeq;
     selfAgent->notifyRockPaperScissors(replies);
     onRet_.dismiss();
 }
@@ -655,7 +653,6 @@ void ClientP::notifyActionOrder(const QJsonValue &value)
         result << playerName;
     }
 
-    ++lastRoundEventSeq;
     selfAgent->notifyActionOrder(result);
     onRet_.dismiss();
 }
@@ -737,7 +734,6 @@ void ClientP::notifyAction(const QJsonValue &value)
         break;
     }
 
-    ++lastRoundEventSeq;
     selfAgent->notifyAction(playerName, action, toPlayer, toPlace);
 
     // This replyed action should always be success, since it is judged in Server
@@ -789,7 +785,6 @@ void ClientP::notifyUpgrade(const QJsonValue &value)
         replies.insert(playerName, upgrades);
     }
 
-    ++lastRoundEventSeq;
     selfAgent->notifyUpgrade(replies);
 
     // This replyed upgrade should always be success, since it is judged in Server
@@ -1056,6 +1051,14 @@ void ClientP::socketPacketReceived(const QMdmmCore::Packet &packet)
     }
 
     if (packet.type() == QMdmmCore::Protocol::TypeNotify) {
+        // Counted here, at the entry every notification from an agent passes through, and before
+        // the handler is picked: what the count is about is the record -- the line the peer has
+        // been handed -- and a payload the handler then turns away was still a line of that record.
+        // Counting inside the handlers would leave the number short for every unusable line, and
+        // the catch-up would hand that line over again on top of the ones it is for.
+        if ((packet.notifyId() & QMdmmCore::Protocol::NotifyFromAgentMask) != 0)
+            ++receivedNotifyCount;
+
         // A notify from the server (pong / version) or from an agent (broadcast) is decoded and
         // handed to the Agent.
         if (((packet.notifyId() & QMdmmCore::Protocol::NotifyFromServerMask) != 0) || ((packet.notifyId() & QMdmmCore::Protocol::NotifyFromAgentMask) != 0)) {

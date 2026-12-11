@@ -61,7 +61,7 @@ enum NotifyId : uint16_t
 
     NotifyToServerMask = 0x4000,
     NotifyPingServer, // int64 epoch-ms timestamp
-    NotifySignIn, // string playerName, string screenName, int(AgentState) agentState, int lastRoundEventSeq
+    NotifySignIn, // string playerName, string screenName, int(AgentState) agentState, int receivedNotifyCount
     NotifyObserve, // string observerName, string playerName
     NotifyStateChange, // int (AgentState) agentState
 

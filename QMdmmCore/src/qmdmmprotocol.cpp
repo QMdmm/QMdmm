@@ -252,7 +252,11 @@ namespace v0 {
  * @brief A notify to server of sign in
  *
  * Wire format: @c {"playerName": string, "screenName": string, "agentState": int (AgentState),
- * "lastRoundEventSeq": int}.
+ * "receivedNotifyCount": int}.
+ *
+ * @c receivedNotifyCount is how many notifications from agents the client had been handed when it
+ * signed in, counted from the beginning of its own record of the game; the server replays what came
+ * after that many of them. It is a count of what arrived, not of what was put to use.
  *
  * @c agentState is a self-declaration: on a fresh sign-in the server stores it verbatim and does
  * not filter or validate the @c StateMaskTrust / @c StateMaskBot flags. Trust ("managed") and Bot

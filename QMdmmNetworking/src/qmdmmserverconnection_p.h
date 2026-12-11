@@ -81,26 +81,19 @@ public:
     QTimer *heartbeatDeadline;
 
     // The catch-up a peer that comes back is given: every line the record holds after the last
-    // round event the peer says it was handed, put on the wire in the order it was written. The
-    // record is the only place those events still exist -- each was produced once, when this
-    // connection broadcast it, and the file holds that production (see recordPacket). What the peer
-    // reports is how many round events it received before it went away, counted from the round it
-    // was playing: the scan therefore begins at the round that was current when the socket went
-    // away, which the record itself says (its round-start line), and not at the last round start in
-    // the file, which may be one the peer never reached.
-    void replayMissedRoundEvents(int lastRoundEventSeq) const;
-
-    // The catch-up above, addressed in the record's own numbering: how many lines this connection
-    // has written into the record so far, and the same count as it stood when the socket went away.
-    // The count as it stood then is what tells the lines produced before the peer left from the ones
-    // produced while it was away, and so which round start the peer had reached.
-    qsizetype recordLines;
-    qsizetype recordLinesWhenTheSocketWentAway;
+    // notification from an agent the peer says it was handed, put on the wire in the order it was
+    // written. The record is the only place that production still exists -- each line was produced
+    // once, when this connection broadcast it, and the file holds it (see recordPacket). What the
+    // peer reports is how many such notifications it received before it went away, and that number
+    // is read against the record's own order: the lines the peer's count is about are the down-link
+    // notify lines, so the n-th of them is the line its count leaves it at. No round has to be
+    // located for this -- the count runs from the record's beginning and is never reset.
+    void replayMissedNotifies(int receivedNotifyCount) const;
 
     // Reconnect on the wire layer (D-018): rebind the socket and replay what the reconnecting client
     // missed. The logic-side half of a reconnect (restore online/trust +
     // state snapshot) lives on LogicRunner::reconnectAgent, which only deals with agents.
-    void reconnect(Socket *_socket, int lastRoundEventSeq);
+    void reconnect(Socket *_socket, int receivedNotifyCount);
 
     void addRequest(QMdmmCore::Protocol::RequestId requestId, const QJsonValue &value);
 
@@ -165,7 +158,7 @@ private:
     // Where a packet this connection produces leaves it: written to the record, then put on the
     // wire. Both halves happen here because the record is of what this connection produced, and a
     // packet the connection merely puts on the wire a second time has not been produced again --
-    // which is why the catch-up below does not come through here (see replayMissedRoundEvents).
+    // which is why the catch-up below does not come through here (see replayMissedNotifies).
     void emitPacket(const QMdmmCore::Packet &packet);
 
     // Adds one packet to this player's record of the game: everything this connection produces and
