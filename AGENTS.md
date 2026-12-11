@@ -263,6 +263,37 @@ Read these before touching code:
 - Include the header where the declaration would have gone. The compiler needs
   it anyway, and it is the spelling that cannot part ways from Qt's.
 
+### Fixed-width integers come from `<cstdint>`
+
+- Spell a fixed-width integer `std::int32_t`, `std::uint64_t`, and write
+  `#include <cstdint>` in the translation unit that spells the name -- not in
+  a header it happens to include, and not left to another header to bring in.
+  Which other header pulls `<cstdint>` in is a fact about today's Qt, not a
+  fact about this tree.
+- The bare `int32_t` / `uint16_t` is not the standard name for it.
+  `<cstdint>` declares these in `std`; whether the global namespace also gets
+  them is left to each implementation, so code reading the bare name reads
+  something the standard does not promise. Nothing here catches that: a name
+  a header also declares globally is not an extension, so neither the
+  `-pedantic-errors` nor the extended-dialect switch-off in the top-level
+  `CMakeLists` has anything to reject.
+- Qt has its own spellings of the same widths -- `qint32`, `quint16`, the
+  `qlonglong` / `qulonglong` pair -- and ours are written with the std names.
+  The Qt spellings stay where Qt's own API hands them back: a value out of a
+  `QVariant`, `QElapsedTimer::elapsed()`, a Qt function being overridden. Two
+  vocabularies for one width is how a declaration and its definition end up
+  disagreeing about which of them they were written with.
+- This is not always a rename. Where `std::int64_t` is `long` (an LP64 Linux,
+  say) `qint64` was `long long`, and an overload or a comparison that took one
+  need not take the other: a `QJsonValue` built from the Qt spelling, or a
+  `QCOMPARE` against it, can turn ambiguous rather than merely convert. Say
+  which type is meant where the two disagree instead of leaning on the
+  conversion.
+- `qsizetype` is not in this family. It is the size type of Qt's own
+  containers, so it belongs in an expression about `QByteArray::size()` or
+  `QList::count()`, not in a parameter, a return type or a stored width of
+  our own.
+
 ### Doxygen commands use `@`
 
 - Spell every doxygen command with `@` -- `@defgroup`, `@ref`, `@ingroup`,
