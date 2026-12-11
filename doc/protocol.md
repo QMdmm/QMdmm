@@ -215,12 +215,17 @@ server stopped answering.
 A client that loses its connection may open a new one and sign in again with the same
 player name; that is how it rejoins the room it was in rather than becoming a second
 player. `receivedNotifyCount` is what makes the room continue rather than restart: it is
-the number of notifications from agents the client was handed, counted from the beginning
-of the game, and the server replays the ones written after that many of them. The count is
-of what arrived rather than of what was put to use, so a notification the client could not
-read still counts, and is not sent again. On such a sign-in the declared state is not
-re-read -- only the online flag comes back -- so a player that was managed before the drop
-is not managed after it and has to say so again.
+the number of notifications from agents the client was handed in the current generation
+of its seat, counted from the configuration line that generation begins at, and the
+server replays the ones written after that many of them, counted from the last
+configuration line in its own record of the same seat. The count is of what arrived
+rather than of what was put to use, so a notification the client could not read still
+counts, and is not sent again. A player dropped from a room that was not full does not
+keep its seat: the same name signs in again as a new player, which begins a new
+generation, and the count starts over with it rather than carrying the old one across. On
+such a sign-in the declared state is not re-read -- only the online flag comes back -- so
+a player that was managed before the drop is not managed after it and has to say so
+again.
 
 ## Version negotiation
 

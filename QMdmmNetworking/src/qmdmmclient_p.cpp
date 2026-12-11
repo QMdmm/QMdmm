@@ -1056,8 +1056,23 @@ void ClientP::socketPacketReceived(const QMdmmCore::Packet &packet)
         // been handed -- and a payload the handler then turns away was still a line of that record.
         // Counting inside the handlers would leave the number short for every unusable line, and
         // the catch-up would hand that line over again on top of the ones it is for.
-        if ((packet.notifyId() & QMdmmCore::Protocol::NotifyFromAgentMask) != 0)
+        if ((packet.notifyId() & QMdmmCore::Protocol::NotifyFromAgentMask) != 0) {
+            // A configuration is where a generation of this seat begins, and the count is measured
+            // from one: the server reads it against its own record from the last configuration line
+            // there (see ServerConnectionP::replayMissedNotifies). A player dropped from a room that
+            // was not full comes back as a new player, with a record of its own on the server side,
+            // while this end's record is the file it has been writing all along -- and a count
+            // that went on over that boundary would have the catch-up skip past every line of the
+            // new generation. Counting the configuration line itself as the generation's first line
+            // keeps both ends' arithmetic on the same footing.
+            //
+            // A reconnect re-sends the configuration as well, on a seat that has not changed hands.
+            // Clearing the count there costs nothing: the server's record gains that same line, and
+            // its next reading begins at it, so both ends move together.
+            if (packet.notifyId() == QMdmmCore::Protocol::NotifyConfiguration)
+                receivedNotifyCount = 0;
             ++receivedNotifyCount;
+        }
 
         // A notify from the server (pong / version) or from an agent (broadcast) is decoded and
         // handed to the Agent.

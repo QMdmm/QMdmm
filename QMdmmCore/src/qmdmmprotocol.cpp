@@ -254,9 +254,10 @@ namespace v0 {
  * Wire format: @c {"playerName": string, "screenName": string, "agentState": int (AgentState),
  * "receivedNotifyCount": int}.
  *
- * @c receivedNotifyCount is how many notifications from agents the client had been handed when it
- * signed in, counted from the beginning of its own record of the game; the server replays what came
- * after that many of them. It is a count of what arrived, not of what was put to use.
+ * @c receivedNotifyCount is how many notifications from agents the client had been handed in the
+ * generation of its seat that is current, counted from the configuration line that generation
+ * begins at; the server replays what came after that many of them, from the last configuration line
+ * in its own record of the same seat. It is a count of what arrived, not of what was put to use.
  *
  * @c agentState is a self-declaration: on a fresh sign-in the server stores it verbatim and does
  * not filter or validate the @c StateMaskTrust / @c StateMaskBot flags. Trust ("managed") and Bot

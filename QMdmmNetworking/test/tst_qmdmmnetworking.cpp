@@ -443,6 +443,7 @@ private slots:
     void server_keepsOneFilePerConnection();
     void server_catchUpHandsOverWhatTheRecordHolds();
     void client_reportsEveryNotifyItWasHanded();
+    void client_countsFromTheConfigurationItsGenerationStartsAt();
     void client_keepsItsOwnRecordOfTheGame();
     void client_rebuildsTheGameFromTheNotifiesItRecorded();
     void client_playsARecordOnePacketAtATime();
@@ -4558,6 +4559,40 @@ void tst_QMdmmNetworking::server_catchUpHandsOverWhatTheRecordHolds()
     // connection wrote them, and what happened here was a transmission of them, not another
     // production. A record that took a line per transmission would hold the round's events twice over.
     QCOMPARE(actionsIn(droppedRecord).size(), actionsWhileAway);
+
+    // The same seat dropped a second time, in the generation that has not changed hands: coming back
+    // was a production like any other, so this record now holds the configuration the catch-up re-sent
+    // (see LogicRunner::reconnectAgent), and the peer's count begins at that later line. The record's
+    // first line is the one the count of the generation before it began at, and a catch-up taking its
+    // reading from there would hand over the stretch between those lines -- lines the peer was handed
+    // a moment ago, over again. What moves with the generation here is the count the peer reports,
+    // which is what makes this second drop the question the first one cannot ask.
+    const int speechesBeforeSecondDrop = countNotify(droppedRecord, Protocol::NotifySpoken);
+    dropped->disconnectFromHost();
+    QVERIFY(!dropped->isConnected());
+
+    int speechesCaughtUpAgain = 0;
+    connect(dropped->agent(), &Agent::speakNotified, &server, [&speechesCaughtUpAgain](const QString &, const QString &content) {
+        if (content == u"still here again"_s)
+            ++speechesCaughtUpAgain;
+    });
+
+    // The room is still waiting on the other seat's answer, so the round does not move on its own,
+    // and what this drop has produced for the peer is a line of the record. Its content is its own, so
+    // an arrival of it can only be the catch-up: nothing was put on the wire for it at the time.
+    stayed->agent()->speak(u"still here again"_s);
+    QTRY_VERIFY_WITH_TIMEOUT(countNotify(droppedRecord, Protocol::NotifySpoken) > speechesBeforeSecondDrop, exchangeArrivesWithinMs);
+
+    snapshotArrived = false;
+    reconnected = false;
+    QVERIFY(dropped->connectToHost(host, Data::StateOnline));
+    QTRY_VERIFY_WITH_TIMEOUT(reconnected, exchangeArrivesWithinMs);
+
+    QTRY_COMPARE_WITH_TIMEOUT(speechesCaughtUpAgain, 1, exchangeArrivesWithinMs);
+
+    // And nothing was handed over twice this time either: the count the peer reports begins at the
+    // configuration the record's last one is, so the lines before it are not in the arithmetic.
+    QTRY_COMPARE_WITH_TIMEOUT(roundEventsHanded.value(dropped), roundEventsIn(droppedRecord), exchangeArrivesWithinMs);
 }
 
 // What a sign-in reports is how many notifications from agents the client was handed, and the server
@@ -4648,6 +4683,96 @@ void tst_QMdmmNetworking::client_reportsEveryNotifyItWasHanded()
     // configuration, the player added, and the action. A count of what the handlers applied would
     // read one less here, and the catch-up would then hand that line over once more.
     QCOMPARE(reportedCounts.at(1), 3);
+}
+
+// The number a sign-in reports is measured from the line a generation of the seat begins at, and a
+// configuration is that line. A seat can change hands under one client: a player dropped from a room
+// that was not full is removed from it, and the same name signing in again is a new player, with a
+// record of its own on the server side -- while this end's record is the file it has been writing
+// all along (see ClientP::recordPacket). A count that ran on over that boundary would be lined up
+// against a record that begins after it, and the catch-up would skip past the whole new generation
+// without a word: the numbers would still parse, and nothing would be sent.
+//
+// Two links, each ended by a line the client cannot use, and the numbers read off the three sign-ins
+// they draw. The first is zero, since nothing has been handed over yet; the second is the tally of
+// the generation the first link opened; the third counts from the second link's own configuration --
+// that line included, and nothing of the generation before it. The second link carries one line fewer
+// than the first on purpose: a count that went on would read neither of these two numbers.
+void tst_QMdmmNetworking::client_countsFromTheConfigurationItsGenerationStartsAt()
+{
+    QTcpServer rawServer;
+    QVERIFY(rawServer.listen(QHostAddress::LocalHost, 0));
+
+    QList<int> reportedCounts;
+    int linksAccepted = 0;
+
+    // clang-format off
+    // Left as written: the formatter folds this into one line whose length is the argument list,
+    // which is harder to read than the split form it replaces.
+    auto put = [](QTcpSocket *socket, QMdmmCore::Protocol::NotifyId notifyId, const QJsonValue &value) {
+        socket->write(QMdmmCore::Packet(notifyId, value).serialize().append('\n'));
+    };
+    // clang-format on
+
+    QObject::connect(&rawServer, &QTcpServer::newConnection, &rawServer, [&rawServer, &reportedCounts, &linksAccepted, &put]() {
+        QTcpSocket *socket = rawServer.nextPendingConnection();
+        ++linksAccepted;
+
+        QObject::connect(socket, &QTcpSocket::readyRead, socket, [socket, &reportedCounts]() {
+            while (socket->canReadLine()) {
+                const QMdmmCore::Packet packet = QMdmmCore::Packet::fromJson(socket->readLine());
+                if (packet.type() == QMdmmCore::Protocol::TypeNotify && packet.notifyId() == QMdmmCore::Protocol::NotifySignIn)
+                    reportedCounts << packet.value().toObject().value(u"receivedNotifyCount"_s).toInt();
+            }
+        });
+
+        QJsonObject version;
+        version.insert(u"versionNumber"_s, QMdmmCore::Global::version().toString());
+        version.insert(u"protocolVersion"_s, QMdmmCore::Protocol::version());
+        put(socket, QMdmmCore::Protocol::NotifyVersion, version);
+
+        // A generation per link, each with a line the client turns away: that line is what ends the
+        // link, so the next sign-in needs nothing to wait on.
+        if (linksAccepted <= 2) {
+            QJsonObject game;
+            game.insert(u"logic"_s, LogicConfiguration::defaults());
+            game.insert(u"session"_s, SessionConfiguration::defaults());
+            put(socket, QMdmmCore::Protocol::NotifyConfiguration, game);
+
+            // Only the first generation holds a second player: it is what makes the two tallies
+            // differ, so that neither of the numbers the third sign-in could carry goes unread.
+            if (linksAccepted == 1) {
+                QJsonObject ghost;
+                ghost.insert(u"playerName"_s, u"ghost"_s);
+                ghost.insert(u"screenName"_s, u"ghost"_s);
+                ghost.insert(u"agentState"_s, 0);
+                put(socket, QMdmmCore::Protocol::NotifyPlayerAdded, ghost);
+            }
+
+            QJsonObject stray;
+            stray.insert(u"playerName"_s, u"nobody"_s);
+            stray.insert(u"action"_s, static_cast<int>(Data::DoNothing));
+            put(socket, QMdmmCore::Protocol::NotifyAction, stray);
+        }
+
+        socket->flush();
+    });
+
+    auto *client = new Client(ClientConfiguration(), &rawServer);
+
+    QVERIFY(client->connectToHost(u"qmdmm://127.0.0.1:%1"_s.arg(rawServer.serverPort()), Data::StateOnline));
+
+    // A sign-in per connection, and the waits the retry loop puts between them.
+    QTRY_COMPARE_WITH_TIMEOUT(static_cast<int>(reportedCounts.size()), 3, 10000);
+    QCOMPARE(reportedCounts.at(0), 0);
+
+    // The first generation: the configuration, the player added, and the action turned away -- what
+    // the case above counts.
+    QCOMPARE(reportedCounts.at(1), 3);
+
+    // The second: its configuration and its action, and nothing of the generation before it. A count
+    // measured from the first line of the session would read both generations added together instead.
+    QCOMPARE(reportedCounts.at(2), 2);
 }
 
 // The record a client keeps of the game it played: its own account of the game, in a file of its

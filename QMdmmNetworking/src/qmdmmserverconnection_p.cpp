@@ -709,10 +709,15 @@ void ServerConnectionP::replayMissedNotifies(int receivedNotifyCount) const
     // produced earlier, not another production, and a record that took a line per transmission would
     // end up holding them twice over.
     //
-    // Which lines the peer missed: it reports how many of these notifications it was handed before
-    // it went away, so the answer is everything after the last of them -- the count is of the same
-    // lines this scan walks, and it runs from the record's beginning, so no round has to be located
-    // and nothing resets it.
+    // Which lines the peer missed: it reports how many of these notifications it was handed in the
+    // generation of its seat that is current, so the answer is everything after those. A generation
+    // begins at a configuration line, and the count is measured from one of those -- this end reads
+    // its own record from the last configuration line in it, which is the line the peer's count
+    // starts at. Counting from the file's first line instead would be right only while a seat never
+    // changes hands: a player dropped from a room that was not full comes back as a new player, and
+    // its own record of the game goes on in the file it has been writing all along, so its count
+    // would run from a configuration line that is not in this file at all. Only a generation's own
+    // lines are counted, and the ones before it are left out of the arithmetic rather than skipped.
     if (socket == nullptr)
         return;
     if (receivedNotifyCount < 0)
@@ -747,19 +752,28 @@ void ServerConnectionP::replayMissedNotifies(int receivedNotifyCount) const
     };
 
     QList<QMdmmCore::Packet> handedOver;
+    // Where the generation the peer's count is about begins: the last configuration line this
+    // record holds, which is the one the peer's count starts at. A re-sent configuration is a line
+    // of the same record and of the same seat, so it moves this along with the peer's own count --
+    // the two stay on the same line without either end having to say which generation it is on.
+    qsizetype generationStart = 0;
     for (const RecordLine &recordLine : lines) {
         const QMdmmCore::Packet packet = QMdmmCore::Packet::fromJson(recordLine.packet);
-        if (isHandedOver(packet, recordLine))
-            handedOver.append(packet);
+        if (!isHandedOver(packet, recordLine))
+            continue;
+        if (packet.notifyId() == QMdmmCore::Protocol::NotifyConfiguration)
+            generationStart = handedOver.size();
+        handedOver.append(packet);
     }
 
-    // The line the peer's count leaves it at: a peer that has been handed `n` of these is waiting
-    // for the next one after them. A count of everything the record holds, or more, is a peer that
-    // has nothing left to be given here.
-    if (static_cast<qsizetype>(receivedNotifyCount) >= handedOver.size())
+    // The line the peer's count leaves it at: a peer that has been handed `n` of this generation's
+    // lines is waiting for the next one after them. A count that reaches the end of what the record
+    // holds is a peer that has nothing left to be given here.
+    const qsizetype firstNotHad = generationStart + static_cast<qsizetype>(receivedNotifyCount);
+    if (firstNotHad >= handedOver.size())
         return;
 
-    for (qsizetype i = static_cast<qsizetype>(receivedNotifyCount); i < handedOver.size(); ++i)
+    for (qsizetype i = firstNotHad; i < handedOver.size(); ++i)
         emit socket->sendPacket(handedOver.at(i));
 }
 

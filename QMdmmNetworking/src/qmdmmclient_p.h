@@ -135,8 +135,13 @@ public:
     // holds and the client has seen, so leaving it out of the number would put the peer one behind
     // the line it was actually given, and the catch-up would hand that line over again.
     //
-    // Counted from the record's own beginning: it starts at zero and is never reset, so it also
-    // stands for the record line the peer had reached when it went away.
+    // Counted from the configuration the current generation of this seat begins with: a
+    // configuration line clears it before counting itself, so the first line of a generation reads
+    // as one. That is what keeps the number on the same footing as the server's reading of its own
+    // record, which starts from the last configuration line there -- a player that comes back as a
+    // new player after being dropped from a room that was not full begins a new generation, and a
+    // count carried over from the one before it would have the catch-up skip past every line the
+    // new generation holds.
     int receivedNotifyCount;
 
     void requestRockPaperScissors(const QJsonValue &value);

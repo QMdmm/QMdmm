@@ -84,10 +84,12 @@ public:
     // notification from an agent the peer says it was handed, put on the wire in the order it was
     // written. The record is the only place that production still exists -- each line was produced
     // once, when this connection broadcast it, and the file holds it (see recordPacket). What the
-    // peer reports is how many such notifications it received before it went away, and that number
-    // is read against the record's own order: the lines the peer's count is about are the down-link
-    // notify lines, so the n-th of them is the line its count leaves it at. No round has to be
-    // located for this -- the count runs from the record's beginning and is never reset.
+    // peer reports is how many such notifications it received in the generation of its seat that is
+    // current, and that number is read against the record's own order from the last configuration
+    // line in it: the lines the peer's count is about are the down-link notify lines, so the n-th of
+    // them after that line is the one its count leaves it at. No round has to be located for this,
+    // and neither end has to be told which generation it is on -- a generation begins at a
+    // configuration line, which both records hold.
     void replayMissedNotifies(int receivedNotifyCount) const;
 
     // Reconnect on the wire layer (D-018): rebind the socket and replay what the reconnecting client
