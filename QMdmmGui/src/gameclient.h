@@ -9,6 +9,7 @@
 #include <QStringList>
 #include <QVariantList>
 #include <QVariantMap>
+#include <cstdint>
 
 #include <QMdmmClient>
 #include <QMdmmPlayer>
@@ -41,7 +42,7 @@ class QMdmmGameClient : public QObject
 public:
     Q_DISABLE_COPY_MOVE(QMdmmGameClient)
 
-    enum class GameState : uint8_t
+    enum class GameState : std::uint8_t
     {
         Start,
         Lobby,
