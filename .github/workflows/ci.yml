@@ -39,7 +39,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-26.04-arm, macos-latest, macos-26-intel]
+        # No Intel cell: Homebrew stopped bottling for x86_64 macOS, and on
+        # that runner the install step below now builds Qt's dependencies from
+        # source before it reaches Qt itself. Tahoe is the last macOS that
+        # boots on that hardware, so those cells would report on a platform on
+        # its way out rather than on this tree. The install step is unchanged.
+        os: [ubuntu-latest, ubuntu-26.04-arm, macos-latest]
         build_type: [Debug, Release, MinSizeRel]
         #
         # The cell that carries the coverage report is named here, in the
