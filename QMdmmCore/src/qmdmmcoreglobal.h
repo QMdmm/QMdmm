@@ -64,13 +64,13 @@ QMDMM_EXPORT_NAME(QMdmmData)
 
 Q_NAMESPACE_EXPORT(QMDMMCORE_EXPORT)
 
-enum Place : uint8_t
+enum Place : std::uint8_t
 {
     Village = 0,
 };
 Q_ENUM_NS(Place)
 
-enum DamageReason : uint8_t
+enum DamageReason : std::uint8_t
 {
     DamageReasonUnknown,
     Slashed,
@@ -79,7 +79,7 @@ enum DamageReason : uint8_t
 };
 Q_ENUM_NS(DamageReason)
 
-enum RockPaperScissors : uint8_t
+enum RockPaperScissors : std::uint8_t
 {
     // The explicit values are the historical wire encoding carried over
     // from the former StoneScissorsCloth enum. Do not renumber: RPS
@@ -90,7 +90,7 @@ enum RockPaperScissors : uint8_t
 };
 Q_ENUM_NS(RockPaperScissors)
 
-enum Action : uint8_t
+enum Action : std::uint8_t
 {
     DoNothing,
     BuyKnife,
@@ -102,7 +102,7 @@ enum Action : uint8_t
 };
 Q_ENUM_NS(Action)
 
-enum UpgradeItem : uint8_t
+enum UpgradeItem : std::uint8_t
 {
     UpgradeKnife,
     UpgradeHorse,
@@ -110,7 +110,7 @@ enum UpgradeItem : uint8_t
 };
 Q_ENUM_NS(UpgradeItem)
 
-enum AgentStateEnum : uint8_t
+enum AgentStateEnum : std::uint8_t
 {
     StateMaskOnline = 0x10,
     StateMaskBot = 0x01,

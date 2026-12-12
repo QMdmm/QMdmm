@@ -16,6 +16,7 @@
 #include <QDebug>
 #include <QFileDevice>
 
+#include <cstdint>
 #include <optional>
 
 QMDMM_EXPORT_NAME(QMdmmDebug)
@@ -25,7 +26,7 @@ namespace QMdmmCore {
 namespace v0 {
 #endif
 
-enum class LogLevel : uint8_t
+enum class LogLevel : std::uint8_t
 {
     Off,
     Debug,

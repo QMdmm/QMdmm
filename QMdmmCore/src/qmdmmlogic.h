@@ -32,7 +32,7 @@ class QMDMMCORE_EXPORT Logic final : public QObject
     Q_OBJECT
 
 public:
-    enum State : uint8_t
+    enum State : std::uint8_t
     {
         BeforeRoundStart,
         RpsForAction,

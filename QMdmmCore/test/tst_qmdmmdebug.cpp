@@ -8,6 +8,8 @@
 #include <QRegularExpression>
 #include <QTest>
 
+#include <cstdint>
+
 // NOLINTBEGIN
 // Exempt from clang-tidy by policy; see AGENTS.md.
 
@@ -88,7 +90,7 @@ private slots:
         QVERIFY(data.contains("hello QMdmm"));
         QVERIFY(data.endsWith('\n'));
 
-        qint64 sizeAfterFirst = data.size();
+        std::int64_t sizeAfterFirst = data.size();
         qWarning("second message");
         data = buf.data();
         QVERIFY(data.contains("second message"));

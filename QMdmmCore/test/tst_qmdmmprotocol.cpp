@@ -100,7 +100,9 @@ QMap<QString, QStringList> enumeratorsInProtocolHeader(const QByteArray &source)
     text.remove(lineComment);
 
     QMap<QString, QStringList> ret;
-    static const QRegularExpression enumDeclaration(u"enum\\s+(\\w+)\\s*:\\s*\\w+\\s*\\{([^}]*)\\}"_s);
+    // The underlying type is a qualified name -- `std::uint16_t` -- so the width part of the
+    // declaration is matched as one, colons and all.
+    static const QRegularExpression enumDeclaration(u"enum\\s+(\\w+)\\s*:\\s*[\\w:]+\\s*\\{([^}]*)\\}"_s);
     QRegularExpressionMatchIterator matches = enumDeclaration.globalMatch(text);
     while (matches.hasNext()) {
         const QRegularExpressionMatch match = matches.next();

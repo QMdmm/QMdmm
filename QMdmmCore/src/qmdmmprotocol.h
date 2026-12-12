@@ -23,7 +23,7 @@ namespace v0 {
 
 namespace Protocol {
 
-enum RequestId : uint8_t
+enum RequestId : std::uint8_t
 {
     // No requests is from server, all requests are from Logic
     // A reply whose value is null means "give up": the client declines to answer and the server
@@ -36,7 +36,7 @@ enum RequestId : uint8_t
     RequestUpgrade, // request: int remainingTimes, reply: array { int } item
 };
 
-enum NotifyId : uint16_t
+enum NotifyId : std::uint16_t
 {
     NotifyInvalid = 0,
 
@@ -69,7 +69,7 @@ enum NotifyId : uint16_t
     NotifySpeak, // string
 };
 
-enum PacketType : uint8_t
+enum PacketType : std::uint8_t
 {
     TypeInvalid = 0,
 

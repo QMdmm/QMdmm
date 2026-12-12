@@ -8,6 +8,7 @@
 #include <QSettings>
 #include <QVariant>
 
+#include <cstdint>
 #include <memory>
 
 QMDMM_EXPORT_NAME(QMdmmSettings)
@@ -23,7 +24,7 @@ class QMDMMCORE_EXPORT Settings
     Q_GADGET
 
 public:
-    enum Instance : uint8_t
+    enum Instance : std::uint8_t
     {
         Global,
         PerUser,

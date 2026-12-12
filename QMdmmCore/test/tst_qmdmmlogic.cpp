@@ -15,6 +15,7 @@
 #include <QTest>
 
 #include <algorithm>
+#include <cstdint>
 #include <cstdio>
 
 using namespace Qt::StringLiterals;
@@ -1005,7 +1006,7 @@ private slots:
         // One match, driven to game over. Returns a fingerprint of the room, so a repeat of
         // the same (configuration, players, seed) can be compared, and appends the first
         // broken invariant to *problems.
-        const auto playMatch = [](const QString &label, const LogicConfiguration &config, int playerCount, quint32 seed, QStringList *problems) {
+        const auto playMatch = [](const QString &label, const LogicConfiguration &config, int playerCount, std::uint32_t seed, QStringList *problems) {
             Logic logic(config);
 
             for (int i = 1; i <= playerCount; ++i)
@@ -1376,7 +1377,7 @@ private slots:
             for (int ci = 0; ci < cases.size(); ++ci) {
                 for (int game = 0; game < 20; ++game) {
                     const int playerCount = 2 + (game % 3);
-                    const quint32 seed = static_cast<quint32>((ci + 1) * 1000 + game);
+                    const std::uint32_t seed = static_cast<std::uint32_t>((ci + 1) * 1000 + game);
                     const QString fingerprint = playMatch(cases.at(ci).first, cases.at(ci).second, playerCount, seed, &problems);
                     if (fingerprints != nullptr)
                         fingerprints->insert(u"%1 / %2 players / seed %3"_s.arg(cases.at(ci).first).arg(playerCount).arg(seed), fingerprint);
@@ -1397,6 +1398,9 @@ private slots:
         if (printingFingerprints()) {
             QStringList keys = firstPass.keys();
             keys.sort();
+            // Written with fprintf rather than as a warning: a warning line is the test log's,
+            // and the log prefixes it with the case's name before anything reads it, which is
+            // not the shape parseFingerprints() looks for.
             for (const QString &key : keys)
                 fprintf(stderr, "%s%s\t%s\n", FINGERPRINT_PREFIX, qPrintable(key), qPrintable(firstPass.value(key)));
             fflush(stderr);

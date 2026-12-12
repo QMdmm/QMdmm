@@ -51,7 +51,7 @@ public:
     static const LogicConfiguration &defaults();
     static const LogicConfiguration &v1();
 
-    enum PunishHpRoundStrategy : uint8_t
+    enum PunishHpRoundStrategy : std::uint8_t
     {
         RoundDown,
         RoundToNearest45,
