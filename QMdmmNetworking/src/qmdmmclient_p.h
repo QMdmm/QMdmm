@@ -30,7 +30,7 @@ namespace p {
 class TranscriptWriterP;
 
 // Named here and defined in qmdmmtranscript_p.h, which only the implementation includes.
-enum class RecordDirection : uint8_t;
+enum class RecordDirection : std::uint8_t;
 
 class QMDMMNETWORKING_PRIVATE_EXPORT ClientP final : public QObject
 {

@@ -21,7 +21,7 @@ namespace p {
 class TranscriptWriterP;
 
 // Named here and defined in qmdmmtranscript_p.h, which only the implementation includes.
-enum class RecordDirection : uint8_t;
+enum class RecordDirection : std::uint8_t;
 
 // The server-side plumbing for one connected player: the socket, the request timer, the silence
 // deadline, the current request state, the protocol dispatch tables, and the record of the game this

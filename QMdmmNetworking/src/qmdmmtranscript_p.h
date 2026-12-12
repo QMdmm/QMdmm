@@ -21,7 +21,7 @@ namespace p {
 // Each end of a game records its own view, so the same packet is a `>` in one file and a `<` in the
 // other. That is why this is named after the writer's socket end rather than after the program: a
 // direction that said "server" or "client" would be read backwards at one of the ends.
-enum class RecordDirection : uint8_t
+enum class RecordDirection : std::uint8_t
 {
     Out, // the packet left the recording end
     In // the packet arrived at the recording end
@@ -55,7 +55,7 @@ enum class RecordDirection : uint8_t
 // stamped. A client records its own view of a game alongside the server and counts from its own
 // start: the instants in its files are not on the server's timeline, and an instant read from a
 // client file does not order against an instant read from a server file.
-QMDMMNETWORKING_PRIVATE_EXPORT qint64 recordMilliseconds();
+QMDMMNETWORKING_PRIVATE_EXPORT std::int64_t recordMilliseconds();
 
 class QMDMMNETWORKING_PRIVATE_EXPORT TranscriptWriterP final
 {
@@ -99,7 +99,7 @@ private:
 // them. A writer that is still going will finish the line, and a read that dropped it would lose the
 // packet for good -- it advances past the bytes and no later read can bring them back -- so a
 // growing read leaves them in the file and hands the packet out when the ending arrives.
-enum class RecordRead : uint8_t
+enum class RecordRead : std::uint8_t
 {
     Sealed, // the writer has stopped: the file is the whole game
     Growing // the writer is still appending: the file is the game so far
@@ -117,7 +117,7 @@ struct RecordLine
     // (recordMilliseconds()). Neither has a value for a line that carries no envelope: a record
     // written before this unit put one in front of each line says nothing about either.
     std::optional<RecordDirection> direction;
-    std::optional<qint64> milliseconds;
+    std::optional<std::int64_t> milliseconds;
 };
 
 // Splits one line into what it holds. True for a line this unit wrote and for a bare line written

@@ -13,6 +13,7 @@
 #include <QUrl>
 
 #include <cmath>
+#include <cstdint>
 #include <limits>
 
 using namespace Qt::StringLiterals;
@@ -50,7 +51,7 @@ bool startsWithAStamp(const QString &text)
 // The line a packet is written as: the direction and the instant in front of the packet, with the
 // packet spliced in as it stands rather than run through a serialization of its own. What goes in is
 // what comes back out, byte for byte.
-QByteArray lineOf(RecordDirection direction, qint64 milliseconds, const QByteArray &packet)
+QByteArray lineOf(RecordDirection direction, std::int64_t milliseconds, const QByteArray &packet)
 {
     QByteArray line = "{\"" + QByteArray(directionKey) + "\":\"";
     line.append(direction == RecordDirection::Out ? '>' : '<');
@@ -63,7 +64,7 @@ QByteArray lineOf(RecordDirection direction, qint64 milliseconds, const QByteArr
 }
 } // namespace
 
-qint64 recordMilliseconds()
+std::int64_t recordMilliseconds()
 {
     // One clock for this process, started the first time anything in it asks for the time. Every
     // writer here reads this one, so the instants the views of a game carry are the same instants.
@@ -122,14 +123,14 @@ bool parseRecordLine(const QByteArray &line, RecordLine &parsed, QString &errorS
     // straight to the count would truncate a fraction into an instant nobody recorded, and a value
     // past what the count holds would wrap rather than being a wrong number -- undefined behaviour
     // rather than a misread. The bound is written as `>=` rather than `>` because casting the
-    // largest value a qint64 holds to a double rounds it up, so a value equal to that rounded bound
-    // is already past the largest instant the count carries.
+    // largest value a std::int64_t holds to a double rounds it up, so a value equal to that rounded
+    // bound is already past the largest instant the count carries.
     if (milliseconds != std::floor(milliseconds)) {
         errorString = u"the instant under `t` is not a whole number of milliseconds"_s;
         return false;
     }
 
-    if (milliseconds >= static_cast<double>(std::numeric_limits<qint64>::max())) {
+    if (milliseconds >= static_cast<double>(std::numeric_limits<std::int64_t>::max())) {
         errorString = u"the instant under `t` is past what a millisecond count holds"_s;
         return false;
     }
@@ -144,7 +145,7 @@ bool parseRecordLine(const QByteArray &line, RecordLine &parsed, QString &errorS
     // written as.
     parsed.packet = QJsonDocument(payload.toObject()).toJson(QJsonDocument::Compact);
     parsed.direction = way.toString() == u">"_s ? RecordDirection::Out : RecordDirection::In;
-    parsed.milliseconds = static_cast<qint64>(milliseconds);
+    parsed.milliseconds = static_cast<std::int64_t>(milliseconds);
     return true;
 }
 
