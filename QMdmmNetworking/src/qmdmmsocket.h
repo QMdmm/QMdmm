@@ -34,7 +34,7 @@ class QMDMMNETWORKING_EXPORT Socket : public QObject
     Q_OBJECT
 
 public:
-    enum Type : uint8_t
+    enum Type : std::uint8_t
     {
         TypeUnknown,
         TypeQTcpSocket,
@@ -42,7 +42,7 @@ public:
         TypeQWebSocket,
     };
 
-    enum ErrorCode : uint8_t
+    enum ErrorCode : std::uint8_t
     {
         NoError,
         TransportError,

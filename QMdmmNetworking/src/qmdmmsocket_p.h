@@ -7,6 +7,7 @@
 
 #include <QObject>
 #include <QPointer>
+#include <cstdint>
 #include <optional>
 
 // NOLINTBEGIN(misc-non-private-member-variables-in-classes): This is private header
@@ -49,7 +50,7 @@ protected:
     // already reached the bound, the peer is not ending its lines at all, so the connection is
     // given up on (a @c ProtocolError, exactly as for any other unusable packet).
     // Returns @c true when it did that, in which case the caller must stop touching the transport.
-    bool giveUpOnUnterminatedData(qint64 availableBytes);
+    bool giveUpOnUnterminatedData(std::int64_t availableBytes);
 };
 
 class QMDMMNETWORKING_PRIVATE_EXPORT SocketP_QTcpSocket : public SocketP

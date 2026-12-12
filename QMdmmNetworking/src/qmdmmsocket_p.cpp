@@ -2,6 +2,8 @@
 
 #include "qmdmmsocket_p.h"
 
+#include <cstdint>
+
 using namespace Qt::StringLiterals;
 
 namespace QMdmmNetworking {
@@ -77,7 +79,7 @@ void SocketP::applyMaximumPacketSize()
 }
 
 // NOLINTNEXTLINE(readability-make-member-function-const)
-bool SocketP::giveUpOnUnterminatedData(qint64 availableBytes)
+bool SocketP::giveUpOnUnterminatedData(std::int64_t availableBytes)
 {
     if (maximumPacketSize <= 0 || availableBytes < maximumPacketSize)
         return false;
@@ -141,7 +143,7 @@ bool SocketP_QTcpSocket::connectToHost(const QString &addr)
     setupSocket();
     QUrl u(addr);
     QString host = u.host();
-    uint16_t port = u.port(6366);
+    std::uint16_t port = u.port(6366);
 
     socket->connectToHost(host, port);
     return true;
@@ -177,7 +179,7 @@ void SocketP_QTcpSocket::applyMaximumPacketSize()
         return;
 
     // A non-positive bound means "no bound", which is what a read buffer size of 0 asks Qt for.
-    socket->setReadBufferSize(maximumPacketSize > 0 ? static_cast<qint64>(maximumPacketSize) : 0);
+    socket->setReadBufferSize(maximumPacketSize > 0 ? static_cast<std::int64_t>(maximumPacketSize) : 0);
 }
 
 void SocketP_QTcpSocket::sendPacket(QMdmmCore::Packet packet)
@@ -262,7 +264,7 @@ void SocketP_QLocalSocket::applyMaximumPacketSize()
         return;
 
     // A non-positive bound means "no bound", which is what a read buffer size of 0 asks Qt for.
-    socket->setReadBufferSize(maximumPacketSize > 0 ? static_cast<qint64>(maximumPacketSize) : 0);
+    socket->setReadBufferSize(maximumPacketSize > 0 ? static_cast<std::int64_t>(maximumPacketSize) : 0);
 }
 
 void SocketP_QLocalSocket::sendPacket(QMdmmCore::Packet packet)
@@ -354,7 +356,7 @@ void SocketP_QWebSocket::applyMaximumPacketSize()
     // buffer to bound here: the bound goes to the framing layer, which stops reading a message that
     // outgrows it and drops the peer before the data could ever become a packet. A non-positive
     // bound means "no bound", which for this transport is the largest message it accepts at all.
-    socket->setMaxAllowedIncomingMessageSize(maximumPacketSize > 0 ? static_cast<quint64>(maximumPacketSize) : QWebSocket::maxIncomingMessageSize());
+    socket->setMaxAllowedIncomingMessageSize(maximumPacketSize > 0 ? static_cast<std::uint64_t>(maximumPacketSize) : QWebSocket::maxIncomingMessageSize());
 }
 
 void SocketP_QWebSocket::sendPacket(QMdmmCore::Packet packet)
