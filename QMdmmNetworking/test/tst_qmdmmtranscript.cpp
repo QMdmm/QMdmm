@@ -11,6 +11,8 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+#include <cstdint>
+
 // NOLINTBEGIN
 // Exempt from clang-tidy by policy; see AGENTS.md.
 
@@ -333,7 +335,7 @@ private slots:
         const QJsonObject spoken {{u"playerName"_s, u"carol"_s}, {u"content"_s, u"first line\nsecond line"_s}};
         const QByteArray in = serialized(Protocol::NotifySpoken, spoken);
 
-        const qint64 before = recordMilliseconds();
+        const std::int64_t before = recordMilliseconds();
         {
             TranscriptWriterP writer(path);
             QVERIFY(writer.append(out, RecordDirection::Out));
@@ -471,13 +473,17 @@ private slots:
         auto stampIn = [&dir](const QString &name) {
             TranscriptReaderP reader(dir.filePath(name), RecordRead::Sealed);
             RecordLine line;
+            // The sentinel carries the record's own type: on an LP64 Linux
+            // std::int64_t is `long` while qint64 is `long long`, and a lambda
+            // whose returns mix the two is one the compiler turns down there
+            // while a macOS build of it stays green.
             if (!reader.nextLine(line) || !line.milliseconds.has_value())
-                return qint64(-1);
+                return std::int64_t(-1);
             return *line.milliseconds;
         };
 
-        const qint64 firstStamp = stampIn(u"before.txt"_s);
-        const qint64 secondStamp = stampIn(u"after.txt"_s);
+        const std::int64_t firstStamp = stampIn(u"before.txt"_s);
+        const std::int64_t secondStamp = stampIn(u"after.txt"_s);
         QVERIFY(firstStamp >= 0);
         QVERIFY(secondStamp >= 0);
 
