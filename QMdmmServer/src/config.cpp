@@ -317,7 +317,7 @@ inline std::optional<int> stringToInt(const QString &value)
     return result;
 }
 
-inline std::optional<uint16_t> stringToUint16(const QString &value)
+inline std::optional<std::uint16_t> stringToUint16(const QString &value)
 {
     bool ok = false;
     unsigned int result = value.toUInt(&ok);
@@ -356,7 +356,7 @@ inline QString intToString(int value)
     return QString::number(value);
 }
 
-inline QString uint16ToString(uint16_t value)
+inline QString uint16ToString(std::uint16_t value)
 {
     return QString::number(static_cast<unsigned int>(value));
 }
@@ -432,13 +432,13 @@ void Config::read_(QMdmmCore::Settings *setting, QCommandLineParser *parser)
     setting->beginGroup(u"server"_s);
 
     CONFIG_ITEM(bool, serverConfiguration_, "tcp", stringToBool, TcpEnabled, false);
-    CONFIG_ITEM(uint16_t, serverConfiguration_, "tcp-port", stringToUint16, TcpPort, false);
+    CONFIG_ITEM(std::uint16_t, serverConfiguration_, "tcp-port", stringToUint16, TcpPort, false);
     CONFIG_ITEM(bool, serverConfiguration_, "local", stringToBool, LocalEnabled, false);
     CONFIG_ITEM(QString, serverConfiguration_, "local-name", , LocalSocketName, false);
     CONFIG_ITEM(bool, serverConfiguration_, "websocket", stringToBool, WebsocketEnabled, false);
     CONFIG_ITEM(QString, serverConfiguration_, "websocket-name", , WebsocketName, false);
-    CONFIG_ITEM(uint16_t, serverConfiguration_, "websocket-port", stringToUint16, WebsocketPort, false);
-    CONFIG_ITEM(uint16_t, serverConfiguration_, "control-port", stringToUint16, ControlPort, false);
+    CONFIG_ITEM(std::uint16_t, serverConfiguration_, "websocket-port", stringToUint16, WebsocketPort, false);
+    CONFIG_ITEM(std::uint16_t, serverConfiguration_, "control-port", stringToUint16, ControlPort, false);
     CONFIG_ITEM(int, serverConfiguration_, "timeout", stringToInt, RequestTimeout, false);
     CONFIG_ITEM(int, serverConfiguration_, "maximum-packet-size", stringToInt, MaximumPacketSize, false);
     CONFIG_ITEM(int, serverConfiguration_, "sign-in-timeout", stringToInt, SignInTimeout, false);
@@ -597,13 +597,13 @@ int Config::save_(QMdmmCore::Settings *setting, QMdmmCore::Settings::Instance to
     setting->beginGroup(u"server"_s);
 
     CONFIG_ITEM(bool, serverConfiguration_, "tcp", boolToString, tcpEnabled);
-    CONFIG_ITEM(uint16_t, serverConfiguration_, "tcp-port", uint16ToString, tcpPort);
+    CONFIG_ITEM(std::uint16_t, serverConfiguration_, "tcp-port", uint16ToString, tcpPort);
     CONFIG_ITEM(bool, serverConfiguration_, "local", boolToString, localEnabled);
     CONFIG_ITEM(QString, serverConfiguration_, "local-name", , localSocketName);
     CONFIG_ITEM(bool, serverConfiguration_, "websocket", boolToString, websocketEnabled);
     CONFIG_ITEM(QString, serverConfiguration_, "websocket-name", , websocketName);
-    CONFIG_ITEM(uint16_t, serverConfiguration_, "websocket-port", uint16ToString, websocketPort);
-    CONFIG_ITEM(uint16_t, serverConfiguration_, "control-port", uint16ToString, controlPort);
+    CONFIG_ITEM(std::uint16_t, serverConfiguration_, "websocket-port", uint16ToString, websocketPort);
+    CONFIG_ITEM(std::uint16_t, serverConfiguration_, "control-port", uint16ToString, controlPort);
     CONFIG_ITEM(int, serverConfiguration_, "timeout", intToString, requestTimeout);
     CONFIG_ITEM(int, serverConfiguration_, "maximum-packet-size", intToString, maximumPacketSize);
     CONFIG_ITEM(int, serverConfiguration_, "sign-in-timeout", intToString, signInTimeout);
