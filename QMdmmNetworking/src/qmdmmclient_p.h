@@ -106,13 +106,13 @@ public:
 
     // Round trip of the last ping that came back, in milliseconds, or -1 while no measurement
     // exists for the current connection. Backs Client::roundTripTime().
-    qint64 roundTripTime;
+    std::int64_t roundTripTime;
     // The timestamp of the ping that reading came from -- the pong echoes it, so it doubles as the
     // identity of the ping being answered. Only an answer whose stamp is past this one is a newer
     // reading: an older stamp is a late answer to an older ping, and the same stamp again is a
     // repeat of the answer already taken. -1 while no answer has been used on this connection: the
     // stamps compared are epoch milliseconds, so -1 is below any of them.
-    qint64 newestAnsweredPing;
+    std::int64_t newestAnsweredPing;
     // How long the window the deadline is judging has been open: started when the first ping of
     // that window goes out, and invalid while no ping has gone out since the deadline was last
     // armed, and once the connection it belonged to has ended. A deadline that runs out says the
@@ -237,7 +237,7 @@ private:
     // own timeline, kept beside the packets so that the wait before a packet can be read off the
     // file rather than chosen. A line written before the envelope existed carries no instant, and
     // the whole record then has none -- the pace is the caller's.
-    QList<std::optional<qint64>> replayMilliseconds;
+    QList<std::optional<std::int64_t>> replayMilliseconds;
     qsizetype replayIndex;
     QString replayPath;
 
@@ -247,7 +247,7 @@ private:
     // the client's own answer to whether the line still belongs to the game, which the writer
     // cannot give: it reopens the file on the next append, so a packet that arrived while the
     // session was being torn down would be put into a record that already ended.
-    enum class RecordState : uint8_t
+    enum class RecordState : std::uint8_t
     {
         Recording, // the game is going on and its packets are the record
         Complete, // the game over is in the file and the file is closed

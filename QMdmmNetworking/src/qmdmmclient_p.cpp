@@ -16,6 +16,7 @@
 #include <QScopeGuard>
 
 #include <algorithm>
+#include <cstdint>
 #include <limits>
 
 using namespace Qt::StringLiterals;
@@ -312,14 +313,14 @@ void ClientP::notifyPongServer(const QJsonValue &value)
     ONERRPRINTJSON(value);
 
     bool ok = false;
-    int64_t pongTime = value.toVariant().toLongLong(&ok);
+    std::int64_t pongTime = value.toVariant().toLongLong(&ok);
     if (!ok) {
         socket->setError({.code = Socket::ProtocolError, .errorString = {}});
         return;
     }
 
-    int64_t currentTime = QDateTime::currentMSecsSinceEpoch();
-    int64_t elapsed = currentTime - pongTime;
+    std::int64_t currentTime = QDateTime::currentMSecsSinceEpoch();
+    std::int64_t elapsed = currentTime - pongTime;
 
     // The pong echoes the timestamp this client put in its ping (ServerP::pingServer sends the
     // packet's value back untouched), so the difference is a round trip measured with this client's
@@ -1201,17 +1202,17 @@ int ClientP::nextReplayInterval() const
     // by a speed lands on zero the same way, for gaps shorter than the speed.
     const qsizetype next = replayIndex;
     if (next > 0 && next < replayMilliseconds.size()) {
-        const std::optional<qint64> previousInstant = replayMilliseconds.at(next - 1);
-        const std::optional<qint64> nextInstant = replayMilliseconds.at(next);
+        const std::optional<std::int64_t> previousInstant = replayMilliseconds.at(next - 1);
+        const std::optional<std::int64_t> nextInstant = replayMilliseconds.at(next);
         if (previousInstant.has_value() && nextInstant.has_value()) {
-            const qint64 distance = *nextInstant - *previousInstant;
+            const std::int64_t distance = *nextInstant - *previousInstant;
             // A clock that went backwards would give a negative distance, and a timer takes a
             // negative wait as no wait at all rather than as the end of the record. An instant is a
             // count of milliseconds, so a distance past what a timer's own count holds is clamped
             // rather than truncated into a shorter wait.
             if (distance <= 0)
                 return 0;
-            const qint64 scaled = distance / replaySpeed;
+            const std::int64_t scaled = distance / replaySpeed;
             return scaled > std::numeric_limits<int>::max() ? std::numeric_limits<int>::max() : static_cast<int>(scaled);
         }
     }
@@ -1275,7 +1276,7 @@ bool ClientP::takeRecord(const QString &filePath)
     // line is kept beside it, because the pace of the playback is read off these rather than chosen
     // (see nextReplayInterval); a line written before records carried one leaves none.
     QList<QMdmmCore::Packet> packets;
-    QList<std::optional<qint64>> milliseconds;
+    QList<std::optional<std::int64_t>> milliseconds;
     RecordLine line;
     qsizetype lineNumber = 0;
     while (record.nextLine(line)) {

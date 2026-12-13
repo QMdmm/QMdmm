@@ -10,6 +10,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 
+#include <cstdint>
 #include <random>
 
 using namespace Qt::StringLiterals;
@@ -229,7 +230,7 @@ bool Client::isConnected() const
  * answered in gets another one rather than a verdict, and so a silent peer is dropped one
  * deadline late at worst (reported through @c socketConnectionLost()).
  */
-qint64 Client::roundTripTime() const
+std::int64_t Client::roundTripTime() const
 {
     return d->roundTripTime;
 }
