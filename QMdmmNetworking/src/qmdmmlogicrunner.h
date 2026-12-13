@@ -8,6 +8,8 @@
 #include <QMdmmLogicConfiguration>
 #include <QMdmmProtocol>
 
+#include <cstdint>
+
 QMDMM_EXPORT_NAME(QMdmmLogicRunner)
 
 namespace QMdmmNetworking {
@@ -43,7 +45,7 @@ public:
 
     [[nodiscard]] bool full() const;
 
-    [[nodiscard]] quint32 id() const;
+    [[nodiscard]] std::uint32_t id() const;
     [[nodiscard]] int roundCount() const;
 
 signals: // NOLINT(readability-redundant-access-specifiers)

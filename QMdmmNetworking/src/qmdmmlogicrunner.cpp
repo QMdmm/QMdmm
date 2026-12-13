@@ -6,6 +6,7 @@
 #include <QJsonArray>
 #include <QMetaType>
 #include <QRandomGenerator>
+#include <cstdint>
 #include <utility>
 
 /**
@@ -221,7 +222,7 @@ bool LogicRunner::full() const
  *
  * @see Server::status()
  */
-quint32 LogicRunner::id() const
+std::uint32_t LogicRunner::id() const
 {
     return d->id;
 }

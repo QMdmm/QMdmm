@@ -17,6 +17,7 @@
 #include <QTimer>
 
 #include <atomic>
+#include <cstdint>
 #include <utility>
 
 // NOLINTBEGIN(misc-non-private-member-variables-in-classes): This is private header
@@ -53,12 +54,12 @@ public:
     // negative -- nothing that reads the snapshot has to wonder what a minus sign would mean.
     // The round count is kept here rather than read off the logic for one reason: the logic lives on
     // another thread, and the snapshot is taken on the server's.
-    const quint32 id;
+    const std::uint32_t id;
     int rounds;
 
     // Where the ids come from. One counter for the process, so two servers in one process cannot
     // hand out the same id to two rooms.
-    static std::atomic<quint32> lastId;
+    static std::atomic<std::uint32_t> lastId;
 
     // No qRegisterMetaType<>() is needed for the queued signals / slots below: their argument
     // types are QMdmmCore::Data enums / flags (auto-registered via Q_ENUM_NS / Q_FLAG_NS) plus
