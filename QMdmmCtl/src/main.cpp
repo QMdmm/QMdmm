@@ -12,6 +12,7 @@
 #include <QTcpSocket>
 
 #include <array>
+#include <cstdint>
 #include <cstdlib>
 #include <iostream>
 
@@ -186,14 +187,14 @@ constexpr const char *descriptionThisPlatformTakes()
 
 // The port a run was given, or the refusal a value that is not one gets. `status` and `service
 // install` turn down the same values, so the reading is one reading.
-quint16 readControlPort(const QString &text)
+std::uint16_t readControlPort(const QString &text)
 {
     bool portIsANumber = false;
     const uint port = text.toUInt(&portIsANumber);
     if (!portIsANumber || port == 0 || port > 65535)
         reject(u"--control-port takes a port number, not '%1'."_s.arg(text));
 
-    return static_cast<quint16>(port);
+    return static_cast<std::uint16_t>(port);
 }
 
 // Whether what came back is the snapshot the control plane serves.
@@ -226,7 +227,7 @@ bool isTheSnapshot(const QByteArray &body)
 // connection to a loopback port with nothing listening on this platform as a state that looks made
 // (peer port 0, no peer address), so the peer port is read instead: an attempt that ends with the
 // port this was asked for is one the far end took, and anything else never got there.
-QByteArray fetchSnapshot(quint16 port, QString *failure)
+QByteArray fetchSnapshot(std::uint16_t port, QString *failure)
 {
     // Started before the connection is attempted: a peer that is slow to accept and one that is
     // slow to answer are the same wait to the caller this belongs to.
@@ -271,8 +272,8 @@ QByteArray fetchSnapshot(quint16 port, QString *failure)
             answer += socket.read(answerSizeLimit + 1 - answer.size());
             if (answer.size() > answerSizeLimit) {
                 *failure = u"the answer from 127.0.0.1:%1 reached %2 bytes, past the %3 bytes this program holds"_s.arg(static_cast<int>(port))
-                               .arg(static_cast<qlonglong>(answer.size()))
-                               .arg(static_cast<qlonglong>(answerSizeLimit));
+                               .arg(static_cast<std::int64_t>(answer.size()))
+                               .arg(static_cast<std::int64_t>(answerSizeLimit));
                 return {};
             }
             continue;
@@ -288,7 +289,7 @@ QByteArray fetchSnapshot(quint16 port, QString *failure)
         if (left == 0 || (!socket.waitForReadyRead(left) && socket.state() != QAbstractSocket::UnconnectedState)) {
             *failure = u"the answer from 127.0.0.1:%1 did not finish within %2 ms, reached %3 bytes"_s.arg(static_cast<int>(port))
                            .arg(answerTimeout)
-                           .arg(static_cast<qlonglong>(answer.size()));
+                           .arg(static_cast<std::int64_t>(answer.size()));
             return {};
         }
     }
