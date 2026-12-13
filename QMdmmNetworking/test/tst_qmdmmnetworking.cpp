@@ -37,6 +37,7 @@
 #include <QVariant>
 #include <QWebSocket>
 
+#include <cstdint>
 #include <optional>
 
 // NOLINTBEGIN
@@ -1664,7 +1665,7 @@ void tst_QMdmmNetworking::client_measuresThePongRoundTrip()
     // What the answer carries, added to the timestamp that came in. Zero for every answer but the
     // last phase, which moves it: the client subtracts this value from its own clock, so moving it
     // is how the case moves the reading while moving no timing at all.
-    qint64 stampShift = 0;
+    std::int64_t stampShift = 0;
     QObject::connect(&rawServer, &QTcpServer::newConnection, &rawServer, [&rawServer, &pings, &stampShift]() {
         QTcpSocket *accepted = rawServer.nextPendingConnection();
         QObject::connect(accepted, &QAbstractSocket::readyRead, accepted, [accepted, &pings, &stampShift]() {
@@ -1695,7 +1696,7 @@ void tst_QMdmmNetworking::client_measuresThePongRoundTrip()
     // heartbeat intervals. Pinned against the interval the heartbeat carries, not against 90000.
     QCOMPARE(deadline->interval(), 3 * heartbeat->interval());
 
-    QCOMPARE(client->roundTripTime(), qint64(-1)); // nothing has been measured before the first pong
+    QCOMPARE(client->roundTripTime(), std::int64_t(-1)); // nothing has been measured before the first pong
 
     QVERIFY(client->connectToHost(host, Data::StateOnline));
     QVERIFY2(deadline->isActive(), "connecting did not arm the pong deadline");
@@ -1706,7 +1707,7 @@ void tst_QMdmmNetworking::client_measuresThePongRoundTrip()
     heartbeat->setInterval(200);
 
     QTRY_VERIFY_WITH_TIMEOUT(client->roundTripTime() >= 0, 5000);
-    const qint64 measured = client->roundTripTime();
+    const std::int64_t measured = client->roundTripTime();
     // A lower bound, and only a lower bound: the answer was held back this long, so the round trip
     // cannot read shorter than that. No ceiling is asserted, because a ceiling would be a claim
     // about how fast the machine running this is: a shared runner spends its own time on top of
@@ -1787,7 +1788,7 @@ void tst_QMdmmNetworking::client_givesUpWhenThePongsStopComing()
     QTRY_VERIFY_WITH_TIMEOUT(pings >= 4, 5000);
     QVERIFY2(lost.isEmpty(), "the connection was reported lost before its deadline ran out");
     QVERIFY(client->isConnected());
-    QCOMPARE(client->roundTripTime(), qint64(-1)); // nothing came back, so there is nothing to report
+    QCOMPARE(client->roundTripTime(), std::int64_t(-1)); // nothing came back, so there is nothing to report
 
     deadline->setInterval(200);
     deadline->start();
@@ -1795,7 +1796,7 @@ void tst_QMdmmNetworking::client_givesUpWhenThePongsStopComing()
     QTRY_VERIFY_WITH_TIMEOUT(!lost.isEmpty(), 5000);
     QVERIFY2(!connectedWhenReported, "the client still reported itself connected when it gave up");
     // The reading goes with the connection it was measured on.
-    QCOMPARE(client->roundTripTime(), qint64(-1));
+    QCOMPARE(client->roundTripTime(), std::int64_t(-1));
 }
 
 // The same deadline, with the silence on the other side of it. An answer can only be missing if a
@@ -1928,7 +1929,7 @@ void tst_QMdmmNetworking::client_clearsTheReadingWhenTheGameEnds()
 
     QTRY_VERIFY_WITH_TIMEOUT(!client->isConnected(), 5000);
     // The reading goes with the connection it was measured on, and so does the deadline.
-    QCOMPARE(client->roundTripTime(), qint64(-1));
+    QCOMPARE(client->roundTripTime(), std::int64_t(-1));
     QVERIFY2(!deadline->isActive(), "the pong deadline outlived the connection the game over ended");
 }
 
@@ -1956,7 +1957,7 @@ void tst_QMdmmNetworking::client_keepsTheNewerReadingWhenAnOlderPongArrivesLate(
     QTcpSocket *peer = nullptr;
     // The ping whose answer this case writes itself, and the switches that decide what this peer
     // does with the pings that follow.
-    qint64 heldPingStamp = -1;
+    std::int64_t heldPingStamp = -1;
     bool holdNextPing = false;
     bool answerAtAll = true;
     int answerDelayMs = 0;
@@ -1968,7 +1969,7 @@ void tst_QMdmmNetworking::client_keepsTheNewerReadingWhenAnOlderPongArrivesLate(
                 const QMdmmCore::Packet packet = QMdmmCore::Packet::fromJson(peer->readLine());
                 if (packet.type() != QMdmmCore::Protocol::TypeNotify || packet.notifyId() != QMdmmCore::Protocol::NotifyPingServer)
                     continue;
-                const qint64 stamp = packet.value().toVariant().toLongLong();
+                const std::int64_t stamp = packet.value().toVariant().toLongLong();
                 if (holdNextPing) {
                     holdNextPing = false;
                     heldPingStamp = stamp; // nothing is written for this one; the case releases it later
@@ -1979,7 +1980,7 @@ void tst_QMdmmNetworking::client_keepsTheNewerReadingWhenAnOlderPongArrivesLate(
                 // Echo the timestamp back the way ServerP::pingServer does, only late enough for the
                 // reading to be the delay rather than a zero.
                 QTimer::singleShot(answerDelayMs, peer,
-                                   [peer, stamp]() { peer->write(QMdmmCore::Packet(QMdmmCore::Protocol::NotifyPongServer, QJsonValue(stamp)).serialize().append('\n')); });
+                                   [peer, stamp]() { peer->write(QMdmmCore::Packet(QMdmmCore::Protocol::NotifyPongServer, QJsonValue(qint64(stamp))).serialize().append('\n')); });
             }
         });
     });
@@ -2015,10 +2016,10 @@ void tst_QMdmmNetworking::client_keepsTheNewerReadingWhenAnOlderPongArrivesLate(
     QTest::qWait(heldBackMs);
 
     deadline->stop();
-    const qint64 newer = client->roundTripTime();
+    const std::int64_t newer = client->roundTripTime();
     QVERIFY2(newer < heldBackMs, qPrintable(u"the newer reading is already %1 ms, which the held answer's cannot be told apart from"_s.arg(newer)));
 
-    peer->write(QMdmmCore::Packet(QMdmmCore::Protocol::NotifyPongServer, QJsonValue(heldPingStamp)).serialize().append('\n'));
+    peer->write(QMdmmCore::Packet(QMdmmCore::Protocol::NotifyPongServer, QJsonValue(qint64(heldPingStamp))).serialize().append('\n'));
     peer->flush();
 
     // The held answer is processed when the deadline restarts.
@@ -2042,7 +2043,7 @@ void tst_QMdmmNetworking::client_keepsTheReadingWhenTheSameAnswerArrivesAgain()
 
     QTcpSocket *peer = nullptr;
     int pings = 0;
-    qint64 newestPingStamp = -1;
+    std::int64_t newestPingStamp = -1;
 
     QObject::connect(&rawServer, &QTcpServer::newConnection, &rawServer, [&rawServer, &peer, &pings, &newestPingStamp]() {
         peer = rawServer.nextPendingConnection();
@@ -2068,7 +2069,7 @@ void tst_QMdmmNetworking::client_keepsTheReadingWhenTheSameAnswerArrivesAgain()
     QTimer *deadline = client->findChild<QTimer *>(u"pongDeadline"_s);
     QVERIFY2(deadline != nullptr, "the client has no pong deadline");
 
-    QCOMPARE(client->roundTripTime(), qint64(-1)); // nothing has been measured before the first pong
+    QCOMPARE(client->roundTripTime(), std::int64_t(-1)); // nothing has been measured before the first pong
 
     QVERIFY(client->connectToHost(host, Data::StateOnline));
     // Only the pings are run fast; the deadline keeps the interval it was built with, and the case
@@ -2076,16 +2077,16 @@ void tst_QMdmmNetworking::client_keepsTheReadingWhenTheSameAnswerArrivesAgain()
     heartbeat->setInterval(200);
 
     QTRY_VERIFY_WITH_TIMEOUT(newestPingStamp >= 0, 5000);
-    const qint64 answeredStamp = newestPingStamp;
+    const std::int64_t answeredStamp = newestPingStamp;
 
     // The first answer to that ping. The deadline is stopped first so that its restart says the
     // answer has been processed -- the reading is written before the restart, in the same slot.
     deadline->stop();
-    peer->write(QMdmmCore::Packet(QMdmmCore::Protocol::NotifyPongServer, QJsonValue(answeredStamp)).serialize().append('\n'));
+    peer->write(QMdmmCore::Packet(QMdmmCore::Protocol::NotifyPongServer, QJsonValue(qint64(answeredStamp))).serialize().append('\n'));
     peer->flush();
     QTRY_VERIFY_WITH_TIMEOUT(deadline->isActive(), 5000);
 
-    const qint64 first = client->roundTripTime();
+    const std::int64_t first = client->roundTripTime();
     QVERIFY2(first >= 0, qPrintable(u"the first answer left no reading, it reads %1 ms"_s.arg(first)));
 
     QTest::qWait(repeatGapMs);
@@ -2093,7 +2094,7 @@ void tst_QMdmmNetworking::client_keepsTheReadingWhenTheSameAnswerArrivesAgain()
     // The same answer again, a while later. The deadline restarts again -- it is proof of life --
     // and the reading must not: it is the measurement already taken, not a newer one.
     deadline->stop();
-    peer->write(QMdmmCore::Packet(QMdmmCore::Protocol::NotifyPongServer, QJsonValue(answeredStamp)).serialize().append('\n'));
+    peer->write(QMdmmCore::Packet(QMdmmCore::Protocol::NotifyPongServer, QJsonValue(qint64(answeredStamp))).serialize().append('\n'));
     peer->flush();
     QTRY_VERIFY_WITH_TIMEOUT(deadline->isActive(), 5000);
 
@@ -2103,11 +2104,11 @@ void tst_QMdmmNetworking::client_keepsTheReadingWhenTheSameAnswerArrivesAgain()
     // arriving again, not about turning away the answers that come after it. Held back long enough
     // that the reading it produces cannot be mistaken for the one already there.
     QTRY_VERIFY_WITH_TIMEOUT(newestPingStamp > answeredStamp, 5000);
-    const qint64 newerStamp = newestPingStamp;
+    const std::int64_t newerStamp = newestPingStamp;
     QTest::qWait(newerAnswerHoldMs);
 
     deadline->stop();
-    peer->write(QMdmmCore::Packet(QMdmmCore::Protocol::NotifyPongServer, QJsonValue(newerStamp)).serialize().append('\n'));
+    peer->write(QMdmmCore::Packet(QMdmmCore::Protocol::NotifyPongServer, QJsonValue(qint64(newerStamp))).serialize().append('\n'));
     peer->flush();
     QTRY_VERIFY_WITH_TIMEOUT(deadline->isActive(), 5000);
 
@@ -3105,7 +3106,7 @@ void tst_QMdmmNetworking::server_statusListsEachRoom()
 
     // One room, still recruiting: two seats taken, no round begun yet.
     QTRY_COMPARE(roomEntries().size(), 1);
-    const quint32 firstRoomId = static_cast<quint32>(roomEntries().at(0).toObject().value(u"id"_s).toInteger());
+    const std::uint32_t firstRoomId = static_cast<std::uint32_t>(roomEntries().at(0).toObject().value(u"id"_s).toInteger());
     QVERIFY2(firstRoomId != 0, "a room was listed without an identity");
     QCOMPARE(roomEntries().at(0).toObject().value(u"players"_s).toInt(), 2);
     QCOMPARE(roomEntries().at(0).toObject().value(u"rounds"_s).toInt(), 0);
@@ -3118,14 +3119,14 @@ void tst_QMdmmNetworking::server_statusListsEachRoom()
     QTRY_COMPARE(roomEntries().size(), 1);
     QTRY_COMPARE(roomEntries().at(0).toObject().value(u"players"_s).toInt(), 3);
     QTRY_COMPARE(roomEntries().at(0).toObject().value(u"rounds"_s).toInt(), 1);
-    QCOMPARE(static_cast<quint32>(roomEntries().at(0).toObject().value(u"id"_s).toInteger()), firstRoomId);
+    QCOMPARE(static_cast<std::uint32_t>(roomEntries().at(0).toObject().value(u"id"_s).toInteger()), firstRoomId);
 
     // A player who drops keeps their seat: the room's online count drops, and nothing else moves --
     // neither the room's identity nor the rounds it has begun.
     p3->disconnectFromHost();
     QTRY_COMPARE(roomEntries().at(0).toObject().value(u"players"_s).toInt(), 2);
     QCOMPARE(roomEntries().at(0).toObject().value(u"rounds"_s).toInt(), 1);
-    QCOMPARE(static_cast<quint32>(roomEntries().at(0).toObject().value(u"id"_s).toInteger()), firstRoomId);
+    QCOMPARE(static_cast<std::uint32_t>(roomEntries().at(0).toObject().value(u"id"_s).toInteger()), firstRoomId);
 
     // A fourth player is not seated in the running game: the server is recruiting a second room.
     // Both are listed, in id order, and their player counts are the same two readings the totals
@@ -3138,8 +3139,8 @@ void tst_QMdmmNetworking::server_statusListsEachRoom()
     const QJsonObject running = roomEntries().at(0).toObject();
     const QJsonObject recruiting = roomEntries().at(1).toObject();
 
-    QCOMPARE(static_cast<quint32>(running.value(u"id"_s).toInteger()), firstRoomId);
-    QVERIFY2(static_cast<quint32>(recruiting.value(u"id"_s).toInteger()) > firstRoomId, "the rooms were not listed in the order their ids were handed out");
+    QCOMPARE(static_cast<std::uint32_t>(running.value(u"id"_s).toInteger()), firstRoomId);
+    QVERIFY2(static_cast<std::uint32_t>(recruiting.value(u"id"_s).toInteger()) > firstRoomId, "the rooms were not listed in the order their ids were handed out");
     QCOMPARE(running.value(u"players"_s).toInt(), 2);
     QCOMPARE(running.value(u"rounds"_s).toInt(), 1);
     QCOMPARE(recruiting.value(u"players"_s).toInt(), 1);
@@ -3359,7 +3360,7 @@ void tst_QMdmmNetworking::server_survivesTheCorpusInItsOwnProcess()
     // port from the kernel and handing it back is the shape tst_qmdmmserver.cpp uses.
     QTcpServer reservation;
     QVERIFY(reservation.listen(QHostAddress::Any, 0));
-    const quint16 port = reservation.serverPort();
+    const std::uint16_t port = reservation.serverPort();
     reservation.close();
 
     const QString host = u"qmdmm://localhost:%1"_s.arg(port);
@@ -3760,7 +3761,7 @@ void tst_QMdmmNetworking::server_silenceDeadlineStartsOverWithEveryPacket()
     // The lower bound is what makes the reading mean something: an unarmed deadline reports -1, so a
     // case that only checked the upper bound would pass whether or not the server had armed anything.
     QTest::qWait(2000);
-    const qint64 leftBeforePing = deadline->remainingTime();
+    const std::int64_t leftBeforePing = deadline->remainingTime();
     QVERIFY2(leftBeforePing > 80000 && leftBeforePing <= 88500, "the deadline did not start when the peer signed in");
 
     peer->write(Packet(Protocol::NotifyPingServer, static_cast<qint64>(0)).serialize().append('\n'));
@@ -4151,7 +4152,7 @@ void tst_QMdmmNetworking::server_keepsOneFilePerConnection()
     // The instant each view says the game began, taken from the file that view was written to. Those
     // views are written by separate connections in one process, and the point of a stamp read off one
     // clock is that the same event lands at nearly the same instant in each.
-    QHash<Client *, qint64> gameStartStamps;
+    QHash<Client *, std::int64_t> gameStartStamps;
 
     for (Client *player : players) {
         const QString playerName = player->objectName();
@@ -4259,7 +4260,7 @@ void tst_QMdmmNetworking::server_keepsOneFilePerConnection()
     for (Client *player : players) {
         QVERIFY2(gameStartStamps.contains(player), qPrintable(u"%1 has no stamp of the game start"_s.arg(player->objectName())));
 
-        const qint64 stamp = gameStartStamps.value(player);
+        const std::int64_t stamp = gameStartStamps.value(player);
         QVERIFY2(stamp >= gapBetweenTheViewsMs,
                  qPrintable(u"%1 put the game start at %2 ms, short of the %3 ms the record had been running before the game began"_s.arg(player->objectName())
                                 .arg(stamp)
@@ -5186,7 +5187,7 @@ void tst_QMdmmNetworking::client_rebuildsTheGameFromTheNotifiesItRecorded()
         if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
             return false;
         for (const QByteArray &line : chosen) {
-            if (file.write(line) != static_cast<qint64>(line.size()))
+            if (file.write(line) != static_cast<std::int64_t>(line.size()))
                 return false;
             if (file.write("\n") != 1)
                 return false;
@@ -5308,7 +5309,7 @@ void tst_QMdmmNetworking::client_playsARecordOnePacketAtATime()
         QFile file(path);
         QVERIFY2(file.open(QIODevice::WriteOnly | QIODevice::Truncate), qPrintable(file.errorString()));
         for (const QByteArray &line : lines) {
-            QVERIFY(file.write(line) == static_cast<qint64>(line.size()));
+            QVERIFY(file.write(line) == static_cast<std::int64_t>(line.size()));
             QVERIFY(file.write("\n") == 1);
         }
     }
@@ -5349,7 +5350,7 @@ void tst_QMdmmNetworking::client_playsARecordOnePacketAtATime()
     elapsed.start();
     paced.setReplayInterval(intervalMs);
     QTRY_VERIFY_WITH_TIMEOUT(paced.replayFinished(), playbackFinishesWithinMs);
-    const qint64 tookMs = elapsed.elapsed();
+    const std::int64_t tookMs = elapsed.elapsed();
     QVERIFY2(tookMs >= (lines.size() - 1) * intervalMs, qPrintable(u"the record went by in %1 ms at %2 ms a packet"_s.arg(tookMs).arg(intervalMs)));
     QVERIFY(paced.room()->player(joined.last()) != nullptr);
 
@@ -5382,7 +5383,7 @@ void tst_QMdmmNetworking::client_playsARecordAtThePaceItWasWritten()
     // rather than equal to what it held before that packet.
     constexpr int pacedHp = 7;
     constexpr int fixedPaceMs = 100;
-    constexpr qint64 firstInstantMs = 3600000;
+    constexpr std::int64_t firstInstantMs = 3600000;
     constexpr int distanceMs = 400;
     constexpr int fasterSpeed = 2;
     // The record played at the caller's pace carries a distance of its own beside a pair of lines
@@ -5400,10 +5401,10 @@ void tst_QMdmmNetworking::client_playsARecordAtThePaceItWasWritten()
     configuration.insert(u"session"_s, QJsonObject(SessionConfiguration::defaults()));
 
     // A line as this tree writes one: the direction and the instant in front of the packet.
-    const auto stampedLine = [](const Packet &packet, qint64 instant) {
+    const auto stampedLine = [](const Packet &packet, std::int64_t instant) {
         QJsonObject envelope;
         envelope.insert(u"d"_s, u">"_s);
-        envelope.insert(u"t"_s, instant);
+        envelope.insert(u"t"_s, qint64(instant));
         envelope.insert(u"p"_s, QJsonDocument::fromJson(packet.serialize()).object());
         return QJsonDocument(envelope).toJson(QJsonDocument::Compact);
     };
@@ -5439,7 +5440,7 @@ void tst_QMdmmNetworking::client_playsARecordAtThePaceItWasWritten()
         if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
             return false;
         for (const QByteArray &line : lines) {
-            if (file.write(line) != static_cast<qint64>(line.size()))
+            if (file.write(line) != static_cast<std::int64_t>(line.size()))
                 return false;
             if (file.write("\n") != 1)
                 return false;
@@ -5807,7 +5808,7 @@ void tst_QMdmmNetworking::client_tellsARecordThatStopsEarlyFromOneThatEnds()
         QFile file(path);
         if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
             return false;
-        return file.write(bytes) == static_cast<qint64>(bytes.size());
+        return file.write(bytes) == static_cast<std::int64_t>(bytes.size());
     };
     const QString endedPath = dir.filePath(u"as-ended.txt"_s);
     const QString stoppedPath = dir.filePath(u"as-stopped.txt"_s);
@@ -5881,7 +5882,7 @@ void tst_QMdmmNetworking::client_readsACutRecordAsOneThatStopsEarly()
         QFile file(path);
         if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
             return false;
-        return file.write(bytes) == static_cast<qint64>(bytes.size());
+        return file.write(bytes) == static_cast<std::int64_t>(bytes.size());
     };
 
     const QString cutPath = dir.filePath(u"as-cut.txt"_s);
@@ -5952,7 +5953,7 @@ void tst_QMdmmNetworking::client_replayDoesNotPutTheRecordedRequestsToTheWatcher
         QFile file(path);
         QVERIFY2(file.open(QIODevice::WriteOnly | QIODevice::Truncate), qPrintable(file.errorString()));
         for (const QByteArray &line : lines) {
-            QVERIFY(file.write(line) == static_cast<qint64>(line.size()));
+            QVERIFY(file.write(line) == static_cast<std::int64_t>(line.size()));
             QVERIFY(file.write("\n") == 1);
         }
     }
@@ -6029,7 +6030,7 @@ void tst_QMdmmNetworking::client_refusesARecordWrittenBeforeTheConfigurationWasA
         if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
             return QString();
         for (const QByteArray &line : lines) {
-            if (file.write(line) != static_cast<qint64>(line.size()))
+            if (file.write(line) != static_cast<std::int64_t>(line.size()))
                 return QString();
             if (file.write("\n") != 1)
                 return QString();

@@ -6,6 +6,7 @@
 
 #include <QTest>
 
+#include <cstdint>
 #include <limits>
 
 // NOLINTBEGIN
@@ -27,15 +28,15 @@ private slots:
     {
         ServerConfiguration c;
         QCOMPARE(c.tcpEnabled(), true);
-        QCOMPARE(c.tcpPort(), (uint16_t)6366);
+        QCOMPARE(c.tcpPort(), (std::uint16_t)6366);
         QCOMPARE(c.localEnabled(), true);
         QCOMPARE(c.localSocketName(), u"QMdmm"_s);
         QCOMPARE(c.websocketEnabled(), true);
         QCOMPARE(c.websocketName(), u"QMdmm"_s);
-        QCOMPARE(c.websocketPort(), (uint16_t)6367);
+        QCOMPARE(c.websocketPort(), (std::uint16_t)6367);
         // The control plane is off until a port is named for it: 0 is not a port, it is the
         // absence of one, so a server that was not asked for a plane opens no port for it.
-        QCOMPARE(c.controlPort(), (uint16_t)0);
+        QCOMPARE(c.controlPort(), (std::uint16_t)0);
         QCOMPARE(c.playerNumPerRoom(), 3);
         QCOMPARE(c.requestTimeout(), 20);
         QCOMPARE(c.maximumPacketSize(), 1024 * 1024);
@@ -63,13 +64,13 @@ private slots:
         c.setMaximumRooms(4);
 
         QCOMPARE(c.tcpEnabled(), false);
-        QCOMPARE(c.tcpPort(), (uint16_t)7000);
+        QCOMPARE(c.tcpPort(), (std::uint16_t)7000);
         QCOMPARE(c.localEnabled(), false);
         QCOMPARE(c.localSocketName(), u"test-local"_s);
         QCOMPARE(c.websocketEnabled(), false);
         QCOMPARE(c.websocketName(), u"test-websocket"_s);
-        QCOMPARE(c.websocketPort(), (uint16_t)8000);
-        QCOMPARE(c.controlPort(), (uint16_t)9000);
+        QCOMPARE(c.websocketPort(), (std::uint16_t)8000);
+        QCOMPARE(c.controlPort(), (std::uint16_t)9000);
         QCOMPARE(c.playerNumPerRoom(), 8);
         QCOMPARE(c.requestTimeout(), 30);
         QCOMPARE(c.maximumPacketSize(), 4096);
@@ -131,7 +132,7 @@ private slots:
             ob.insert(u"tcpPort"_s, 0);
             QTest::newRow("portZero") << QJsonValue(ob) << false;
         }
-        // Port out of uint16_t range (would silently truncate on read).
+        // Port out of std::uint16_t range (would silently truncate on read).
         {
             QJsonObject ob = validOb;
             ob.insert(u"websocketPort"_s, 70000);
@@ -144,7 +145,7 @@ private slots:
             ob.insert(u"controlPort"_s, 0);
             QTest::newRow("controlPortOff") << QJsonValue(ob) << true;
         }
-        // controlPort out of uint16_t range.
+        // controlPort out of std::uint16_t range.
         {
             QJsonObject ob = validOb;
             ob.insert(u"controlPort"_s, 70000);
