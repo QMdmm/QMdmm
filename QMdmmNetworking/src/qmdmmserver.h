@@ -33,13 +33,13 @@ struct QMDMMNETWORKING_EXPORT ServerConfiguration final : public QJsonObject
 {
     Q_GADGET
     Q_PROPERTY(bool tcpEnabled READ tcpEnabled WRITE setTcpEnabled DESIGNABLE false FINAL)
-    Q_PROPERTY(uint16_t tcpPort READ tcpPort WRITE setTcpPort DESIGNABLE false FINAL)
+    Q_PROPERTY(std::uint16_t tcpPort READ tcpPort WRITE setTcpPort DESIGNABLE false FINAL)
     Q_PROPERTY(bool localEnabled READ localEnabled WRITE setLocalEnabled DESIGNABLE false FINAL)
     Q_PROPERTY(QString localSocketName READ localSocketName WRITE setLocalSocketName DESIGNABLE false FINAL)
     Q_PROPERTY(bool websocketEnabled READ websocketEnabled WRITE setWebsocketEnabled DESIGNABLE false FINAL)
     Q_PROPERTY(QString websocketName READ websocketName WRITE setWebsocketName DESIGNABLE false FINAL)
-    Q_PROPERTY(uint16_t websocketPort READ websocketPort WRITE setWebsocketPort DESIGNABLE false FINAL)
-    Q_PROPERTY(uint16_t controlPort READ controlPort WRITE setControlPort DESIGNABLE false FINAL)
+    Q_PROPERTY(std::uint16_t websocketPort READ websocketPort WRITE setWebsocketPort DESIGNABLE false FINAL)
+    Q_PROPERTY(std::uint16_t controlPort READ controlPort WRITE setControlPort DESIGNABLE false FINAL)
     Q_PROPERTY(int playerNumPerRoom READ playerNumPerRoom WRITE setPlayerNumPerRoom DESIGNABLE false FINAL)
     Q_PROPERTY(int requestTimeout READ requestTimeout WRITE setRequestTimeout DESIGNABLE false FINAL)
     Q_PROPERTY(int maximumPacketSize READ maximumPacketSize WRITE setMaximumPacketSize DESIGNABLE false FINAL)
@@ -59,8 +59,8 @@ public:
 
     [[nodiscard]] bool tcpEnabled() const;
     void setTcpEnabled(bool tcpEnabled);
-    [[nodiscard]] uint16_t tcpPort() const;
-    void setTcpPort(uint16_t tcpPort);
+    [[nodiscard]] std::uint16_t tcpPort() const;
+    void setTcpPort(std::uint16_t tcpPort);
     [[nodiscard]] bool localEnabled() const;
     void setLocalEnabled(bool localEnabled);
     [[nodiscard]] QString localSocketName() const;
@@ -69,10 +69,10 @@ public:
     void setWebsocketEnabled(bool websocketEnabled);
     [[nodiscard]] QString websocketName() const;
     void setWebsocketName(const QString &websocketName);
-    [[nodiscard]] uint16_t websocketPort() const;
-    void setWebsocketPort(uint16_t websocketPort);
-    [[nodiscard]] uint16_t controlPort() const;
-    void setControlPort(uint16_t controlPort);
+    [[nodiscard]] std::uint16_t websocketPort() const;
+    void setWebsocketPort(std::uint16_t websocketPort);
+    [[nodiscard]] std::uint16_t controlPort() const;
+    void setControlPort(std::uint16_t controlPort);
     [[nodiscard]] int playerNumPerRoom() const;
     void setPlayerNumPerRoom(int playerNumPerRoom);
     [[nodiscard]] int requestTimeout() const;

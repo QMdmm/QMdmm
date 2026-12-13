@@ -10,6 +10,7 @@
 #include <QTcpSocket>
 
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <utility>
 
@@ -188,7 +189,7 @@ namespace v0 {
  */
 
 /**
- * @fn ServerConfiguration::setTcpPort(uint16_t tcpPort)
+ * @fn ServerConfiguration::setTcpPort(std::uint16_t tcpPort)
  * @brief setter of @c ServerConfiguration::tcpPort
  * @param tcpPort @c ServerConfiguration::tcpPort
  */
@@ -248,7 +249,7 @@ namespace v0 {
  */
 
 /**
- * @fn ServerConfiguration::setWebsocketPort(uint16_t websocketPort)
+ * @fn ServerConfiguration::setWebsocketPort(std::uint16_t websocketPort)
  * @brief setter of @c ServerConfiguration::websocketPort
  * @param websocketPort @c ServerConfiguration::websocketPort
  */
@@ -260,7 +261,7 @@ namespace v0 {
  */
 
 /**
- * @fn ServerConfiguration::setControlPort(uint16_t controlPort)
+ * @fn ServerConfiguration::setControlPort(std::uint16_t controlPort)
  * @brief setter of @c ServerConfiguration::controlPort
  * @param controlPort @c ServerConfiguration::controlPort
  */
@@ -353,7 +354,7 @@ const ServerConfiguration &ServerConfiguration::defaults()
 }
 
 #define CONVERTTOTYPEBOOL(v) ((v).toBool()) // NOLINT(cppcoreguidelines-macro-usage)
-#define CONVERTTOTYPEUINT16T(v) ((uint16_t)((v).toInt())) // NOLINT(cppcoreguidelines-macro-usage)
+#define CONVERTTOTYPEUINT16T(v) ((std::uint16_t)((v).toInt())) // NOLINT(cppcoreguidelines-macro-usage)
 #define CONVERTTOTYPEQSTRING(v) ((v).toString()) // NOLINT(cppcoreguidelines-macro-usage)
 #define CONVERTTOTYPEINT(v) ((v).toInt()) // NOLINT(cppcoreguidelines-macro-usage)
 // NOLINTBEGIN(bugprone-macro-parentheses)
@@ -382,13 +383,13 @@ const ServerConfiguration &ServerConfiguration::defaults()
     }
 
 IMPLEMENTATION_CONFIGURATION(bool, tcpEnabled, TcpEnabled, CONVERTTOTYPEBOOL, )
-IMPLEMENTATION_CONFIGURATION(uint16_t, tcpPort, TcpPort, CONVERTTOTYPEUINT16T, )
+IMPLEMENTATION_CONFIGURATION(std::uint16_t, tcpPort, TcpPort, CONVERTTOTYPEUINT16T, )
 IMPLEMENTATION_CONFIGURATION(bool, localEnabled, LocalEnabled, CONVERTTOTYPEBOOL, )
 IMPLEMENTATION_CONFIGURATION_SETTER_CONST_REFERENCE(QString, localSocketName, LocalSocketName, CONVERTTOTYPEQSTRING, )
 IMPLEMENTATION_CONFIGURATION(bool, websocketEnabled, WebsocketEnabled, CONVERTTOTYPEBOOL, )
 IMPLEMENTATION_CONFIGURATION_SETTER_CONST_REFERENCE(QString, websocketName, WebsocketName, CONVERTTOTYPEQSTRING, )
-IMPLEMENTATION_CONFIGURATION(uint16_t, websocketPort, WebsocketPort, CONVERTTOTYPEUINT16T, )
-IMPLEMENTATION_CONFIGURATION(uint16_t, controlPort, ControlPort, CONVERTTOTYPEUINT16T, )
+IMPLEMENTATION_CONFIGURATION(std::uint16_t, websocketPort, WebsocketPort, CONVERTTOTYPEUINT16T, )
+IMPLEMENTATION_CONFIGURATION(std::uint16_t, controlPort, ControlPort, CONVERTTOTYPEUINT16T, )
 IMPLEMENTATION_CONFIGURATION(int, playerNumPerRoom, PlayerNumPerRoom, CONVERTTOTYPEINT, )
 IMPLEMENTATION_CONFIGURATION(int, requestTimeout, RequestTimeout, CONVERTTOTYPEINT, )
 IMPLEMENTATION_CONFIGURATION(int, maximumPacketSize, MaximumPacketSize, CONVERTTOTYPEINT, )

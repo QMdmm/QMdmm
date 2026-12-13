@@ -181,7 +181,7 @@ private:
     // the connection's own answer to whether the line still belongs to the game, which the writer
     // cannot give: it reopens the file on the next append, so a packet that arrived while the
     // session was being torn down would be put into a record that already ended.
-    enum class RecordState : uint8_t
+    enum class RecordState : std::uint8_t
     {
         Recording, // the game is going on and its packets are the record
         Complete, // the game over is in the file and the file is closed
