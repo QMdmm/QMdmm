@@ -137,6 +137,26 @@ const std::array<EndingWithoutASnapshot, 6> &endingsWithoutASnapshot()
     return rows;
 }
 
+// The actions of the `service` table in the program's source, in the order they are written there.
+//
+// Read out of the source rather than written down here: an extra list would be one more copy of the
+// same names to keep together by hand, and the cases below exist so that adding an action to one
+// copy without the other turns the suite red.
+QStringList serviceActionsInSource()
+{
+    QFile source(QString::fromLatin1(QMDMMCTL_SOURCE));
+    if (!source.open(QIODevice::ReadOnly))
+        qFatal("could not open %s: %s", qPrintable(source.fileName()), qPrintable(source.errorString()));
+
+    static const QRegularExpression actionEntry(u"\\{\\.name = \"([a-z]+)\", \\.takesTheParameters = (?:true|false)\\}"_s);
+
+    QStringList actions;
+    QRegularExpressionMatchIterator matches = actionEntry.globalMatch(QString::fromLocal8Bit(source.readAll()));
+    while (matches.hasNext())
+        actions.append(matches.next().captured(1));
+    return actions;
+}
+
 std::uint16_t freePort()
 {
     QTcpServer reservation;
@@ -348,6 +368,7 @@ class tst_QMdmmCtl : public QObject
 private slots:
     void help_printsTheTableAndExitsZero();
     void helpNamesEveryServiceAction();
+    void pageNamesEveryServiceAction();
     void theServiceActions_areRecognisedAndRefused_data();
     void theServiceActions_areRecognisedAndRefused();
     void installWithoutItsParameter_isRefused();
@@ -384,16 +405,7 @@ void tst_QMdmmCtl::help_printsTheTableAndExitsZero()
 // looked for as a fragment would be found in a sentence that never listed it.
 void tst_QMdmmCtl::helpNamesEveryServiceAction()
 {
-    QFile source(QString::fromLatin1(QMDMMCTL_SOURCE));
-    QVERIFY2(source.open(QIODevice::ReadOnly), qPrintable(source.fileName() + u": "_s + source.errorString()));
-
-    static const QRegularExpression actionEntry(u"\\{\\.name = \"([a-z]+)\", \\.takesTheParameters = (?:true|false)\\}"_s);
-
-    QStringList actions;
-    QRegularExpressionMatchIterator matches = actionEntry.globalMatch(QString::fromLocal8Bit(source.readAll()));
-    while (matches.hasNext())
-        actions.append(matches.next().captured(1));
-
+    const QStringList actions = serviceActionsInSource();
     QVERIFY2(!actions.isEmpty(), "no service action was read out of the program's source");
 
     const RunResult result = runCtl({u"--help"_s});
@@ -405,6 +417,87 @@ void tst_QMdmmCtl::helpNamesEveryServiceAction()
         const QRegularExpression asAWord(u"\\b%1\\b"_s.arg(action));
         QVERIFY2(asAWord.match(table).hasMatch(), qPrintable(u"--help does not name the service action '%1'"_s.arg(action)));
     }
+}
+
+// The page lists the actions `service` takes; that list and the table in the program hold the same
+// names. `helpNamesEveryServiceAction()` holds the table to `--help`; this case holds it to the
+// `### service` subsection of doc/command-line.md, so adding an action to the table without naming
+// it on the page -- or naming one on the page the program does not take -- turns the suite red.
+//
+// Only that subsection of the page's `## QMdmmCtl` section is read, so that neither the rest of the
+// tool's section nor the server's section below it can answer for the action list. The page is read
+// as text the way `everyEndingWithoutASnapshot_isDocumentedAndRecognised()` reads it: it is not a
+// build input.
+void tst_QMdmmCtl::pageNamesEveryServiceAction()
+{
+    const QStringList actions = serviceActionsInSource();
+    QVERIFY2(!actions.isEmpty(), "no service action was read out of the program's source");
+
+    QFile page(QString::fromLatin1(QMDMM_COMMAND_LINE_DOC));
+    QVERIFY2(page.open(QIODevice::ReadOnly), qPrintable(page.fileName() + u": "_s + page.errorString()));
+
+    QString section;
+    bool inTool = false;
+    bool inService = false;
+    bool foundService = false;
+    const QStringList lines = QString::fromUtf8(page.readAll()).split(u'\n');
+    for (const QString &line : lines) {
+        if (line.startsWith(u"## ")) {
+            if (inService)
+                break;
+            inTool = line.trimmed() == u"## QMdmmCtl"_s;
+            continue;
+        }
+        if (line.startsWith(u"### ")) {
+            if (inService)
+                break;
+            inService = inTool && line.trimmed() == u"### service"_s;
+            foundService = foundService || inService;
+            continue;
+        }
+        if (inService)
+            section += line + u'\n';
+    }
+
+    QVERIFY2(foundService, "the page has no '### service' subsection under '## QMdmmCtl'");
+    QVERIFY2(!section.trimmed().isEmpty(), "the page's service section came out empty");
+
+    // Every action in the table is named on the page as a word: the section's prose also says
+    // "installed", "started" and the like, so a name looked for as a fragment would be found in a
+    // sentence that never listed it.
+    for (const QString &action : actions) {
+        const QRegularExpression asAWord(u"\\b%1\\b"_s.arg(action));
+        QVERIFY2(asAWord.match(section).hasMatch(), qPrintable(u"the page's service section does not name the service action '%1'"_s.arg(action)));
+    }
+
+    // And the other way round: the action names the page writes in backticks -- it lists them in
+    // prose and in the bullets below -- are the ones the table holds, with no extra one the program
+    // would refuse as unknown. `service` and `status` are QMdmmCtl commands the section's closing
+    // paragraph names, not actions, so they are left out.
+    static const QRegularExpression backtickedWord(u"`([a-z]+)`"_s);
+    QStringList documented;
+    QRegularExpressionMatchIterator matches = backtickedWord.globalMatch(section);
+    while (matches.hasNext()) {
+        const QString word = matches.next().captured(1);
+        if (word == u"service"_s || word == u"status"_s)
+            continue;
+        if (!documented.contains(word))
+            documented.append(word);
+    }
+
+    QStringList extras;
+    for (const QString &documentedAction : documented) {
+        if (!actions.contains(documentedAction))
+            extras.append(documentedAction);
+    }
+    QVERIFY2(extras.isEmpty(), qPrintable(u"the page names service actions the program does not take: %1"_s.arg(extras.join(u", "_s))));
+
+    QStringList missing;
+    for (const QString &action : actions) {
+        if (!documented.contains(action))
+            missing.append(action);
+    }
+    QVERIFY2(missing.isEmpty(), qPrintable(u"the page does not list the service actions the program takes: %1"_s.arg(missing.join(u", "_s))));
 }
 
 // An action `service` names is read, checked and then refused, and it is refused for the reason that
