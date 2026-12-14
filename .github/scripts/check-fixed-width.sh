@@ -9,14 +9,15 @@
 # Two checks rather than one because the two families have different
 # exceptions. The bare family has none -- nothing in this tree may spell a
 # width that way. The Qt family has the short list in
-# .github/fixed-width-allowlist.txt, one line per file, and every line there is
-# a place where the name is the type Qt's own API takes or returns.
+# .github/fixed-width-allowlist.txt, one line per file, and each line there
+# names a place where the width is Qt's: a value its API hands back, or an
+# argument whose type picks an overload.
 #
 # The allowlist is held both ways: a file carrying more Qt spellings than its
 # line says turns this red, and so does a file carrying fewer, because an
 # allowance that no longer matches anything is a permit nobody rereads. The
 # count there is a reading this gate holds, rather than one that rots with the
-# tree -- which is the only reason to write it down.
+# tree -- which is why it is written down at all.
 #
 # Usage: check-fixed-width.sh bare|qt
 # Run it from anywhere, inside the checkout or not: the tree is found from this
@@ -67,8 +68,8 @@ if [ "${file_count}" -eq 0 ]; then
     exit 1
 fi
 
-# grep exits 1 for "no match" and above 1 for a failure, and the two must not be
-# read alike: the first is the answer wanted here, the second is no answer.
+# grep exits 1 for "no match" and above 1 for a failure, and they must not be
+# read alike: no match is the answer wanted here, a failure is no answer.
 grep_source() {
     local pattern=$1 hits rc
     hits=$(git grep -nE "$pattern" -- "${paths[@]}")

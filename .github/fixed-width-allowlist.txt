@@ -8,13 +8,13 @@
 # because an allowance that no longer matches anything is a permit nobody
 # rereads. Change an entry in the same commit that changes the code it covers.
 #
-# Two shapes belong here. One is a value Qt hands back: the type of what an
-# elapsed timer or a wall clock returns is Qt's, and the value keeps it until
-# this tree decides otherwise. The other is an argument position whose overload
-# is chosen by the argument's type -- QJsonValue's int / double / qint64
+# A place belongs here when the width is Qt's by way of an API. A value an
+# elapsed timer or a wall clock hands back keeps Qt's type until this tree
+# decides otherwise, and an argument position whose overload is chosen by the
+# argument's type has to name that type -- QJsonValue's int / double / qint64
 # constructors do not merely convert on an LP64 target, they make a bare
-# std::int64_t ambiguous -- so the call site says which type it means. A width
-# this tree declares, returns or stores does not belong here: write it std.
+# std::int64_t ambiguous. A width this tree declares, returns or stores does not
+# belong here: write it std.
 #
 # A line whose only match is a comment explaining one of those sites belongs
 # here too -- it is prose about the two spellings, not a use of one.
@@ -22,7 +22,7 @@
 QMdmmCtl/src/main.cpp	1	the time left is read off a QElapsedTimer
 QMdmmGui/test/tst_qmdmmguiapp.cpp	1	QJsonObject::insert picks its overload by the argument's type
 QMdmmNetworking/src/qmdmmclient_p.cpp	1	the stamp comes from QDateTime::currentMSecsSinceEpoch()
-QMdmmNetworking/src/qmdmmserver_p.cpp	3	two casts into Qt's APIs, and the comment that explains them
+QMdmmNetworking/src/qmdmmserver_p.cpp	3	casts into Qt's APIs, and the comment that explains them
 QMdmmNetworking/src/qmdmmtranscript_p.cpp	1	QFile::write() returns one of these to compare against
 QMdmmNetworking/test/tst_qmdmmnetworking.cpp	10	QJsonValue and Packet argument positions that must say which type they mean
 QMdmmNetworking/test/tst_qmdmmtranscript.cpp	1	the comment that explains why the width differs between the two spellings on LP64

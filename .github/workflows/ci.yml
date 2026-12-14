@@ -44,7 +44,7 @@ jobs:
       # every one it finds. A width spelled with Qt's name may stay where Qt
       # hands the value back or where the argument's type picks an overload,
       # and .github/fixed-width-allowlist.txt names those places and how many
-      # of them each file holds; the second step reads that file and reports a
+      # of them each file holds; the Qt step reads that file and reports a
       # file with more or fewer. Adding a place means adding a line there in
       # the same commit, with the reason.
       #
