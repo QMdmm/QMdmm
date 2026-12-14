@@ -136,7 +136,7 @@ runs for the players in a room, or at a client.
 | `NotifyPingServer` | client to server | `int64` -- an epoch-milliseconds timestamp |
 | `NotifySignIn` | client to server | `{"playerName": string, "screenName": string, "agentState": int, "receivedNotifyCount": int}` |
 | `NotifyObserve` | client to server | `{"observerName": string, "playerName": string}` -- not defined beyond this yet |
-| `NotifyStateChange` | client to server | `{"agentState": int}`, the state the client declares for its own player. The player is identified by the connection, so no name travels. A payload that is not an object, or whose `agentState` is not a number, is a protocol error, as is this notify from a connection that has not signed in |
+| `NotifyStateChange` | client to server | `{"agentState": int}`, the state the client declares for its own player. The player is identified by the connection, so no name travels. A payload that is not an object, or whose `agentState` is not a whole number from 0 to 255, is a protocol error, as is this notify from a connection that has not signed in |
 | `NotifySpeak` | client to agent | `string`, base64-encoded UTF-8 content -- keeps a frame on one line whatever was said |
 
 <!-- protocol-ids: end -->
@@ -151,11 +151,13 @@ runs for the players in a room, or at a client.
 4. The connection is a player's from then on: the server sends the room's notifies, and
    the requests the Logic raises go to the clients that have to answer them.
 
-`agentState` in a sign-in is a self-declaration, not a privilege: the server stores it
-as sent, and neither trusts nor enforces the flags that say the player is managed or is
-a bot. What the server does own is the flag saying the player is online, which it clears
-when the connection goes away and restores when it comes back, and the managed flag,
-which a disconnect clears rather than keeps.
+`agentState` in a sign-in is a self-declaration, not a privilege: when it is a whole number from
+0 to 255 -- the state is a flag set over a byte, so every such value is a legal combination -- the
+server stores it as sent, and neither trusts nor enforces the flags that say the player is managed
+or is a bot. A sign-in whose `agentState` is not such a number is a protocol error. What the
+server does own is the flag saying the player is online, which it clears when the connection goes
+away and restores when it comes back, and the managed flag, which a disconnect clears rather than
+keeps.
 
 A connection that never gets as far as step 3 is not a player's yet, so nothing else
 would notice it. The server gives every accepted connection

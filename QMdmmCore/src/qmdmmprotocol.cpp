@@ -259,12 +259,14 @@ namespace v0 {
  * begins at; the server replays what came after that many of them, from the last configuration line
  * in its own record of the same seat. It is a count of what arrived, not of what was put to use.
  *
- * @c agentState is a self-declaration: on a fresh sign-in the server stores it verbatim and does
- * not filter or validate the @c StateMaskTrust / @c StateMaskBot flags. Trust ("managed") and Bot
- * are client promises, not server-enforced privileges -- the server never asserts either flag
- * itself, only toggling the Online flag (cleared on disconnect, restored on reconnect) and
- * clearing Trust on disconnect. A reconnect ignores the reported @c agentState and only restores
- * the Online flag (Trust is not re-granted, see @c StateMaskTrust).
+ * @c agentState is a self-declaration: on a fresh sign-in the server stores any whole number from
+ * 0 to 255 as sent -- the state is a flag set over a byte, so every such value is a legal
+ * combination -- and does not filter or validate the @c StateMaskTrust / @c StateMaskBot flags.
+ * Trust ("managed") and Bot are client promises, not server-enforced privileges -- the server
+ * never asserts either flag itself, only toggling the Online flag (cleared on disconnect, restored
+ * on reconnect) and clearing Trust on disconnect. A reconnect ignores the reported @c agentState
+ * and only restores the Online flag (Trust is not re-granted, see @c StateMaskTrust). A sign-in
+ * whose @c agentState is not such a number is a protocol error and drops the connection.
  */
 
 /**
@@ -292,10 +294,10 @@ namespace v0 {
  * the declaring client is never handed its own declaration as news: what it declared is a value it
  * already holds, and reporting it back would invite it to declare that value again.
  *
- * A payload that is not an object, or whose @c agentState is not a number, is a protocol error: the
- * server raises @c Socket::ProtocolError and drops the connection rather than ignoring the notify.
- * The same happens on a socket that has not signed in -- there is no player whose state could be
- * applied.
+ * A payload that is not an object, or whose @c agentState is not a whole number from 0 to 255, is
+ * a protocol error: the server raises @c Socket::ProtocolError and drops the connection rather
+ * than ignoring the notify. The same happens on a socket that has not signed in -- there is no
+ * player whose state could be applied.
  */
 
 /**

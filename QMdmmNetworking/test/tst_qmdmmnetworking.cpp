@@ -439,6 +439,9 @@ private slots:
     void server_reapsASignedInPeerThatGoesSilent();
     void server_silenceDeadlineStartsOverWithEveryPacket();
     void server_survivesTheCorpusInItsOwnProcess();
+    void server_turnsAwayAMalformedAgentStateDeclaration_data();
+    void server_turnsAwayAMalformedAgentStateDeclaration();
+    void server_acceptsEveryWholeAgentState();
     void sessionConfiguration_answersAsTheServerConfigurationDoes_data();
     void sessionConfiguration_answersAsTheServerConfigurationDoes();
     void server_keepsOneFilePerConnection();
@@ -3248,6 +3251,17 @@ QList<UnusableFrame> unusableFrameCorpus()
         {"received-count-is-out-of-range",
          asFrame(R"json({"type":3,"requestId":0,"notifyId":16386,"value":{"playerName":"a","screenName":"A","agentState":0,"receivedNotifyCount":1e30}})json"), true,
          u"receivedNotifyCount"_s, 0},
+        // The state a sign-in declares is a flag set over a byte: every whole number from 0 to 255
+        // is legal, so these values are held to the width and wholeness of the number rather than
+        // to the named members. Each is one toInt() would have read as another state -- a fraction
+        // or a value past the byte as 0, a negative into the byte's low bits -- and each ends the
+        // connection and names the field.
+        {"agent-state-is-fractional", asFrame(R"json({"type":3,"requestId":0,"notifyId":16386,"value":{"playerName":"a","screenName":"A","agentState":1.5}})json"), true,
+         u"agentState"_s, 0},
+        {"agent-state-is-negative", asFrame(R"json({"type":3,"requestId":0,"notifyId":16386,"value":{"playerName":"a","screenName":"A","agentState":-3}})json"), true,
+         u"agentState"_s, 0},
+        {"agent-state-is-out-of-range", asFrame(R"json({"type":3,"requestId":0,"notifyId":16386,"value":{"playerName":"a","screenName":"A","agentState":300}})json"), true,
+         u"agentState"_s, 0},
         {"observe-before-sign-in", asFrame(R"json({"type":3,"requestId":0,"notifyId":16387,"value":null})json"), true, QString(), 0},
         {"managed-changed-before-sign-in", asFrame(R"json({"type":3,"requestId":0,"notifyId":16388,"value":null})json"), true, QString(), 0},
 
@@ -3504,6 +3518,153 @@ void tst_QMdmmNetworking::server_survivesTheCorpusInItsOwnProcess()
     server.kill();
     QVERIFY(server.waitForFinished(15000));
 #endif
+}
+
+// A state declaration made while signed in is read the same way a sign-in reads its agentState:
+// a flag set over std::uint8_t, so every whole number from 0 to 255 is a legal declaration. Each
+// row is a value toInt() would have taken for another state; the server turns the connection away
+// and records a reason that names the field.
+void tst_QMdmmNetworking::server_turnsAwayAMalformedAgentStateDeclaration_data()
+{
+    QTest::addColumn<double>("declaredState");
+
+    QTest::newRow("fractional") << 1.5;
+    QTest::newRow("negative") << -3.0;
+    QTest::newRow("out-of-range") << 300.0;
+}
+
+void tst_QMdmmNetworking::server_turnsAwayAMalformedAgentStateDeclaration()
+{
+    QFETCH(double, declaredState);
+
+    LogicConfiguration conf = LogicConfiguration::defaults();
+
+    ServerConfiguration serverConf = ServerConfiguration::defaults();
+    serverConf.setPlayerNumPerRoom(3);
+    serverConf.setTcpPort(16397);
+    serverConf.setLocalEnabled(false);
+    serverConf.setWebsocketEnabled(false);
+    serverConf.setRequestTimeout(0);
+
+    Server server(serverConf, conf);
+    QVERIFY(server.listen());
+
+    const auto serverAgentNamed = [&server](const QString &playerName) -> Agent * {
+        for (Agent *agent : server.findChildren<Agent *>()) {
+            if (agent->objectName() == playerName && qobject_cast<LogicRunner *>(agent->parent()) != nullptr)
+                return agent;
+        }
+        return nullptr;
+    };
+
+    auto *peer = new QTcpSocket(&server);
+    peer->connectToHost(QHostAddress::LocalHost, 16397);
+    QVERIFY(peer->waitForConnected(5000));
+
+    QJsonObject signIn;
+    signIn.insert(u"playerName"_s, u"declarer"_s);
+    signIn.insert(u"screenName"_s, u"Declarer"_s);
+    signIn.insert(u"agentState"_s, static_cast<int>(Data::StateOnline));
+    peer->write(Packet(Protocol::NotifySignIn, signIn).serialize().append('\n'));
+    peer->flush();
+
+    QTRY_VERIFY_WITH_TIMEOUT(serverAgentNamed(u"declarer"_s) != nullptr, 5000);
+
+    bool peerDropped = false;
+    QObject::connect(peer, &QAbstractSocket::disconnected, peer, [&peerDropped]() { peerDropped = true; });
+
+    // A signed-in socket goes away with its connection once it is dropped, so the recorded reason
+    // is taken while the socket is being told -- the way server_reapsASignedInPeerThatGoesSilent
+    // reads it.
+    std::optional<Socket::Error> dropError;
+    for (Socket *socket : server.findChildren<Socket *>()) {
+        QObject::connect(socket, &Socket::socketDisconnected, &server, [socket, &dropError]() {
+            if (socket->error().has_value())
+                dropError = socket->error();
+        });
+    }
+
+    QJsonObject declaration;
+    declaration.insert(u"agentState"_s, QJsonValue(declaredState));
+    peer->write(Packet(Protocol::NotifyStateChange, declaration).serialize().append('\n'));
+    peer->flush();
+
+    QVERIFY2(QTest::qWaitFor([&peerDropped]() { return peerDropped; }, 10000), "the server kept a peer that declared a state it could not read");
+
+    QVERIFY2(dropError.has_value(), "the server dropped the peer without recording a reason");
+    QCOMPARE(dropError->code, Socket::ProtocolError);
+    QVERIFY2(dropError->errorString.contains(u"agentState"_s), qPrintable(u"expected the recorded reason to name the offending field, got \"%1\""_s.arg(dropError->errorString)));
+}
+
+// The other half of the guard: a whole number from 0 to 255 is a legal state whether or not it
+// spells one of the named enumerators. 0x19 is Online, Bot and Trust together, StateOffline is 0,
+// and both are accepted on either path -- a guard that checked the named members or treated 0 as
+// "not a number" would turn away states the protocol allows.
+void tst_QMdmmNetworking::server_acceptsEveryWholeAgentState()
+{
+    LogicConfiguration conf = LogicConfiguration::defaults();
+
+    ServerConfiguration serverConf = ServerConfiguration::defaults();
+    serverConf.setPlayerNumPerRoom(3);
+    serverConf.setTcpPort(16398);
+    serverConf.setLocalEnabled(false);
+    serverConf.setWebsocketEnabled(false);
+    serverConf.setRequestTimeout(0);
+
+    Server server(serverConf, conf);
+    QVERIFY(server.listen());
+
+    const auto serverAgentNamed = [&server](const QString &playerName) -> Agent * {
+        for (Agent *agent : server.findChildren<Agent *>()) {
+            if (agent->objectName() == playerName && qobject_cast<LogicRunner *>(agent->parent()) != nullptr)
+                return agent;
+        }
+        return nullptr;
+    };
+
+    const int onlineBotTrust = static_cast<int>(Data::StateMaskOnline) | static_cast<int>(Data::StateMaskBot) | static_cast<int>(Data::StateMaskTrust);
+
+    auto *peer = new QTcpSocket(&server);
+    peer->connectToHost(QHostAddress::LocalHost, 16398);
+    QVERIFY(peer->waitForConnected(5000));
+
+    QJsonObject signIn;
+    signIn.insert(u"playerName"_s, u"declarer"_s);
+    signIn.insert(u"screenName"_s, u"Declarer"_s);
+    signIn.insert(u"agentState"_s, onlineBotTrust);
+    peer->write(Packet(Protocol::NotifySignIn, signIn).serialize().append('\n'));
+    peer->flush();
+
+    QTRY_VERIFY_WITH_TIMEOUT(serverAgentNamed(u"declarer"_s) != nullptr, 5000);
+    Agent *declarer = serverAgentNamed(u"declarer"_s);
+    QVERIFY(declarer != nullptr);
+    QCOMPARE(static_cast<int>(declarer->state().toInt()), onlineBotTrust);
+
+    // A declaration of StateOffline (0) is a declaration like any other.
+    QJsonObject offlineDeclaration;
+    offlineDeclaration.insert(u"agentState"_s, 0);
+    peer->write(Packet(Protocol::NotifyStateChange, offlineDeclaration).serialize().append('\n'));
+    peer->flush();
+
+    QTRY_COMPARE_WITH_TIMEOUT(static_cast<int>(declarer->state().toInt()), 0, 5000);
+    QCOMPARE(peer->state(), QAbstractSocket::ConnectedState);
+
+    // And the same value is accepted as a sign-in state, not turned away for being zero.
+    auto *offlinePeer = new QTcpSocket(&server);
+    offlinePeer->connectToHost(QHostAddress::LocalHost, 16398);
+    QVERIFY(offlinePeer->waitForConnected(5000));
+
+    QJsonObject offlineSignIn;
+    offlineSignIn.insert(u"playerName"_s, u"offline"_s);
+    offlineSignIn.insert(u"screenName"_s, u"Offline"_s);
+    offlineSignIn.insert(u"agentState"_s, static_cast<int>(Data::StateOffline));
+    offlinePeer->write(Packet(Protocol::NotifySignIn, offlineSignIn).serialize().append('\n'));
+    offlinePeer->flush();
+
+    QTRY_VERIFY_WITH_TIMEOUT(serverAgentNamed(u"offline"_s) != nullptr, 5000);
+    Agent *offlineAgent = serverAgentNamed(u"offline"_s);
+    QVERIFY(offlineAgent != nullptr);
+    QCOMPARE(static_cast<int>(offlineAgent->state().toInt()), static_cast<int>(Data::StateOffline));
 }
 
 // A peer that connects and never signs in is not a player yet, so nothing else in the server would
