@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
 
 // NOLINTBEGIN
 // Exempt from clang-tidy by policy; see AGENTS.md.
@@ -95,13 +96,13 @@ constexpr int giveUpAfterTheLastByteMs = 2500;
 // and this is the one place the size of what was held shows up outside the program.
 //
 // A reason without the number reads as -1, which no case can mistake for a size that arrived.
-qlonglong bytesInTheReason(const QByteArray &standardError)
+std::int64_t bytesInTheReason(const QByteArray &standardError)
 {
     static const QRegularExpression reason(u"reached (\\d+) bytes"_s);
     const QRegularExpressionMatch match = reason.match(QString::fromLocal8Bit(standardError));
     if (!match.hasMatch())
         return -1;
-    return match.captured(1).toLongLong();
+    return static_cast<std::int64_t>(match.captured(1).toLongLong());
 }
 
 // Every way a run can end without a snapshot, as one list: the words the program puts on stderr,
@@ -136,13 +137,13 @@ const std::array<EndingWithoutASnapshot, 6> &endingsWithoutASnapshot()
     return rows;
 }
 
-quint16 freePort()
+std::uint16_t freePort()
 {
     QTcpServer reservation;
     if (!reservation.listen(QHostAddress::Any, 0))
         qFatal("this case could not reserve a port of its own");
 
-    const quint16 port = reservation.serverPort();
+    const std::uint16_t port = reservation.serverPort();
     reservation.close();
     return port;
 }
@@ -179,7 +180,7 @@ public:
             qFatal("this case could not put a stand-in control plane in place");
     }
 
-    quint16 port() const
+    std::uint16_t port() const
     {
         return m_server.serverPort();
     }
@@ -201,7 +202,7 @@ private:
 QByteArray answerWithStatus(const QByteArray &statusLine, const QByteArray &body)
 {
     QByteArray answer = statusLine + "\r\nContent-Type: application/json\r\nContent-Length: ";
-    answer += QByteArray::number(static_cast<qlonglong>(body.size()));
+    answer += QByteArray::number(static_cast<std::int64_t>(body.size()));
     answer += "\r\nConnection: close\r\n\r\n";
     answer += body;
     return answer;
@@ -242,7 +243,7 @@ void answerAndClose(QTcpSocket *connection, const QByteArray &answer)
 
 // Starts the program under test against a stand-in plane, so a case only has to say what the far
 // end answers.
-void startCtlAgainst(QProcess &process, quint16 port)
+void startCtlAgainst(QProcess &process, std::uint16_t port)
 {
     process.start(QString::fromLatin1(QMDMMCTL_EXECUTABLE), {u"status"_s, u"--control-port"_s, QString::number(port)});
     if (!process.waitForStarted(60000))
@@ -273,7 +274,7 @@ void checkNoSnapshotWasReported(QProcess &process, const QByteArray &reason)
 // to a loopback port with nothing listening as one that was made (peer port 0, no peer address), so
 // an attempt is only counted as reaching the run when the port this case asked for comes back as
 // the peer's.
-QByteArray askControlPlane(QProcess &process, quint16 port, const QByteArray &request, QString *diagnosis)
+QByteArray askControlPlane(QProcess &process, std::uint16_t port, const QByteArray &request, QString *diagnosis)
 {
     QElapsedTimer timer;
     timer.start();
@@ -464,7 +465,7 @@ void tst_QMdmmCtl::theServiceActions_areRecognisedAndRefused()
 // run: the counts are zero and the room list is empty, with no clock and no uptime in it.
 void tst_QMdmmCtl::status_printsWhatTheControlPlaneServesByteForByte()
 {
-    const quint16 controlPort = freePort();
+    const std::uint16_t controlPort = freePort();
 
     // The three game transports are turned off: the smallest run that has a snapshot worth reading,
     // and one that opens nothing but the plane this case talks to.
@@ -512,7 +513,7 @@ void tst_QMdmmCtl::status_printsWhatTheControlPlaneServesByteForByte()
 // the two arms of 1 are told apart by the reason on stderr rather than by the status.
 void tst_QMdmmCtl::status_exitsNonZeroWhenNothingAnswers()
 {
-    const quint16 silentPort = freePort();
+    const std::uint16_t silentPort = freePort();
 
     const RunResult result = runCtl({u"status"_s, u"--control-port"_s, QString::number(silentPort)});
 
@@ -566,7 +567,7 @@ void tst_QMdmmCtl::answerThatNeverEnds_exitsOneWithinTheDeadline()
     // starting the program and connecting to the stand-in plane ate the rest of the deadline -- and
     // such a run says nothing about what this case is for. The count the reason carries is what
     // separates the two, so it is asked for by name rather than left to be inferred.
-    QCOMPARE(bytesInTheReason(standardError), qlonglong(1));
+    QCOMPARE(bytesInTheReason(standardError), std::int64_t(1));
 
     // And what bounded it was the deadline over the exchange: restarting the five seconds on every
     // read would have put the end of this run five seconds past that byte rather than half a second

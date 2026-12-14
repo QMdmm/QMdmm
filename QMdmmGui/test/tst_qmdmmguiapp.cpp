@@ -19,6 +19,8 @@
 #include <QTest>
 #include <QUrl>
 
+#include <cstdint>
+
 #include <QMdmmLogicConfiguration>
 #include <QMdmmProtocol>
 #include <QMdmmSessionConfiguration>
@@ -185,7 +187,7 @@ QByteArray recordOfAGame(const QString &view, const QString &other, int chatLine
 // this tree writes, and the one a replay reads its pace off (see
 // QMdmmNetworking::Client::nextReplayInterval). @p instant is given to every line, so the game is one
 // whose packets went over the wire inside a single millisecond.
-QByteArray recordOfAGameWithInstants(const QByteArray &bare, qint64 instant)
+QByteArray recordOfAGameWithInstants(const QByteArray &bare, std::int64_t instant)
 {
     QByteArray stamped;
     for (const QByteArray &line : bare.split('\n')) {
@@ -193,7 +195,7 @@ QByteArray recordOfAGameWithInstants(const QByteArray &bare, qint64 instant)
             continue;
         QJsonObject envelope;
         envelope.insert(u"d"_s, u">"_s);
-        envelope.insert(u"t"_s, instant);
+        envelope.insert(u"t"_s, qint64(instant));
         envelope.insert(u"p"_s, QJsonDocument::fromJson(line).object());
         stamped += QJsonDocument(envelope).toJson(QJsonDocument::Compact);
         stamped += '\n';

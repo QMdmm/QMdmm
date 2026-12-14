@@ -25,6 +25,7 @@
 #include <QTest>
 
 #include <array>
+#include <cstdint>
 
 #ifdef Q_OS_UNIX
 #include <arpa/inet.h>
@@ -726,13 +727,13 @@ const std::array<StoredLogicKey, 11> &storedLogicKeys()
 // A port on the loopback address that this machine is not using, taken by listening on it and
 // handed straight back. A case that needs the run to open a port of its own cannot pick one out of
 // the air -- another process may hold it -- so it asks the kernel and then lets it go.
-quint16 freePort()
+std::uint16_t freePort()
 {
     QTcpServer reservation;
     if (!reservation.listen(QHostAddress::Any, 0))
         qFatal("this case could not reserve a port of its own");
 
-    const quint16 port = reservation.serverPort();
+    const std::uint16_t port = reservation.serverPort();
     reservation.close();
     return port;
 }
@@ -755,7 +756,7 @@ quint16 freePort()
 // listening, or a listener that answered nothing -- and the run's own last words, are left in
 // @p diagnosis. Why no answer came back is not: the socket's reason is the same refusal or close
 // for both shapes, and the shapes are the ones a reader can act on.
-QByteArray askControlPlane(QProcess &process, quint16 port, const QByteArray &request, QString *diagnosis)
+QByteArray askControlPlane(QProcess &process, std::uint16_t port, const QByteArray &request, QString *diagnosis)
 {
     QElapsedTimer timer;
     timer.start();
@@ -1952,7 +1953,7 @@ void tst_QMdmmServer::logLevel_decidesHowMuchOfTheLogTheTerminalIsTold()
 {
     QTcpServer occupant;
     QVERIFY(occupant.listen(QHostAddress::Any, 0));
-    const quint16 port = occupant.serverPort();
+    const std::uint16_t port = occupant.serverPort();
 
     const QString logDirectory = QMdmmCore::Global::runtimeDataDirectory() + u"/log"_s;
     const QSet<QString> before = logFileNames(logDirectory);
@@ -2016,7 +2017,7 @@ void tst_QMdmmServer::portThatIsAlreadyTaken_makesTheRunGiveUp()
 {
     QTcpServer occupant;
     QVERIFY(occupant.listen(QHostAddress::Any, 0));
-    const quint16 port = occupant.serverPort();
+    const std::uint16_t port = occupant.serverPort();
 
     const RunResult result = runServer({u"-t"_s, u"on"_s, u"-p"_s, QString::number(port), u"-l"_s, u"off"_s, u"-w"_s, u"off"_s});
 
@@ -2052,7 +2053,7 @@ void tst_QMdmmServer::stopSignal_closesTheListenersAndExitsZero()
     // the run starts -- the reservation the case above makes, read the other way round.
     QTcpServer reservation;
     QVERIFY(reservation.listen(QHostAddress::Any, 0));
-    const quint16 port = reservation.serverPort();
+    const std::uint16_t port = reservation.serverPort();
     reservation.close();
 
     QProcess process;
@@ -2161,7 +2162,7 @@ void tst_QMdmmServer::onlyStatusOverGet_getsTheSnapshot()
     QFETCH(QByteArray, request);
     QFETCH(int, statusCode);
 
-    const quint16 controlPort = freePort();
+    const std::uint16_t controlPort = freePort();
 
     QProcess process;
     process.start(QString::fromLatin1(QMDMMSERVER_EXECUTABLE), {u"-t"_s, u"off"_s, u"-l"_s, u"off"_s, u"-w"_s, u"off"_s, u"--control-port"_s, QString::number(controlPort)});
@@ -2210,7 +2211,7 @@ void tst_QMdmmServer::onlyStatusOverGet_getsTheSnapshot()
 // askControlPlane about a connect that reports success with nothing behind it.
 void tst_QMdmmServer::controlConnectionThatSaysNothing_isClosed()
 {
-    const quint16 controlPort = freePort();
+    const std::uint16_t controlPort = freePort();
 
     QProcess process;
     process.start(QString::fromLatin1(QMDMMSERVER_EXECUTABLE), {u"-t"_s, u"off"_s, u"-l"_s, u"off"_s, u"-w"_s, u"off"_s, u"--control-port"_s, QString::number(controlPort)});
@@ -2240,7 +2241,7 @@ void tst_QMdmmServer::controlConnectionThatSaysNothing_isClosed()
 
     // And nothing was said to the peer either: what closed the connection is the deadline, not an
     // answer to a request that was never sent.
-    QCOMPARE(silent.bytesAvailable(), qint64(0));
+    QCOMPARE(silent.bytesAvailable(), std::int64_t(0));
 
     // What ended was the connection, not the run: a run that had gone away would close the socket
     // just as well, so the plane is asked again and has to answer. This is also what says the
@@ -2273,7 +2274,7 @@ void tst_QMdmmServer::controlPlaneIsOnlyReachableOnLoopback()
     if (elsewhere.isNull())
         QSKIP("this host has no address besides loopback, so there is no second way in to ask about");
 
-    const quint16 controlPort = freePort();
+    const std::uint16_t controlPort = freePort();
 
     QProcess process;
     process.start(QString::fromLatin1(QMDMMSERVER_EXECUTABLE), {u"-t"_s, u"off"_s, u"-l"_s, u"off"_s, u"-w"_s, u"off"_s, u"--control-port"_s, QString::number(controlPort)});

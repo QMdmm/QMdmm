@@ -37,6 +37,7 @@
 #include <QTest>
 
 #include <algorithm>
+#include <cstdint>
 #include <functional>
 #include <initializer_list>
 #include <memory>
@@ -87,13 +88,13 @@ struct Snapshot
 // it on. It is a reservation rather than a guarantee -- the kernel may hand the same port to
 // someone else in between -- so a run that cannot bind what it was given comes back as that case
 // failing with what the run printed, not as a port of this file's choosing.
-quint16 freePort()
+std::uint16_t freePort()
 {
     QTcpServer reservation;
     if (!reservation.listen(QHostAddress::Any, 0))
         qFatal("this case could not reserve a port of its own");
 
-    const quint16 port = reservation.serverPort();
+    const std::uint16_t port = reservation.serverPort();
     reservation.close();
     return port;
 }
@@ -108,9 +109,9 @@ quint16 freePort()
 // on 2026-10-25: the ubuntu MinSizeRel cell failed exactly that way, at three of three players and
 // a round already played, and the same reading comes back here when the two numbers are made equal
 // on purpose.
-quint16 freePortOtherThan(std::initializer_list<quint16> taken)
+std::uint16_t freePortOtherThan(std::initializer_list<std::uint16_t> taken)
 {
-    quint16 port = freePort();
+    std::uint16_t port = freePort();
     while (std::find(taken.begin(), taken.end(), port) != taken.end())
         port = freePort();
     return port;
@@ -128,7 +129,7 @@ quint16 freePortOtherThan(std::initializer_list<quint16> taken)
 // The plane keeps a connection for exactly one answer, so the end of the stream is what says the
 // answer is complete; the bound inside is there so that a run which holds the connection open
 // comes back as a reading the caller can retry rather than as one that never finishes.
-bool askStatus(quint16 port, Snapshot *snapshot)
+bool askStatus(std::uint16_t port, Snapshot *snapshot)
 {
     QTcpSocket socket;
     socket.connectToHost(QHostAddress::LocalHost, port);
@@ -178,7 +179,7 @@ bool askStatus(quint16 port, Snapshot *snapshot)
 // What the caller passes is a condition on the snapshot rather than an interval: a run that is up
 // but has yet to reach the state being waited for is waited on rather than read as a failure, and
 // the pauses between attempts are only what the attempts themselves cost.
-std::optional<Snapshot> waitForStatus(quint16 port, int deadlineMs, const std::function<bool(const Snapshot &)> &reached)
+std::optional<Snapshot> waitForStatus(std::uint16_t port, int deadlineMs, const std::function<bool(const Snapshot &)> &reached)
 {
     QElapsedTimer timer;
     timer.start();
@@ -246,7 +247,7 @@ public:
 
     // Starts the server with @p arguments and leaves it running: this returns once the control
     // plane on @p controlPort has answered, which is the point the run has reached its listeners.
-    bool startServer(const QStringList &arguments, quint16 controlPort)
+    bool startServer(const QStringList &arguments, std::uint16_t controlPort)
     {
         m_server.start(QString::fromLatin1(QMDMMSERVER_EXECUTABLE), arguments);
         if (!m_server.waitForStarted(60000))
@@ -263,7 +264,7 @@ public:
     // Starts one bot against @p port under @p name. The name is what tells the bots apart in the
     // server's snapshot and in a failure report; it is not a playing style, so the run is the
     // default one.
-    void addBot(quint16 port, const QString &name)
+    void addBot(std::uint16_t port, const QString &name)
     {
         std::unique_ptr<QProcess> bot = std::make_unique<QProcess>();
         bot->start(QString::fromLatin1(QMDMMBOT_EXECUTABLE), {u"-l"_s, hostUrl(port), u"-n"_s, name});
@@ -277,7 +278,7 @@ public:
         return m_bots;
     }
 
-    static QString hostUrl(quint16 port)
+    static QString hostUrl(std::uint16_t port)
     {
         return u"qmdmm://127.0.0.1:"_s + QString::number(port);
     }
@@ -328,7 +329,7 @@ private:
 // defaults because their names are machine-wide -- a second copy of this suite, or a server
 // someone is running, would otherwise be a collision the case reads as its own failure -- and
 // because TCP is the transport a leg about processes is expected to carry.
-QStringList serverArguments(quint16 gamePort, quint16 controlPort)
+QStringList serverArguments(std::uint16_t gamePort, std::uint16_t controlPort)
 {
     return {u"-p"_s, QString::number(gamePort), u"-n"_s, QString::number(playerCount), u"-l"_s, u"off"_s, u"-w"_s, u"off"_s, u"--control-port"_s, QString::number(controlPort)};
 }
@@ -366,7 +367,7 @@ QString processReading(QProcess &process)
 // each process is still there or how it ended, and the streams of every process involved. A
 // reading that never arrived and a reading that says the run died look the same from the outside;
 // this is what makes the failure say which one it was.
-QString diagnosis(quint16 controlPort, Processes &processes)
+QString diagnosis(std::uint16_t controlPort, Processes &processes)
 {
     QStringList lines;
 
@@ -431,8 +432,8 @@ private slots:
 
 void tst_QMdmmHeadlessGame::headlessGame_aMatchEndsAndTheBotsExit()
 {
-    const quint16 gamePort = freePort();
-    const quint16 controlPort = freePortOtherThan({gamePort});
+    const std::uint16_t gamePort = freePort();
+    const std::uint16_t controlPort = freePortOtherThan({gamePort});
 
     Processes processes;
     QVERIFY2(processes.startServer(serverArguments(gamePort, controlPort), controlPort),
@@ -511,13 +512,13 @@ void tst_QMdmmHeadlessGame::headlessGame_aMatchEndsAndTheBotsExit()
 
 void tst_QMdmmHeadlessGame::headlessGame_aMissingBot_leavesTheRoomRecruiting()
 {
-    const quint16 gamePort = freePort();
-    const quint16 controlPort = freePortOtherThan({gamePort});
+    const std::uint16_t gamePort = freePort();
+    const std::uint16_t controlPort = freePortOtherThan({gamePort});
     // Nothing listens here for the length of the case: the port is taken and given back, and the
     // stray bot below is the only thing pointed at it. It is held apart from the two ports this
     // case starts the server on, because a port that came back as one of those would point the
     // stray at this run's own room (see freePortOtherThan()).
-    const quint16 deadPort = freePortOtherThan({gamePort, controlPort});
+    const std::uint16_t deadPort = freePortOtherThan({gamePort, controlPort});
 
     Processes processes;
     QVERIFY2(processes.startServer(serverArguments(gamePort, controlPort), controlPort),
@@ -558,8 +559,8 @@ void tst_QMdmmHeadlessGame::headlessGame_aMissingBot_leavesTheRoomRecruiting()
 
 void tst_QMdmmHeadlessGame::headlessGame_printsTheConfigurationTheLegPassed()
 {
-    const quint16 gamePort = freePort();
-    const quint16 controlPort = freePortOtherThan({gamePort});
+    const std::uint16_t gamePort = freePort();
+    const std::uint16_t controlPort = freePortOtherThan({gamePort});
 
     // The same arguments the other two cases start the server with, plus the one that asks for the
     // configuration instead of serving it. -d prints and exits 0, so this run finishes on its own.

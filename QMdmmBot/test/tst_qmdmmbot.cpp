@@ -17,6 +17,7 @@
 #include <QTest>
 #include <QTimer>
 
+#include <cstdint>
 #include <memory>
 #include <vector>
 
@@ -368,8 +369,8 @@ struct Seat
 // server binds: that server takes the configuration defaults (TCP 6366, a
 // websocket on 6367 and a local socket called "QMdmm"), and both servers run on
 // the same machine during a test run.
-constexpr quint16 MATCH_PORT = 6368;
-constexpr quint16 MATCH_WEBSOCKET_PORT = 6369;
+constexpr std::uint16_t MATCH_PORT = 6368;
+constexpr std::uint16_t MATCH_WEBSOCKET_PORT = 6369;
 const QString MATCH_LOCAL_SOCKET_NAME = u"QMdmmBotTest"_s;
 
 // The whole-match case's deadline, well past what the match below takes in
@@ -2183,7 +2184,7 @@ void tst_QMdmmBot::stopSignal_recordsTheStopAndExitsZero()
     // port over: nothing below speaks the protocol, the listener only has to accept.
     QTcpServer listener;
     QVERIFY(listener.listen(QHostAddress::LocalHost, 0));
-    const quint16 port = listener.serverPort();
+    const std::uint16_t port = listener.serverPort();
 
     QProcess process;
     process.start(QString::fromLatin1(QMDMMBOT_EXECUTABLE), {u"-l"_s, u"qmdmm://127.0.0.1:"_s + QString::number(port)});
