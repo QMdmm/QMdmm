@@ -289,6 +289,20 @@ Read these before touching code:
   `QCOMPARE` against it, can turn ambiguous rather than merely convert. Say
   which type is meant where the two disagree instead of leaning on the
   conversion.
+- The pair is also what a deduced return type trips over. A lambda whose paths
+  return the std spelling on one and the Qt spelling on another has two types
+  to reconcile wherever `std::int64_t` is `long` while `qint64` is `long long`:
+  the compiler stops at the call -- `inconsistent types 'long long int' and
+  'long int' deduced for lambda return type` (`940c3e0`, fixed in `a35c4ad`)
+  -- and does not say which value mixed them. On Windows and on macOS the
+  spellings are one type, so the same code compiles, and a green run there is
+  not a reading of the Linux cell.
+- Break it on purpose rather than trust that green. Write the sentinel in the
+  spelling the declaration did not use -- `long(-1)` where the path beside it
+  returns `std::int64_t` -- and the ambiguity shows up on this machine too.
+  Copy the file aside to `cmp` against, restore it byte for byte, then `touch`
+  it before rebuilding: a restored file whose timestamp is older than the
+  object built from the broken version has the build reuse that object.
 - `qsizetype` is not in this family. It is the size type of Qt's own
   containers, so it belongs in an expression about `QByteArray::size()` or
   `QList::count()`, not in a parameter, a return type or a stored width of
