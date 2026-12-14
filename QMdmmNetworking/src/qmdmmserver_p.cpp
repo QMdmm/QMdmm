@@ -13,6 +13,8 @@
 #include <QTimer>
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <memory>
 
 using namespace Qt::StringLiterals;
@@ -130,11 +132,34 @@ void ServerP::signIn(Socket *socket, const QJsonValue &packetValue)
         // server can replay only what came after the last of them (precise catch-up). A fresh
         // sign-in omits the field and defaults to 0 -- harmless, since a seat that has just joined
         // has no record to catch up on.
+        //
+        // A count is a whole, non-negative number of notifications that fits an int, and it is held
+        // to the same reading the configuration pages use (ServerConfiguration::deserialize,
+        // LogicConfiguration::deserialize and SessionConfiguration::deserialize): toInt() answers 0
+        // for a value it cannot read, and 0 here is the request for the whole generation, so a
+        // fraction, a negative or a number past the range of an int would re-send notifications the
+        // peer has already applied -- with nothing on either end saying the number was not
+        // understood. Such a sign-in is turned away here instead: the field is the peer's own
+        // account of what it was handed, and this is where it is parsed.
+        const auto parseNonNegativeInt = [](const QJsonValue &v, int *out) {
+            if (!v.isDouble())
+                return false;
+
+            const double d = v.toDouble();
+            if (d != std::floor(d) || d < 0.0 || d > static_cast<double>(std::numeric_limits<int>::max()))
+                return false;
+
+            *out = static_cast<int>(d);
+            return true;
+        };
+
         int receivedNotifyCount = 0;
         if (ob.contains(u"receivedNotifyCount"_s)) {
-            QJsonValue vreceivedNotifyCount = ob.value(u"receivedNotifyCount"_s);
-            if (vreceivedNotifyCount.isDouble())
-                receivedNotifyCount = vreceivedNotifyCount.toInt();
+            const QJsonValue vreceivedNotifyCount = ob.value(u"receivedNotifyCount"_s);
+            if (!parseNonNegativeInt(vreceivedNotifyCount, &receivedNotifyCount)) {
+                socket->setError({.code = Socket::ProtocolError, .errorString = u"receivedNotifyCount is not a whole non-negative count of notifications"_s});
+                return;
+            }
         }
 
         // Reconnect path: a reconnecting player may live in ANY room, not just `current`. `current`

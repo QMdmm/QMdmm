@@ -720,8 +720,15 @@ void ServerConnectionP::replayMissedNotifies(int receivedNotifyCount) const
     // lines are counted, and the ones before it are left out of the arithmetic rather than skipped.
     if (socket == nullptr)
         return;
-    if (receivedNotifyCount < 0)
+    if (receivedNotifyCount < 0) {
+        // ServerP::signIn turns a negative count away before it reaches this, so the catch-up asked
+        // for by a sign-in never carries one: what this line is for is a caller that hands one over
+        // anyway -- a count that is not a count is said out loud here, rather than taken for a
+        // catch-up that has nothing to do, which is what the same early return would look like.
+        qWarning().noquote() << u"the catch-up for "_s + agent->objectName() + u" is not made: the count it reports, "_s + QString::number(receivedNotifyCount)
+                + u", is not a count of notifications"_s;
         return;
+    }
     if (transcript == nullptr)
         return;
 

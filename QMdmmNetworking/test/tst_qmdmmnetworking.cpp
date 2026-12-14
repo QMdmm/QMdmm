@@ -3161,7 +3161,8 @@ void tst_QMdmmNetworking::server_statusListsEachRoom()
 //     that are not UTF-8, a nesting depth the parser refuses);
 //   - the parser accepts the frame, but the packet is not one this side may send, and the dispatch
 //     layer drops it: control traffic requiring a signed-in player, before signing in (observe,
-//     managed-changed) or with a payload that is not the object sign-in needs;
+//     managed-changed), a sign-in whose payload is not the object sign-in needs, and one whose count
+//     of notifications it was handed is not a count (see ServerP::signIn);
 //   - the frame is legal client-to-server traffic (one ping; two pings in a single write), which
 //     must come back answered with the connection kept -- that is what says the rows above are
 //     turned away for what they are, rather than by a server that drops whatever it is handed.
@@ -3234,6 +3235,19 @@ QList<UnusableFrame> unusableFrameCorpus()
         // The parser accepts these; the dispatch layer is what turns them away. They carry no parser
         // message, so the drop itself is the whole observation.
         {"sign-in-payload-is-not-an-object", asFrame(R"json({"type":3,"requestId":0,"notifyId":16386,"value":"a string, not the object sign-in needs"})json"), true, QString(), 0},
+        // The count of notifications a sign-in reports is read as a whole, non-negative number: a
+        // fraction, a negative and one past the range of an int are each a number the server cannot
+        // line its record up against, and reading any of them as 0 would hand the peer its whole
+        // generation over again. Each ends the connection and names the field.
+        {"received-count-is-fractional",
+         asFrame(R"json({"type":3,"requestId":0,"notifyId":16386,"value":{"playerName":"a","screenName":"A","agentState":0,"receivedNotifyCount":1.5}})json"), true,
+         u"receivedNotifyCount"_s, 0},
+        {"received-count-is-negative",
+         asFrame(R"json({"type":3,"requestId":0,"notifyId":16386,"value":{"playerName":"a","screenName":"A","agentState":0,"receivedNotifyCount":-3}})json"), true,
+         u"receivedNotifyCount"_s, 0},
+        {"received-count-is-out-of-range",
+         asFrame(R"json({"type":3,"requestId":0,"notifyId":16386,"value":{"playerName":"a","screenName":"A","agentState":0,"receivedNotifyCount":1e30}})json"), true,
+         u"receivedNotifyCount"_s, 0},
         {"observe-before-sign-in", asFrame(R"json({"type":3,"requestId":0,"notifyId":16387,"value":null})json"), true, QString(), 0},
         {"managed-changed-before-sign-in", asFrame(R"json({"type":3,"requestId":0,"notifyId":16388,"value":null})json"), true, QString(), 0},
 
