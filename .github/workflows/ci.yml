@@ -33,6 +33,27 @@ jobs:
             exit 1
           fi
 
+      #
+      # The two checks below are the gate half of AGENTS.md's "Fixed-width
+      # integers come from <cstdint>" section: that page states the rule, these
+      # hold the tree to it. Both run here rather than in a job of their own
+      # because neither needs a build -- the tree is read as text.
+      #
+      # They are two steps because the two families have different exceptions.
+      # A width spelled with its bare name has none, so that check reports
+      # every one it finds. A width spelled with Qt's name may stay where Qt
+      # hands the value back or where the argument's type picks an overload,
+      # and .github/fixed-width-allowlist.txt names those places and how many
+      # of them each file holds; the second step reads that file and reports a
+      # file with more or fewer. Adding a place means adding a line there in
+      # the same commit, with the reason.
+      #
+      - name: "Check fixed-width integers are spelled with std::"
+        run: bash QMdmm/.github/scripts/check-fixed-width.sh bare
+
+      - name: Check Qt spellings of a width stay where Qt hands them back
+        run: bash QMdmm/.github/scripts/check-fixed-width.sh qt
+
   build:
     name: Build & test (${{ matrix.os }}, ${{ matrix.build_type }})
     runs-on: ${{ matrix.os }}
