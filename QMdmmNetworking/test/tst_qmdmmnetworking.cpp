@@ -460,6 +460,7 @@ private slots:
     void client_replayDoesNotPutTheRecordedRequestsToTheWatcher();
     void client_refusesARecordWrittenBeforeTheConfigurationWasAPair();
     void server_recordsAnAbandonedGameWhereItStopped();
+    void server_announcesARoundStartForEveryRound();
 };
 
 // A room that is not full has not started a game yet: a dropped socket removes the player
@@ -6477,6 +6478,200 @@ void tst_QMdmmNetworking::server_recordsAnAbandonedGameWhereItStopped()
         Client replayed(ClientConfiguration {}, nullptr);
         QVERIFY(replayed.replay(recordPath));
         QVERIFY2(!replayed.replayEndsWithTheGameOver(), qPrintable(u"%1 was read as a whole game"_s.arg(recordPath)));
+    }
+}
+
+// Every round a room plays begins with a round start notification to every seat: the opening
+// kick-off in LogicRunner::addAgent() sends it, and so does the advance after the upgrade phase in
+// LogicRunnerP::upgradeResult(). The client resets its room mirror on that notification
+// (ClientP::notifyRoundStart() calls Room::prepareForRoundStart()), so a round that began without
+// one would carry the previous round's hit points and upgrade points into the new one.
+//
+// The match below is two rounds long by construction: every seat holds one hit point, one blow
+// kills, and the knife has room for two upgrades past its opening damage -- a kill earns the killer
+// one point, which it spends on the knife, and after the second upgrade that seat has nothing left
+// to improve, which is the game-over rule. Round starts are counted at each client's own socket,
+// where the notifications arrive, and held against the rounds that were played, counted from the
+// round over broadcasts those same seats receive. The two counts come from different notifications:
+// a round that began without a round start leaves the starts one short of the rounds. The state of
+// every seat is read off each client's room when the start notification arrives, and the field the
+// match ends on is checked to have been reset rather than never having changed.
+void tst_QMdmmNetworking::server_announcesARoundStartForEveryRound()
+{
+    // The whole two-round match runs inside this process. The full-round cases around this one give
+    // a single round 15 s; a runner publishes one line for the whole suite and no per-case time, so
+    // the same bound covers both rounds here.
+    constexpr int matchFinishesWithinMs = 15000;
+
+    struct SeatReadings
+    {
+        int roundStarts = 0;
+        int roundStartsOnWire = 0;
+        int roundsEnded = 0;
+        int gamesEnded = 0;
+        bool firstRoundEndedWithADeadSeat = false;
+        bool firstRoundEndedWithAHeldPoint = false;
+        QStringList complaints;
+    };
+    QHash<Client *, SeatReadings> readings;
+
+    LogicConfiguration conf = LogicConfiguration::defaults();
+    conf.setInitialMaxHp(1);
+    conf.setMaximumMaxHp(1);
+    conf.setInitialKnifeDamage(1);
+    conf.setMaximumKnifeDamage(3);
+    conf.setInitialHorseDamage(1);
+    conf.setMaximumHorseDamage(1);
+    conf.setPunishHpModifier(0); // no self-punish for slashing, so the killer survives its own round
+
+    ServerConfiguration serverConf = ServerConfiguration::defaults();
+    serverConf.setPlayerNumPerRoom(2);
+    serverConf.setTcpPort(16400);
+    serverConf.setLocalEnabled(false);
+    serverConf.setWebsocketEnabled(false);
+    serverConf.setRequestTimeout(60);
+
+    Server server(serverConf, conf);
+    QVERIFY(server.listen());
+
+    const QString host = u"qmdmm://localhost:16400"_s;
+
+    auto *p1 = new Client(ClientConfiguration(), &server);
+    auto *p2 = new Client(ClientConfiguration(), &server);
+
+    auto watchSeat = [&server, &readings](Client *player) {
+        Agent *agent = player->agent();
+
+        QObject::connect(agent, &Agent::roundStartNotified, &server, [&readings, player]() {
+            SeatReadings &read = readings[player];
+            ++read.roundStarts;
+
+            const Room *room = player->room();
+            if (room == nullptr) {
+                read.complaints << u"round %1 started with no room to read"_s.arg(read.roundStarts);
+                return;
+            }
+            const QStringList seats = room->playerNames();
+            for (const QString &seatName : seats) {
+                const Player *seat = room->player(seatName);
+                if (seat->hp() != seat->maxHp())
+                    read.complaints << u"round %1 started with %2 at %3 of %4 hit points"_s.arg(read.roundStarts).arg(seatName).arg(seat->hp()).arg(seat->maxHp());
+                if (seat->upgradePoint() != 0)
+                    read.complaints << u"round %1 started with %2 holding %3 upgrade points"_s.arg(read.roundStarts).arg(seatName).arg(seat->upgradePoint());
+            }
+        });
+
+        QObject::connect(agent, &Agent::roundOverNotified, &server, [&readings, player]() {
+            SeatReadings &read = readings[player];
+            ++read.roundsEnded;
+
+            const Room *room = player->room();
+            if (read.roundsEnded == 1 && room != nullptr) {
+                const QStringList seats = room->playerNames();
+                for (const QString &seatName : seats) {
+                    const Player *seat = room->player(seatName);
+                    read.firstRoundEndedWithADeadSeat = read.firstRoundEndedWithADeadSeat || seat->dead();
+                    read.firstRoundEndedWithAHeldPoint = read.firstRoundEndedWithAHeldPoint || seat->upgradePoint() > 0;
+                }
+            }
+        });
+
+        QObject::connect(agent, &Agent::gameOverNotified, &server, [&readings, player](const QStringList &) { ++readings[player].gamesEnded; });
+    };
+
+    auto watchSocket = [&server, &readings](Client *player) {
+        Socket *socket = player->findChild<Socket *>();
+        if (socket == nullptr)
+            return socket;
+        QObject::connect(socket, &Socket::packetReceived, &server, [&readings, player](const Packet &packet) {
+            if (packet.type() == Protocol::TypeNotify && packet.notifyId() == Protocol::NotifyRoundStart)
+                ++readings[player].roundStartsOnWire;
+        });
+        return socket;
+    };
+
+    // Each player answers everything it is asked except its action on its own, and the two picks
+    // differ: the same pick on both sides is a tie, and a round of ties is a round that never gets
+    // anywhere. The upgrade point goes into the knife, which is the only stat this match leaves
+    // room in.
+    auto wireAutoPlayer = [&server](Client *player, Data::RockPaperScissors pick) {
+        Agent *agent = player->agent();
+        QObject::connect(agent, &Agent::rockPaperScissorsRequested, &server, [agent, pick]() { agent->rockPaperScissors(pick); });
+        QObject::connect(agent, &Agent::actionOrderRequested, &server, [agent](const QList<int> &remainedOrders, int, int selectionNum) {
+            QList<int> order;
+            for (int i = 0; i < selectionNum && i < remainedOrders.size(); ++i)
+                order << remainedOrders.at(i);
+            agent->actionOrder(order);
+        });
+        QObject::connect(agent, &Agent::upgradeRequested, &server, [player, agent](int remainingTimes) {
+            QList<Data::UpgradeItem> items;
+            Room *room = player->room();
+            Player *me = room != nullptr ? room->player(player->objectName()) : nullptr;
+            const int knifeLeft = me != nullptr ? me->upgradeKnifeRemainingTimes() : 0;
+            for (int i = 0; i < remainingTimes && i < knifeLeft; ++i)
+                items << Data::UpgradeKnife;
+            agent->upgrade(items);
+        });
+    };
+
+    watchSeat(p1);
+    watchSeat(p2);
+    wireAutoPlayer(p1, Data::Rock);
+    wireAutoPlayer(p2, Data::Scissors);
+
+    // The winner acts at every action time: buy a knife, walk to the village, walk to the other
+    // seat's place, and slash it. Counting the requests rather than reading the room keeps the
+    // sequence the same in the second round even when the client mirror was not reset -- a round
+    // start that never arrived then shows up as a missing count rather than as a match that stalls.
+    int actionsTaken = 0;
+    QObject::connect(p1->agent(), &Agent::actionRequested, &server, [p1, p2, &actionsTaken](int) {
+        switch (actionsTaken++ % 4) {
+        case 0:
+            p1->agent()->action(Data::BuyKnife, {}, 0);
+            break;
+        case 1:
+            p1->agent()->action(Data::Move, {}, Data::Village);
+            break;
+        case 2:
+            p1->agent()->action(Data::Move, {}, p1->room()->player(p2->objectName())->place());
+            break;
+        default:
+            p1->agent()->action(Data::Slash, p2->objectName(), 0);
+            break;
+        }
+    });
+    QObject::connect(p2->agent(), &Agent::actionRequested, &server, [p2](int) { p2->agent()->action(Data::DoNothing, {}, 0); });
+
+    QVERIFY(p1->connectToHost(host, Data::StateOnline));
+    QVERIFY(watchSocket(p1) != nullptr);
+    QVERIFY(p2->connectToHost(host, Data::StateOnline));
+    QVERIFY(watchSocket(p2) != nullptr);
+
+    QTRY_VERIFY2_WITH_TIMEOUT(
+        readings[p1].gamesEnded == 1 && readings[p2].gamesEnded == 1,
+        qPrintable(u"the match did not end: %1 saw %2 starts, %3 rounds over, %4 games over; %5 saw %6 starts, %7 rounds over, %8 games over"_s.arg(p1->objectName())
+                       .arg(readings[p1].roundStarts)
+                       .arg(readings[p1].roundsEnded)
+                       .arg(readings[p1].gamesEnded)
+                       .arg(p2->objectName())
+                       .arg(readings[p2].roundStarts)
+                       .arg(readings[p2].roundsEnded)
+                       .arg(readings[p2].gamesEnded)),
+        matchFinishesWithinMs);
+
+    for (Client *player : {p1, p2}) {
+        const SeatReadings &read = readings[player];
+        const QString who = player->objectName();
+
+        QVERIFY2(read.roundsEnded >= 2, qPrintable(u"%1 saw only %2 round over notifications before the game ended"_s.arg(who).arg(read.roundsEnded)));
+        QCOMPARE(read.roundStarts, read.roundsEnded);
+        QCOMPARE(read.roundStartsOnWire, read.roundsEnded);
+        QVERIFY2(read.complaints.isEmpty(), qPrintable(read.complaints.join(u"; "_s)));
+
+        // What makes the reset reading above a reading of a change rather than of a state that never
+        // moved: the first round ended with a seat dead and a point held.
+        QVERIFY2(read.firstRoundEndedWithADeadSeat, qPrintable(u"%1 did not see a dead seat at the end of the first round"_s.arg(who)));
+        QVERIFY2(read.firstRoundEndedWithAHeldPoint, qPrintable(u"%1 did not see a held upgrade point at the end of the first round"_s.arg(who)));
     }
 }
 
