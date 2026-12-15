@@ -774,10 +774,18 @@ void ServerConnectionP::replayMissedNotifies(int receivedNotifyCount) const
     }
 
     // The line the peer's count leaves it at: a peer that has been handed `n` of this generation's
-    // lines is waiting for the next one after them. A count that reaches the end of what the record
-    // holds is a peer that has nothing left to be given here.
+    // lines is waiting for the next one after them. A count that ends exactly at the end of what
+    // the record holds is a peer that has nothing left to be given here. One that reaches past that
+    // end is the two ends disagreeing about the count or the generation: left to return on the same
+    // line, that disagreement would read the same as the peer being caught up.
     const qsizetype firstNotHad = generationStart + static_cast<qsizetype>(receivedNotifyCount);
-    if (firstNotHad >= handedOver.size())
+    if (firstNotHad > handedOver.size()) {
+        qWarning().noquote() << u"the catch-up for "_s + agent->objectName() + u" is not made: the count it reports, "_s + QString::number(receivedNotifyCount)
+                + u", reaches past the record, which starts its generation at "_s + QString::number(generationStart) + u" and holds "_s + QString::number(handedOver.size())
+                + u" handed-over lines"_s;
+        return;
+    }
+    if (firstNotHad == handedOver.size())
         return;
 
     for (qsizetype i = firstNotHad; i < handedOver.size(); ++i)

@@ -446,6 +446,7 @@ private slots:
     void sessionConfiguration_answersAsTheServerConfigurationDoes();
     void server_keepsOneFilePerConnection();
     void server_catchUpHandsOverWhatTheRecordHolds();
+    void server_reportsACountPastTheRecord();
     void client_reportsEveryNotifyItWasHanded();
     void client_countsFromTheConfigurationItsGenerationStartsAt();
     void client_keepsItsOwnRecordOfTheGame();
@@ -4769,6 +4770,140 @@ void tst_QMdmmNetworking::server_catchUpHandsOverWhatTheRecordHolds()
     // And nothing was handed over twice this time either: the count the peer reports begins at the
     // configuration the record's last one is, so the lines before it are not in the arithmetic.
     QTRY_COMPARE_WITH_TIMEOUT(roundEventsHanded.value(dropped), roundEventsIn(droppedRecord), exchangeArrivesWithinMs);
+}
+
+// A peer's count can reach past what the record holds in the current generation: a client that
+// kept counting from a configuration line before the latest one reports more notifications than
+// this end has lines to hand over from that configuration onward. That is the two ends disagreeing
+// about the count or the generation, and it is not the case of a peer that has been handed
+// everything the record holds and simply has nothing left to receive. The latter returns quietly;
+// the sign-in whose count reaches past the end has to say so, naming the seat and the numbers the
+// arithmetic was made of.
+void tst_QMdmmNetworking::server_reportsACountPastTheRecord()
+{
+    const QString directory = QMdmmCore::Global::runtimeDataDirectory() + u"/transcript"_s;
+    auto recordsIn = [](const QString &path) {
+        QSet<QString> names;
+        const QStringList entries = QDir(path).entryList(QDir::Files);
+        for (const QString &entry : entries)
+            names.insert(entry);
+        return names;
+    };
+    const QSet<QString> before = recordsIn(directory);
+
+    LogicConfiguration conf = LogicConfiguration::defaults();
+
+    ServerConfiguration serverConf = ServerConfiguration::defaults();
+    serverConf.setPlayerNumPerRoom(2);
+    serverConf.setTcpPort(16399);
+    serverConf.setLocalEnabled(false);
+    serverConf.setWebsocketEnabled(false);
+    serverConf.setRequestTimeout(0);
+
+    Server server(serverConf, conf);
+    QVERIFY(server.listen());
+
+    const auto serverAgentNamed = [&server](const QString &playerName) -> Agent * {
+        for (Agent *agent : server.findChildren<Agent *>()) {
+            if (agent->objectName() == playerName && qobject_cast<LogicRunner *>(agent->parent()) != nullptr)
+                return agent;
+        }
+        return nullptr;
+    };
+
+    const auto signInPacket = [](const QString &playerName, const QString &screenName, std::optional<int> receivedNotifyCount = std::nullopt) {
+        QJsonObject signIn;
+        signIn.insert(u"playerName"_s, playerName);
+        signIn.insert(u"screenName"_s, screenName);
+        signIn.insert(u"agentState"_s, static_cast<int>(Data::StateOnline));
+        if (receivedNotifyCount.has_value())
+            signIn.insert(u"receivedNotifyCount"_s, *receivedNotifyCount);
+        return Packet(Protocol::NotifySignIn, signIn).serialize().append('\n');
+    };
+
+    auto *alphaPeer = new QTcpSocket(&server);
+    alphaPeer->connectToHost(QHostAddress::LocalHost, 16399);
+    QVERIFY(alphaPeer->waitForConnected(5000));
+    alphaPeer->write(signInPacket(u"alpha"_s, u"Alpha"_s));
+    alphaPeer->flush();
+    QTRY_VERIFY_WITH_TIMEOUT(serverAgentNamed(u"alpha"_s) != nullptr, 5000);
+
+    auto *betaPeer = new QTcpSocket(&server);
+    betaPeer->connectToHost(QHostAddress::LocalHost, 16399);
+    QVERIFY(betaPeer->waitForConnected(5000));
+    betaPeer->write(signInPacket(u"beta"_s, u"Beta"_s));
+    betaPeer->flush();
+    QTRY_VERIFY_WITH_TIMEOUT(serverAgentNamed(u"beta"_s) != nullptr, 5000);
+
+    const QString encodedAlpha = QString::fromLatin1(QUrl::toPercentEncoding(u"alpha"_s));
+    auto alphaRecordPath = [&before, &directory, &encodedAlpha]() {
+        const QStringList entries = QDir(directory).entryList(QDir::Files);
+        for (const QString &entry : entries) {
+            if (!before.contains(entry) && entry.contains(encodedAlpha))
+                return QDir(directory).absoluteFilePath(entry);
+        }
+        return QString();
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(!alphaRecordPath().isEmpty(), 5000);
+    const QString alphaRecord = alphaRecordPath();
+    QVERIFY(!alphaRecord.isEmpty());
+
+    Agent *alphaAgent = serverAgentNamed(u"alpha"_s);
+    QVERIFY(alphaAgent != nullptr);
+    alphaPeer->disconnectFromHost();
+    QTRY_VERIFY_WITH_TIMEOUT(!alphaAgent->state().testFlag(Data::StateMaskOnline), 5000);
+
+    auto handedOverIn = [](const QString &path, QString *problem) {
+        QList<Packet> handedOver;
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly)) {
+            *problem = file.errorString();
+            return handedOver;
+        }
+        const QByteArray contents = file.readAll();
+        QList<QByteArray> lines = contents.split('\n');
+        if (contents.endsWith('\n'))
+            lines.removeLast();
+        const QList<QMdmmNetworking::p::RecordLine> recordLines = recordLinesOf(lines, problem);
+        if (!problem->isEmpty())
+            return handedOver;
+        for (const QMdmmNetworking::p::RecordLine &recordLine : recordLines) {
+            if (!recordLine.direction.has_value() || *recordLine.direction != QMdmmNetworking::p::RecordDirection::Out)
+                continue;
+            const Packet packet = Packet::fromJson(recordLine.packet);
+            if (packet.type() != Protocol::TypeNotify)
+                continue;
+            if ((packet.notifyId() & Protocol::NotifyFromAgentMask) == 0)
+                continue;
+            handedOver << packet;
+        }
+        return handedOver;
+    };
+
+    QString recordProblem;
+    const QList<Packet> handedOver = handedOverIn(alphaRecord, &recordProblem);
+    QVERIFY2(recordProblem.isEmpty(), qPrintable(recordProblem));
+    qsizetype generationStart = 0;
+    for (qsizetype i = 0; i < handedOver.size(); ++i) {
+        if (handedOver.at(i).notifyId() == Protocol::NotifyConfiguration)
+            generationStart = i;
+    }
+    const int countPastTheEnd = static_cast<int>(handedOver.size() - generationStart + 1);
+
+    QTest::ignoreMessage(
+        QtWarningMsg,
+        QRegularExpression(u"the catch-up for %1 is not made: the count it reports, %2, reaches past the record, which starts its generation at %3 and holds %4 handed-over lines"_s
+                               .arg(QRegularExpression::escape(u"alpha"_s))
+                               .arg(QString::number(countPastTheEnd))
+                               .arg(QString::number(generationStart))
+                               .arg(QString::number(handedOver.size()))));
+
+    auto *returningPeer = new QTcpSocket(&server);
+    returningPeer->connectToHost(QHostAddress::LocalHost, 16399);
+    QVERIFY(returningPeer->waitForConnected(5000));
+    returningPeer->write(signInPacket(u"alpha"_s, u"Alpha"_s, countPastTheEnd));
+    returningPeer->flush();
+    QTRY_VERIFY_WITH_TIMEOUT(alphaAgent->state().testFlag(Data::StateMaskOnline), 5000);
 }
 
 // What a sign-in reports is how many notifications from agents the client was handed, and the server
