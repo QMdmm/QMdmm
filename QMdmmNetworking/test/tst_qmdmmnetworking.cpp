@@ -1948,7 +1948,9 @@ void tst_QMdmmNetworking::client_clearsTheReadingWhenTheGameEnds()
 // about the machine: the newer answer is held back newerAnswerDelayMs before it is written, so the
 // reading that belongs to it is at least that much, while the older answer is held back longer than
 // heldBackMs, so whatever it would produce reads at least heldBackMs. A measured duration cannot
-// come back sooner than the hold that produced it -- that is the whole of both numbers.
+// come back sooner than the hold that produced it -- that is the whole of both numbers. The two
+// holds must stay far enough apart that a reading produced by the newer answer cannot reach the
+// older answer's floor.
 void tst_QMdmmNetworking::client_keepsTheNewerReadingWhenAnOlderPongArrivesLate()
 {
     constexpr int newerAnswerDelayMs = 800;
@@ -2020,15 +2022,13 @@ void tst_QMdmmNetworking::client_keepsTheNewerReadingWhenAnOlderPongArrivesLate(
 
     deadline->stop();
     const std::int64_t newer = client->roundTripTime();
-    QVERIFY2(newer < heldBackMs, qPrintable(u"the newer reading is already %1 ms, which the held answer's cannot be told apart from"_s.arg(newer)));
 
     peer->write(QMdmmCore::Packet(QMdmmCore::Protocol::NotifyPongServer, QJsonValue(qint64(heldPingStamp))).serialize().append('\n'));
     peer->flush();
 
     // The held answer is processed when the deadline restarts.
     QTRY_VERIFY_WITH_TIMEOUT(deadline->isActive(), 5000);
-    QVERIFY2(client->roundTripTime() < heldBackMs,
-             qPrintable(u"the reading went to %1 ms on an answer for an older ping, over the %2 ms the newer one read"_s.arg(client->roundTripTime()).arg(newer)));
+    QCOMPARE(client->roundTripTime(), newer);
 }
 
 // The other way two answers can be out of order: the same answer twice. A repeated pong for one
