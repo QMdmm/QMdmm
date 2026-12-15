@@ -205,7 +205,7 @@ void ServerP::signIn(Socket *socket, const QJsonValue &packetValue)
 
             // D-018: the socket is digested at the wire layer and the room only deals with agents,
             // so a reconnect is split across the two. Find the agent's wire plumbing, rebind the
-            // socket + replay the missed round events on it, then restore the agent's state +
+            // socket + replay the missed notifies on it, then restore the agent's state +
             // snapshot on the logic side.
             p::ServerConnectionP *conn = existing->findChild<p::ServerConnectionP *>();
             if (conn == nullptr) {

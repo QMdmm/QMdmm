@@ -72,7 +72,7 @@ Neither side's state changes because a request or a reply travelled. A request a
 one question and a reply answers that question; both are read by the Logic, and what
 a client sees of the room -- who is in it, whose turn it is, what was played -- moves
 only when a notify says so. That view is therefore reconstructible from the notify
-stream alone: a reconnecting client is caught up by replaying the round events it
+stream alone: a reconnecting client is caught up by replaying the notifies it
 missed, and a recorded match is watched by feeding its notifies back in order.
 
 Which makes it a rule for every id added from here on, not just a description of the
@@ -147,7 +147,8 @@ runs for the players in a room, or at a client.
 2. The server sends `NotifyVersion` at once, naming both its version and the version of
    the wire protocol it speaks.
 3. The client sends `NotifySignIn`, with the player name it wants, the screen name to
-   display, the state it declares for itself, and the last round event it has applied.
+   display, the state it declares for itself, and the count of agent notifications it
+   was handed in the current generation of its seat.
 4. The connection is a player's from then on: the server sends the room's notifies, and
    the requests the Logic raises go to the clients that have to answer them.
 

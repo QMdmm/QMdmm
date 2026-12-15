@@ -107,7 +107,7 @@ The client never talks to `Logic` directly — only through the packets
 When a player disconnects, the server keeps their seat: the agent stays in the
 room with its online / trusted state cleared. A reconnecting client re-signs in
 with the same player name; the server finds the offline agent, rebinds its
-socket, and replays the round events the client missed so its mirror converges
+socket, and replays the notifies the client missed so its mirror converges
 (the "precise catch-up" path).
 
 ## The executables
