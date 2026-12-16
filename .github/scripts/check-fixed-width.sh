@@ -19,6 +19,16 @@
 # count there is a reading this gate holds, rather than one that rots with the
 # tree -- which is why it is written down at all.
 #
+# The pathspec covers the families the tree's sources live under,
+# QMdmm*/src/* and QMdmm*/test/*, and the fuzz harness directory
+# QMdmmCore/fuzz/* beside them, where fuzz_packet.cpp is built as a
+# translation unit. The rest of that directory -- the corpus files and its
+# CMakeLists.txt -- comes in too, because the glob is the directory; the file
+# count is a guard that the pathspec still matches the tree, not a census of
+# translation units. The group.cpp files under doc/ (doc/QMdmmCore/group.cpp
+# and doc/QMdmmNetworking/group.cpp) carry the .cpp suffix and stay out of the
+# pathspec on purpose: they are doxygen @defgroup pages, not translation units.
+#
 # Usage: check-fixed-width.sh bare|qt
 # Run it from anywhere, inside the checkout or not: the tree is found from this
 # script's own place rather than from the working directory, because the CI step
@@ -43,7 +53,7 @@ root=$(git -C "$here/../.." rev-parse --show-toplevel) || {
 }
 cd "$root" || exit 2
 
-paths=('QMdmm*/src/*' 'QMdmm*/test/*')
+paths=('QMdmm*/src/*' 'QMdmm*/test/*' 'QMdmmCore/fuzz/*')
 allowlist=.github/fixed-width-allowlist.txt
 
 # A width is bare when the character in front of it is not part of a
