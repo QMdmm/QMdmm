@@ -393,10 +393,12 @@ void ClientP::notifyVersion(const QJsonValue &value)
     signInOb.insert(u"playerName"_s, q->objectName());
     signInOb.insert(u"screenName"_s, clientConfiguration.screenName());
     signInOb.insert(u"agentState"_s, static_cast<int>(initialState));
-    // Report how many notifications from agents this client had been handed before a drop, so the
-    // server can replay only what came after the last of them (see
-    // ServerConnectionP::replayMissedNotifies). On a fresh sign-in nothing has been handed over yet
-    // and there is no record to catch up on, so the zero needs no special case on either side.
+    // Report how many notifications from agents of the current generation this client has been
+    // handed -- the lines counted from the last configuration line it received -- so the server
+    // can replay from that line's place plus the reported count (see
+    // ServerConnectionP::replayMissedNotifies). On a fresh sign-in nothing has been handed over
+    // yet and there is no record to catch up on, so the zero needs no special case on either
+    // side.
     signInOb.insert(u"receivedNotifyCount"_s, receivedNotifyCount);
     emit socket->sendPacket(QMdmmCore::Packet(QMdmmCore::Protocol::NotifySignIn, signInOb));
 

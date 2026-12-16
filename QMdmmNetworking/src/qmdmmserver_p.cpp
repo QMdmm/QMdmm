@@ -158,10 +158,12 @@ void ServerP::signIn(Socket *socket, const QJsonValue &packetValue)
 
 #undef CONF
 
-        // The client reports how many notifications from agents it was handed before a drop, so the
-        // server can replay only what came after the last of them (precise catch-up). A fresh
-        // sign-in omits the field and defaults to 0 -- harmless, since a seat that has just joined
-        // has no record to catch up on.
+        // The client reports how many notifications from agents of the current generation it has
+        // been handed -- the lines counted from the last configuration line of its record -- so
+        // the server can replay from that configuration line's place in the handed-over sequence
+        // plus the reported count (precise catch-up). A fresh sign-in omits the field and
+        // defaults to 0 -- harmless, since a seat that has just joined has no record to catch up
+        // on.
         //
         // A count is a whole, non-negative number of notifications that fits an int, and it is held
         // to the same reading the configuration pages use (ServerConfiguration::deserialize,

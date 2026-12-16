@@ -798,9 +798,11 @@ void ServerConnectionP::reconnect(Socket *_socket, int receivedNotifyCount)
     // socket to nullptr before this point, so nothing gets double-deleted.
     setSocket(_socket);
 
-    // Precise catch-up: replay what the client missed. The client reported how many notifications
-    // from agents it was handed before the drop (receivedNotifyCount); every line this connection
-    // produced after the last of them is replayed in the order it was written. See
+    // Precise catch-up: replay what the client missed. The client reported how many
+    // notifications from agents of the current generation it has been handed
+    // (receivedNotifyCount) -- the lines counted from the last configuration line of this
+    // record -- so the replay starts at that configuration line's place in the handed-over
+    // sequence plus the reported count and continues in the order the lines were written. See
     // replayMissedNotifies.
     replayMissedNotifies(receivedNotifyCount);
 }
