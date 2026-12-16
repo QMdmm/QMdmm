@@ -3539,6 +3539,19 @@ void tst_QMdmmNetworking::server_turnsAwayAMalformedAgentStateDeclaration()
 {
     QFETCH(double, declaredState);
 
+    // The loopback waits in this case each cover a step with a server in the same process; its rows
+    // take about 0.08 s here in full, so each wait below costs a fraction of that. A runner
+    // publishes one line for the whole suite and no per-case time -- in run 49802954527 that line
+    // reads 48.42 s (windows Release) to 55.71 s (macos-latest Release) -- so the bounds below are
+    // estimates, several times anything the local wait costs.
+
+    // The peer's loopback connect to the server.
+    constexpr int declarerConnectsWithinMs = 5000;
+    // The server reading the sign-in and seating the declarer.
+    constexpr int declarerSignsInWithinMs = 5000;
+    // The server dropping the peer after the malformed declaration.
+    constexpr int peerDropsWithinMs = 10000;
+
     LogicConfiguration conf = LogicConfiguration::defaults();
 
     ServerConfiguration serverConf = ServerConfiguration::defaults();
@@ -3561,7 +3574,7 @@ void tst_QMdmmNetworking::server_turnsAwayAMalformedAgentStateDeclaration()
 
     auto *peer = new QTcpSocket(&server);
     peer->connectToHost(QHostAddress::LocalHost, 16397);
-    QVERIFY(peer->waitForConnected(5000));
+    QVERIFY(peer->waitForConnected(declarerConnectsWithinMs));
 
     QJsonObject signIn;
     signIn.insert(u"playerName"_s, u"declarer"_s);
@@ -3570,7 +3583,7 @@ void tst_QMdmmNetworking::server_turnsAwayAMalformedAgentStateDeclaration()
     peer->write(Packet(Protocol::NotifySignIn, signIn).serialize().append('\n'));
     peer->flush();
 
-    QTRY_VERIFY_WITH_TIMEOUT(serverAgentNamed(u"declarer"_s) != nullptr, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(serverAgentNamed(u"declarer"_s) != nullptr, declarerSignsInWithinMs);
 
     bool peerDropped = false;
     QObject::connect(peer, &QAbstractSocket::disconnected, peer, [&peerDropped]() { peerDropped = true; });
@@ -3591,7 +3604,7 @@ void tst_QMdmmNetworking::server_turnsAwayAMalformedAgentStateDeclaration()
     peer->write(Packet(Protocol::NotifyStateChange, declaration).serialize().append('\n'));
     peer->flush();
 
-    QVERIFY2(QTest::qWaitFor([&peerDropped]() { return peerDropped; }, 10000), "the server kept a peer that declared a state it could not read");
+    QVERIFY2(QTest::qWaitFor([&peerDropped]() { return peerDropped; }, peerDropsWithinMs), "the server kept a peer that declared a state it could not read");
 
     QVERIFY2(dropError.has_value(), "the server dropped the peer without recording a reason");
     QCOMPARE(dropError->code, Socket::ProtocolError);
@@ -3604,6 +3617,23 @@ void tst_QMdmmNetworking::server_turnsAwayAMalformedAgentStateDeclaration()
 // "not a number" would turn away states the protocol allows.
 void tst_QMdmmNetworking::server_acceptsEveryWholeAgentState()
 {
+    // The loopback waits in this case each cover a step with a server in the same process; the whole
+    // case takes about 0.16 s here in full, so each wait below costs a fraction of that. A runner
+    // publishes one line for the whole suite and no per-case time -- in run 49802954527 that line
+    // reads 48.42 s (windows Release) to 55.71 s (macos-latest Release) -- so the bounds below are
+    // estimates, several times anything the local wait costs.
+
+    // The declarer peer's loopback connect to the server.
+    constexpr int declarerConnectsWithinMs = 5000;
+    // The server reading the declarer sign-in and seating it online.
+    constexpr int declarerSignsInWithinMs = 5000;
+    // The state change declaration reaching the seat and its state reading 0.
+    constexpr int stateChangeArrivesWithinMs = 5000;
+    // The offline peer's loopback connect to the server.
+    constexpr int offlinePeerConnectsWithinMs = 5000;
+    // The server reading the offline sign-in and seating it offline.
+    constexpr int offlineSignsInWithinMs = 5000;
+
     LogicConfiguration conf = LogicConfiguration::defaults();
 
     ServerConfiguration serverConf = ServerConfiguration::defaults();
@@ -3628,7 +3658,7 @@ void tst_QMdmmNetworking::server_acceptsEveryWholeAgentState()
 
     auto *peer = new QTcpSocket(&server);
     peer->connectToHost(QHostAddress::LocalHost, 16398);
-    QVERIFY(peer->waitForConnected(5000));
+    QVERIFY(peer->waitForConnected(declarerConnectsWithinMs));
 
     QJsonObject signIn;
     signIn.insert(u"playerName"_s, u"declarer"_s);
@@ -3637,7 +3667,7 @@ void tst_QMdmmNetworking::server_acceptsEveryWholeAgentState()
     peer->write(Packet(Protocol::NotifySignIn, signIn).serialize().append('\n'));
     peer->flush();
 
-    QTRY_VERIFY_WITH_TIMEOUT(serverAgentNamed(u"declarer"_s) != nullptr, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(serverAgentNamed(u"declarer"_s) != nullptr, declarerSignsInWithinMs);
     Agent *declarer = serverAgentNamed(u"declarer"_s);
     QVERIFY(declarer != nullptr);
     QCOMPARE(static_cast<int>(declarer->state().toInt()), onlineBotTrust);
@@ -3648,13 +3678,13 @@ void tst_QMdmmNetworking::server_acceptsEveryWholeAgentState()
     peer->write(Packet(Protocol::NotifyStateChange, offlineDeclaration).serialize().append('\n'));
     peer->flush();
 
-    QTRY_COMPARE_WITH_TIMEOUT(static_cast<int>(declarer->state().toInt()), 0, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(static_cast<int>(declarer->state().toInt()), 0, stateChangeArrivesWithinMs);
     QCOMPARE(peer->state(), QAbstractSocket::ConnectedState);
 
     // And the same value is accepted as a sign-in state, not turned away for being zero.
     auto *offlinePeer = new QTcpSocket(&server);
     offlinePeer->connectToHost(QHostAddress::LocalHost, 16398);
-    QVERIFY(offlinePeer->waitForConnected(5000));
+    QVERIFY(offlinePeer->waitForConnected(offlinePeerConnectsWithinMs));
 
     QJsonObject offlineSignIn;
     offlineSignIn.insert(u"playerName"_s, u"offline"_s);
@@ -3663,7 +3693,7 @@ void tst_QMdmmNetworking::server_acceptsEveryWholeAgentState()
     offlinePeer->write(Packet(Protocol::NotifySignIn, offlineSignIn).serialize().append('\n'));
     offlinePeer->flush();
 
-    QTRY_VERIFY_WITH_TIMEOUT(serverAgentNamed(u"offline"_s) != nullptr, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(serverAgentNamed(u"offline"_s) != nullptr, offlineSignsInWithinMs);
     Agent *offlineAgent = serverAgentNamed(u"offline"_s);
     QVERIFY(offlineAgent != nullptr);
     QCOMPARE(static_cast<int>(offlineAgent->state().toInt()), static_cast<int>(Data::StateOffline));
