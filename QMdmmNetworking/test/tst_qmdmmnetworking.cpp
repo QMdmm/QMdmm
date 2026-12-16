@@ -4812,6 +4812,29 @@ void tst_QMdmmNetworking::server_catchUpHandsOverWhatTheRecordHolds()
 // arithmetic was made of.
 void tst_QMdmmNetworking::server_reportsACountPastTheRecord()
 {
+    // The loopback waits in this case each cover a step with a server in the same process; the
+    // whole case takes about 1.8 s here in full, so each wait below costs a fraction of that. A
+    // runner publishes one line for the whole suite and no per-case time -- in run 49817030020
+    // that line reads 48.81 s (windows-latest Release) to 60.76 s (macos-latest MinSizeRel) -- so
+    // the bounds below are estimates, several times anything the local wait costs.
+
+    // The alpha peer's loopback connect to the server.
+    constexpr int alphaPeerConnectsWithinMs = 5000;
+    // The server reading the alpha sign-in and seating it.
+    constexpr int alphaSignsInWithinMs = 5000;
+    // The beta peer's loopback connect to the server.
+    constexpr int betaPeerConnectsWithinMs = 5000;
+    // The server reading the beta sign-in and seating it.
+    constexpr int betaSignsInWithinMs = 5000;
+    // The record file holding alpha's seat appearing in the transcript directory.
+    constexpr int alphaRecordAppearsWithinMs = 5000;
+    // The server noticing the dropped alpha peer and clearing its online state.
+    constexpr int alphaDropNoticedWithinMs = 5000;
+    // The returning peer's loopback connect to the server.
+    constexpr int returningPeerConnectsWithinMs = 5000;
+    // The server reading the returning sign-in and seating alpha again.
+    constexpr int returningAlphaSignsInWithinMs = 5000;
+
     const QString directory = QMdmmCore::Global::runtimeDataDirectory() + u"/transcript"_s;
     auto recordsIn = [](const QString &path) {
         QSet<QString> names;
@@ -4854,17 +4877,17 @@ void tst_QMdmmNetworking::server_reportsACountPastTheRecord()
 
     auto *alphaPeer = new QTcpSocket(&server);
     alphaPeer->connectToHost(QHostAddress::LocalHost, 16399);
-    QVERIFY(alphaPeer->waitForConnected(5000));
+    QVERIFY(alphaPeer->waitForConnected(alphaPeerConnectsWithinMs));
     alphaPeer->write(signInPacket(u"alpha"_s, u"Alpha"_s));
     alphaPeer->flush();
-    QTRY_VERIFY_WITH_TIMEOUT(serverAgentNamed(u"alpha"_s) != nullptr, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(serverAgentNamed(u"alpha"_s) != nullptr, alphaSignsInWithinMs);
 
     auto *betaPeer = new QTcpSocket(&server);
     betaPeer->connectToHost(QHostAddress::LocalHost, 16399);
-    QVERIFY(betaPeer->waitForConnected(5000));
+    QVERIFY(betaPeer->waitForConnected(betaPeerConnectsWithinMs));
     betaPeer->write(signInPacket(u"beta"_s, u"Beta"_s));
     betaPeer->flush();
-    QTRY_VERIFY_WITH_TIMEOUT(serverAgentNamed(u"beta"_s) != nullptr, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(serverAgentNamed(u"beta"_s) != nullptr, betaSignsInWithinMs);
 
     const QString encodedAlpha = QString::fromLatin1(QUrl::toPercentEncoding(u"alpha"_s));
     auto alphaRecordPath = [&before, &directory, &encodedAlpha]() {
@@ -4875,14 +4898,14 @@ void tst_QMdmmNetworking::server_reportsACountPastTheRecord()
         }
         return QString();
     };
-    QTRY_VERIFY_WITH_TIMEOUT(!alphaRecordPath().isEmpty(), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(!alphaRecordPath().isEmpty(), alphaRecordAppearsWithinMs);
     const QString alphaRecord = alphaRecordPath();
     QVERIFY(!alphaRecord.isEmpty());
 
     Agent *alphaAgent = serverAgentNamed(u"alpha"_s);
     QVERIFY(alphaAgent != nullptr);
     alphaPeer->disconnectFromHost();
-    QTRY_VERIFY_WITH_TIMEOUT(!alphaAgent->state().testFlag(Data::StateMaskOnline), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(!alphaAgent->state().testFlag(Data::StateMaskOnline), alphaDropNoticedWithinMs);
 
     auto handedOverIn = [](const QString &path, QString *problem) {
         QList<Packet> handedOver;
@@ -4931,10 +4954,10 @@ void tst_QMdmmNetworking::server_reportsACountPastTheRecord()
 
     auto *returningPeer = new QTcpSocket(&server);
     returningPeer->connectToHost(QHostAddress::LocalHost, 16399);
-    QVERIFY(returningPeer->waitForConnected(5000));
+    QVERIFY(returningPeer->waitForConnected(returningPeerConnectsWithinMs));
     returningPeer->write(signInPacket(u"alpha"_s, u"Alpha"_s, countPastTheEnd));
     returningPeer->flush();
-    QTRY_VERIFY_WITH_TIMEOUT(alphaAgent->state().testFlag(Data::StateMaskOnline), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(alphaAgent->state().testFlag(Data::StateMaskOnline), returningAlphaSignsInWithinMs);
 }
 
 // What a sign-in reports is how many notifications from agents the client was handed, and the server
@@ -6528,9 +6551,11 @@ void tst_QMdmmNetworking::server_recordsAnAbandonedGameWhereItStopped()
 // match ends on is checked to have been reset rather than never having changed.
 void tst_QMdmmNetworking::server_announcesARoundStartForEveryRound()
 {
-    // The whole two-round match runs inside this process. The full-round cases around this one give
-    // a single round 15 s; a runner publishes one line for the whole suite and no per-case time, so
-    // the same bound covers both rounds here.
+    // The whole two-round match runs inside this process and takes about 0.1-0.3 s here in full;
+    // the full-round cases around this one give a single round 15 s. A runner publishes one line
+    // for the whole suite and no per-case time -- in run 49817030020 that line reads 48.81 s
+    // (windows-latest Release) to 60.76 s (macos-latest MinSizeRel) -- so the same bound covers
+    // both rounds here and is an estimate, several times anything the local match costs.
     constexpr int matchFinishesWithinMs = 15000;
 
     struct SeatReadings
