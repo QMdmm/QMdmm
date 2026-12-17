@@ -37,8 +37,9 @@ The engine. The important types:
   `requestAction`, `requestUpgrade`) and result signals (`RpsResult`,
   `actionOrderResult`, `actionResult`, `roundOver`, `upgradeResult`,
   `gameOver`).
-- **`Room`** — a set of `Player`s plus a `LogicConfiguration`. Tracks alive /
-  dead, and answers `isRoundOver()` / `isGameOver()`.
+- **`Room`** — a set of `Player`s plus a `LogicConfiguration` and a
+  `SessionConfiguration`. Tracks alive / dead, and answers `isRoundOver()` /
+  `isGameOver()`.
 - **`Player`** — one player's state: HP, knife, horse, position, upgrade points.
 - **`LogicConfiguration`** — the game rules (damage and HP ranges, punish
   rules, the LetMove toggle, …). JSON-serializable.
