@@ -4303,8 +4303,14 @@ void tst_QMdmmNetworking::server_keepsOneFilePerConnection()
     });
     connect(p2->agent(), &Agent::actionRequested, &server, [p2](int) { p2->agent()->action(Data::DoNothing, {}, 0); });
 
-    bool over = false;
-    connect(p1->agent(), &Agent::gameOverNotified, &server, [&over](const QStringList &) { over = true; });
+    // The exchange of each client is read below, so wait until p1 and p2 have each been told the
+    // game is over: p2's NotifyGameOver can still be on its way to its socket while p1 already
+    // has it. Waiting on p1 alone read p2's record before its socket had received NotifyGameOver
+    // (run 49857325665, where the check stopped at line 28).
+    bool p1Over = false;
+    bool p2Over = false;
+    connect(p1->agent(), &Agent::gameOverNotified, &server, [&p1Over](const QStringList &) { p1Over = true; });
+    connect(p2->agent(), &Agent::gameOverNotified, &server, [&p2Over](const QStringList &) { p2Over = true; });
 
     QVERIFY(p1->connectToHost(host, Data::StateOnline));
     QVERIFY(watch(p1) != nullptr);
@@ -4344,7 +4350,7 @@ void tst_QMdmmNetworking::server_keepsOneFilePerConnection()
     // suite, and that line reads 42.52 s (windows Release) to 53.93 s (macos-latest MinSizeRel) in
     // run 48058348968 -- so how much of it this round costs is not a reading to be had.
     constexpr int roundFinishesWithinMs = 15000;
-    QTRY_VERIFY_WITH_TIMEOUT(over, roundFinishesWithinMs);
+    QTRY_VERIFY_WITH_TIMEOUT(p1Over && p2Over, roundFinishesWithinMs);
 
     // Read once, here: the game is over and the server has closed both files, so neither is going
     // to grow while it is being read.
