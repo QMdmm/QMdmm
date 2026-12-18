@@ -505,7 +505,8 @@ TestCase {
         verify(hasText(scene, "No time limit"));
 
         // Nothing is counting, so nothing can run out -- and what says so is the page still being
-        // up after a wait longer than the one the case above gives a request it does count.
+        // up after a wait longer than the one test_theThrowIsGivenUpWhenItsWaitIsOver gives a
+        // request it does count: that case sets the limit to one second.
         wait(1200);
         compare(scene.activeRequest, "rps", "a request with no limit stays open");
         compare(scene.throwSent, -1, "and nothing was given up or sent on its behalf");
