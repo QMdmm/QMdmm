@@ -209,10 +209,12 @@ QSettings::Status SettingsP::saveConfig(Settings::Instance instance)
     }
 
     // The specified config is a flat map whose keys must land at the top
-    // level, so the target QSettings must have no current group. This runs
-    // single-threaded right before process exit (only caller is Config::save_),
-    // so there is no race to lock against; assert the empty-group precondition
-    // rather than pop/restore the group, which would not be thread-safe.
+    // level, so the target QSettings must have no current group. Callers are
+    // Config::save_ (QMdmmServer), MainWindow::closeEvent (QMdmmGui) and the
+    // settings tests in QMdmmCore -- on the main thread each, so there is no
+    // race to lock against; the close handler runs in the event loop, not
+    // before process exit. Assert the empty-group precondition rather than
+    // pop/restore the group, which would not be thread-safe.
     Q_ASSERT(toBeSaved->group().isEmpty());
 
     for (const QString &key : specifiedConfig->map.keys())
