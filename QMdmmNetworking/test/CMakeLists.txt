@@ -28,11 +28,10 @@ function(add_qmdmmnetworking_test TEST_SOURCE TEST_TIMEOUT)
     endif()
 endfunction()
 
-# The networked-gameplay suite reads up to 14.22 s across the CI cells. The process-level corpus
-# case the suite also holds drives the server executable and costs about 3 s on top of that (17.2 s
-# for the whole suite in this machine's release tree), so six times the larger reading still rounds
-# up to 120 s.
-add_qmdmmnetworking_test(tst_qmdmmnetworking.cpp 120)
+# Across the cells of run 50291959441 the networked-gameplay suite reads 48.40 s
+# (windows-latest Debug) to 65.03 s (macos-latest MinSizeRel), so six times the slowest is
+# 390.18 s, which rounds up to 420 s.
+add_qmdmmnetworking_test(tst_qmdmmnetworking.cpp 420)
 # The transcript unit lives in src/ and is private to the module, so this suite compiles it beside
 # the case rather than linking against an export it would not have -- the same way the case below
 # does. The cases read the records the games below write and hold them against what went over the
