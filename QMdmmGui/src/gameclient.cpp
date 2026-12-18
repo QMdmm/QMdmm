@@ -42,7 +42,8 @@ constexpr int ButtonFontPixelSize = 40;
 // that server is told nothing else. An online server may be configured with another one: the
 // number reaches this side with the session configuration, which the client does not receive yet
 // (backlog #33-10 / #33-11), and this constant is what the view counts down from until it does.
-// The GUI test holds it against that default, since nothing else keeps the two copies together.
+// The GUI test holds it against that default: tst_gamescene.qml's
+// test_theWaitTheThrowCountsIsTheServersOwn is what keeps the two copies together.
 constexpr int REQUEST_TIMEOUT_SECONDS = 20;
 
 // How long a program a local game runs gets to appear and to go away again before the bridge
