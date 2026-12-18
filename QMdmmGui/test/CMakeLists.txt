@@ -124,8 +124,11 @@ add_test(NAME "QMdmmGui - application - Qt6" COMMAND tst_qmdmmguiapp6 "-o" "-,tx
 # See the note in QMdmmCore/test/CMakeLists.txt for how the bound is chosen. The smoke test
 # drives whole games: across the cells of run 48058348968 it reads 48.81 s (ubuntu-latest
 # MinSizeRel) to 308.53 s (windows-latest Debug), so six times the slowest rounds up to
-# 1860 s; the application case only reaches main() and reads up to 0.40 s, which takes the
-# floor.
+# 1860 s. The application suite reads about 5 s here and 3.79 s (ubuntu-latest Release) to
+# 5.71 s (macos-latest MinSizeRel) across the cells of run 50346190677: its cases run the
+# built program (the usage print and the probe run that raises the window and leaves at the
+# first frame), build the window directly, or read the scene sources, and six times the
+# slowest is 34.26 s, which rounds up to 60 s.
 set_tests_properties("QMdmmGui - gui smoke - Qt6" PROPERTIES TIMEOUT 1860)
 set_tests_properties("QMdmmGui - application - Qt6" PROPERTIES TIMEOUT 60)
 
