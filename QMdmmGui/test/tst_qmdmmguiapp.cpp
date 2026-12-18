@@ -37,13 +37,14 @@ using namespace Qt::StringLiterals;
 namespace {
 
 // The places in @p path where an element that draws text opens without naming the size it draws
-// at, as "path:line"; an unreadable file is reported in the same list, because a file the scan
-// could not read would otherwise pass for one with nothing to report.
+// at, and the openings this scan cannot read at all, as "path:line"; an unreadable file is
+// reported in the same list, because a file the scan could not read would otherwise pass for one
+// with nothing to report.
 //
 // The block an opening line starts is read to its matching closing brace by indentation: a line
 // that is exactly a closing brace at the opening line's own depth ends it. A text opened and
-// closed on one line is not read that way, so the openings the pattern finds are counted against
-// the opening braces the file has and a difference is reported rather than passed over.
+// closed on one line is not read that way, so each opening the pattern finds is held against the
+// lines this scan read and one found anywhere else is reported at its own line.
 QStringList textsWithoutASize(const QString &path)
 {
     QFile file(path);
@@ -56,13 +57,13 @@ QStringList textsWithoutASize(const QString &path)
     const QRegularExpression anyOpening(uR"(\b(?:Text|TextInput)\s*\{)"_s);
 
     QStringList problems;
-    int readOpenings = 0;
+    QList<int> readLines;
     for (int i = 0; i < lines.size(); ++i) {
         const QRegularExpressionMatch match = opening.match(lines.at(i));
         if (!match.hasMatch())
             continue;
 
-        ++readOpenings;
+        readLines.append(i);
         const int depth = match.captured(1).size();
         bool sized = false;
         for (int j = i + 1; j < lines.size(); ++j) {
@@ -79,14 +80,14 @@ QStringList textsWithoutASize(const QString &path)
             problems.append(path + u':' + QString::number(i + 1));
     }
 
-    int openings = 0;
-    QRegularExpressionMatchIterator it = anyOpening.globalMatch(lines.join(u'\n'));
+    const QString text = lines.join(u'\n');
+    QRegularExpressionMatchIterator it = anyOpening.globalMatch(text);
     while (it.hasNext()) {
-        it.next();
-        ++openings;
+        const QRegularExpressionMatch match = it.next();
+        const int line = static_cast<int>(text.left(match.capturedStart()).count(u'\n'));
+        if (!readLines.contains(line))
+            problems.append(path + u':' + QString::number(line + 1));
     }
-    if (openings != readOpenings)
-        problems.append(path + u": an element that draws text is opened other than on a line of its own"_s);
 
     return problems;
 }
