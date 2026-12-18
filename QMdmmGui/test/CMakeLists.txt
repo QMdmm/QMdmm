@@ -127,10 +127,13 @@ add_test(NAME "QMdmmGui - application - Qt6" COMMAND tst_qmdmmguiapp6 "-o" "-,tx
 # 1860 s. The application suite reads about 5 s here and 3.79 s (ubuntu-latest Release) to
 # 5.71 s (macos-latest MinSizeRel) across the cells of run 50346190677: its cases run the
 # built program (the usage print and the probe run that raises the window and leaves at the
-# first frame), build the window directly, or read the scene sources, and six times the
-# slowest is 34.26 s, which rounds up to 60 s.
+# first frame), build the window directly, or read the scene sources. Six times the slowest
+# is 34.26 s, but the suite holds five waits of RecordPlaysWithinMs (15 s each in
+# tst_qmdmmguiapp.cpp: three in theWindow_drivesThePaceOfARecord, two in
+# theWindow_playsARecordAtThePaceItWasWritten). A wait that expires has to fail its case by
+# name before the suite's own bound kills ctest, so the bound is 120 s.
 set_tests_properties("QMdmmGui - gui smoke - Qt6" PROPERTIES TIMEOUT 1860)
-set_tests_properties("QMdmmGui - application - Qt6" PROPERTIES TIMEOUT 60)
+set_tests_properties("QMdmmGui - application - Qt6" PROPERTIES TIMEOUT 120)
 
 # To prevent initializing a real display in headless CI run, recognize the CI
 # environment variable.
