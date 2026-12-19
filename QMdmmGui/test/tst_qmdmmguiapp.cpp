@@ -112,10 +112,16 @@ struct RunResult
 // main() reaches the parser, and the cases have to run both on a machine with no
 // display (the CI runners) and on one with a display (a developer's machine, where
 // the inherited value is the real one and a window would come up).
-RunResult runGui(const QStringList &arguments, int timeoutMs = 60000)
+//
+// @p extraEnvironment is laid over that environment for a run that asks the program to
+// say more than it normally would on its stderr (see the startup case for the QML
+// import trace).
+RunResult runGui(const QStringList &arguments, int timeoutMs = 60000, const QProcessEnvironment &extraEnvironment = {})
 {
     QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
     environment.insert(u"QT_QPA_PLATFORM"_s, u"offscreen"_s);
+    for (const QString &name : extraEnvironment.keys())
+        environment.insert(name, extraEnvironment.value(name));
 
     QProcess process;
     process.setProcessEnvironment(environment);
@@ -426,10 +432,20 @@ void tst_QMdmmGuiApp::theWindow_opensAtTheSizeTheLastRunWasClosedAt()
 // halves are read here -- the case is about what a whole run says, not about one end of it.
 void tst_QMdmmGuiApp::theStartup_reachesTheViewWithoutWarningsFromTheBindings()
 {
-    const RunResult result = runGui({u"--qmdmminternal-probe"_s});
+    // A quiet log is what a run that built nothing leaves behind as much as one that
+    // built the scene, so the run is asked to trace its QML imports: QML_IMPORT_TRACE is
+    // the engine's own debug channel, and the line naming this program's scene is
+    // written while the document's imports are read, which only happens once main.qml
+    // was loaded from the resource the program ships. What the rest of the case reads
+    // is the log for complaints, with a run that got as far as the view behind them.
+    QProcessEnvironment trace;
+    trace.insert(u"QML_IMPORT_TRACE"_s, u"1"_s);
+    const RunResult result = runGui({u"--qmdmminternal-probe"_s}, 60000, trace);
 
     QVERIFY(result.exitStatus == QProcess::NormalExit);
     QCOMPARE(result.exitCode, 0);
+
+    QVERIFY2(result.standardError.contains(u"addLibraryImport: qrc:/qt/qml/QMdmm/Gui/qml/main.qml"_s), qPrintable(result.standardError));
 
     // The run has to have got as far as the view. Its source is one of this program's own
     // resources, so a URL that does not resolve is a log line of its own -- and a log without
