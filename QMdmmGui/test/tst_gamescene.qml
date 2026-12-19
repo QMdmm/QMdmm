@@ -234,9 +234,10 @@ TestCase {
     function test_disconnectingWithTheCardsUpKeepsTheProcessUp() {
         // The Disconnect button does nothing but call disconnectAll(), and RootItem keeps GameScene
         // built and only flips its visible -- so in the product the cards are alive while the room
-        // is taken away, which is the sequence the case above has to tiptoe around. Nothing is torn
-        // down by hand here: if the bridge leaves the cards reading a room that is already gone, the
-        // process dies before it can say anything, and reaching the assertions at all is the point.
+        // is taken away, which is the sequence test_eachCardTakesItsStateOffTheMap has to tiptoe
+        // around. Nothing is torn down by hand here: if the bridge leaves the cards reading a room
+        // that is already gone, the process dies before it can say anything, and reaching the
+        // assertions at all is the point.
         const scene = makeScene();
 
         game.playerCount = 2;
@@ -768,9 +769,9 @@ TestCase {
         compare(sent[1], scene.upgradeOptions[0].item, "named again for the second point");
     }
 
-    // The other placement a turn can ask for: one point on each row. Kept apart from the case above
-    // so that a page which only ever fills its first row, or only ever places a single point, fails
-    // in exactly one of them.
+    // The other placement a turn can ask for: one point on each row. Kept apart from
+    // test_theUpgradePageSpendsEachPointOnARow so that a page which only ever fills its first row,
+    // or only ever places a single point, fails in exactly one of them.
     function test_theUpgradePagePlacesAPointOnEachRow() {
         const win = createTemporaryObject(windowComponent, testCase);
         verify(win !== null, "the host window should be created");
@@ -918,8 +919,9 @@ TestCase {
     }
 
     // The other half of the same button: what it spends on first. A fresh room offers the maximum
-    // HP, so the one point a round pays goes there. Kept apart from the case above, so that a button
-    // which only ever follows the offer's order fails in exactly one of them.
+    // HP, so the one point a round pays goes there. Kept apart from
+    // test_theDefaultButtonSpendsOnlyWhatTheOfferHolds, so that a button which only ever follows
+    // the offer's order fails in exactly one of them.
     function test_theDefaultButtonSpendsOnTheMaximumHpFirst() {
         const win = createTemporaryObject(windowComponent, testCase);
         verify(win !== null, "the host window should be created");
