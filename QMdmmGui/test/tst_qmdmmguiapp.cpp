@@ -114,8 +114,8 @@ struct RunResult
 // the inherited value is the real one and a window would come up).
 //
 // @p extraEnvironment is laid over that environment for a run that asks the program to
-// say more than it normally would on its stderr (see the startup case for the QML
-// import trace).
+// say more than it normally would on its stderr, or that needs Qt to write its log there on
+// Windows (see the startup case for the QML import trace and the stderr override).
 RunResult runGui(const QStringList &arguments, int timeoutMs = 60000, const QProcessEnvironment &extraEnvironment = {})
 {
     QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
@@ -438,8 +438,18 @@ void tst_QMdmmGuiApp::theStartup_reachesTheViewWithoutWarningsFromTheBindings()
     // written while the document's imports are read, which only happens once main.qml
     // was loaded from the resource the program ships. What the rest of the case reads
     // is the log for complaints, with a run that got as far as the view behind them.
+    //
+    // On Windows this program is a GUI-subsystem executable, and there Qt's handler gives a
+    // line to the debugger instead of stderr whenever no console is attached -- which is the
+    // shape a process started by another one has. QT_ASSUME_STDERR_HAS_CONSOLE is the override
+    // Qt documents for a parent that reads the child's stderr and presents it itself: without
+    // it standardError is empty on that platform, the absence checks pass for the wrong
+    // reason, and the trace line never arrives. With it the log is read the same way
+    // everywhere; macOS is the platform that cannot tell, so the variable is the whole guard
+    // for this reading on Windows.
     QProcessEnvironment trace;
     trace.insert(u"QML_IMPORT_TRACE"_s, u"1"_s);
+    trace.insert(u"QT_ASSUME_STDERR_HAS_CONSOLE"_s, u"1"_s);
     const RunResult result = runGui({u"--qmdmminternal-probe"_s}, 60000, trace);
 
     QVERIFY(result.exitStatus == QProcess::NormalExit);
