@@ -243,11 +243,12 @@ constexpr int RecordStoppedForMs = 300;
 // this machine; a runner publishes one line for the whole suite and no per-case time, and that
 // line reads 3.79 s (ubuntu-latest Release) to 5.71 s (macos-latest MinSizeRel) in run 50346190677,
 // which is what each case sits inside. Fifteen seconds is ten times the local reading and above
-// what the whole suite has cost anywhere. The pace case holds three waits of this length and the
-// case that plays a record at its written pace holds two: five waits of 15 s total 75 s, so the
-// suite is given 120 s (see CMakeLists.txt) and a wait that expires fails its case by name before
-// the suite's own bound is reached. What the cases assert is which of the two finishes first, not
-// how long either took.
+// what the whole suite has cost anywhere. theWindow_drivesThePaceOfARecord waits this long for a
+// record it plays to reach its verdict, and theWindow_playsARecordAtThePaceItWasWritten waits
+// this long for each of its windows to reach that verdict; a wait that expires fails its case by
+// name before the suite's own bound is reached (see CMakeLists.txt, whose bound also covers the
+// start and exit timeouts of runGui). What the cases assert is which of the two finishes first,
+// not how long either took.
 constexpr int RecordPlaysWithinMs = 15000;
 
 } // namespace

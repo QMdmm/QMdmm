@@ -34,9 +34,12 @@ function(add_qmdmmcore_test TEST_SOURCE)
         # Every case is bounded, so a case that hangs is killed instead of eating the job's
         # budget. The bound is a hang detector, not a performance gate: six times the slowest
         # reading the case has across the CI cells, rounded up to a whole minute, with a
-        # one-minute floor. The slowest reading any case in this module has is 0.27 s, so they
-        # all take the floor -- and because the bound is set here rather than per case, a case
-        # added to the list below cannot quietly go without one.
+        # one-minute floor. A suite that holds waits of its own takes the larger of that and the
+        # sum of the waits it holds, again rounded up to a whole minute: a wait that expires has
+        # to fail its case by name before the suite's own bound kills ctest, so the bound sits
+        # above the slowest way the suite can spend its own waits. The slowest reading any case in
+        # this module has is 0.27 s, so they all take the floor -- and because the bound is set
+        # here rather than per case, a case added to the list below cannot quietly go without one.
         set_tests_properties("QMdmmCore - ${TEST_SOURCE} - Qt6" PROPERTIES TIMEOUT 60)
     endif()
 endfunction()
