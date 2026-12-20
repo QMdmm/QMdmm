@@ -17,8 +17,8 @@ TestCase {
     // act, in milliseconds of silence: every throw it asks of this side restarts the clock, so what
     // this bounds is the gap between two asks rather than the wait as a whole. A round costs a
     // runner seconds, so a bound on how long the wait has run cuts a match that is still asking and
-    // then reports it as one that never asked -- the same reason the orders case below bounds its
-    // own wait by silence.
+    // then reports it as one that never asked -- the same reason
+    // test_theActionOrdersOfferedAreAnswered bounds its own wait by silence.
     //
     // Five runs on a development tree reached the action ask in 103 to 410 ms, having answered one
     // to four throws, and no gap between two asks read above 105 ms. CI keeps no per-case time to
@@ -42,14 +42,15 @@ TestCase {
     readonly property int matchesToWaitForAnOrder: 3
 
     // What one match is given to offer this side an order, in the match's own unit: how many
-    // times it asked for a throw. A round is contested in about a third of the cases (see the
-    // orders case below), so the first contest is a couple of rounds away -- six runs on a
-    // development tree settled two contests in 5, 6, 8, 9, 9 and 19 asks, and the arm cell of
-    // run 41490034141 settled one in forty. A number of milliseconds cannot bound that: a runner
-    // plays far fewer rounds in the same time, which is why the fifty seconds this wait used to
-    // have ran out while the match was still going -- the case read 68.19 s on the Windows
-    // Release cell of run 40559027778 and 91.49 s on the ubuntu Debug cell of run 41340588818.
-    // Eighty asks is four times the worst local reading above and twice the runner's forty.
+    // times it asked for a throw. A round is contested in about a third of the cases (see
+    // test_theActionOrdersOfferedAreAnswered), so the first contest is a couple of rounds away --
+    // six runs on a development tree settled two contests in 5, 6, 8, 9, 9 and 19 asks, and the
+    // arm cell of run 41490034141 settled one in forty. A number of milliseconds cannot bound
+    // that: a runner plays far fewer rounds in the same time, which is why the fifty seconds this
+    // wait used to have ran out while the match was still going -- the case read 68.19 s on the
+    // Windows Release cell of run 40559027778 and 91.49 s on the ubuntu Debug cell of run
+    // 41340588818. Eighty asks is four times the worst local reading above and twice the
+    // runner's forty.
     readonly property int throwAsksToWaitForAnOrder: 80
 
     // What a match that has stopped asking is given before the case calls it, in milliseconds of
@@ -164,8 +165,8 @@ TestCase {
         // about it -- otherwise every game that ends puts a failure on the screen of a game that
         // went exactly as it should. The program here is a stand-in that leaves with code 0 at
         // once, which is what a real bot does once its match is over with the match itself taken
-        // out of the picture (see botstandin.cpp); the case above is the same watch on a seat that
-        // failed, and the two are told apart by this exit alone.
+        // out of the picture (see botstandin.cpp); test_aBotThatIsGoneIsReported is the same watch
+        // on a seat that failed, and the two are told apart by this exit alone.
         var said = createTemporaryObject(signalSpyComponent, testCase, {
                                              target: game,
                                              signalName: "statusMessageChanged"
@@ -417,7 +418,7 @@ TestCase {
         // Nothing to say is not a line: the bridge drops an empty one rather than putting it on
         // the room, which is what keeps the log free of blank entries. The wait is what makes
         // this an observation -- a line that was coming would have landed well inside it, one
-        // round trip being what the case above has just measured.
+        // round trip being what this case has just measured.
         var lines = game.chatLog.length;
         game.speak("");
         wait(1000);
@@ -456,8 +457,8 @@ TestCase {
         // A state that changes later (the managed toggle, a drop, a reconnect) rides on the same
         // map through the client's state-change notification, but this case only watches the
         // states players arrive with -- a drop and a reconnect are the wire's to stage. The
-        // notification half has its own case below (the managed flag), so taking that connect out
-        // turns the suite red.
+        // notification half has its own case, test_theManagedFlagIsOnTheMapAsSoonAsItIsFlipped
+        // (the managed flag), so taking that connect out turns the suite red.
     }
 
     function test_anUpgradeRequestReachesTheScene() {
