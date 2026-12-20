@@ -72,7 +72,9 @@ slasher's own maximum HP, divided by `punishHpModifier` and rounded by
 
 In the Village the punish is nothing, and so it is when the modifier is zero or
 less. The punish lands on the slasher as damage from the player they slashed,
-so a slash whose punish kills the slasher is credited to that player.
+so a slash whose punish kills the slasher is credited to that player: a kill is
+credited to the source of the damage, and `Player::slash()` applies the punish
+with the target as its source.
 
 ## Death
 
@@ -104,7 +106,9 @@ among the players still alive:
 When every order of an action time has been played, a fresh throw opens the
 next action time. This repeats until at most one player is left standing
 (`Room::isRoundOver()`); the round is then over and the upgrade phase follows.
-A player killed before their order comes round loses that action.
+A player killed before their order comes round loses that action: the order is
+passed over, because the player it would ask is checked with `Player::alive()`
+when the order comes up.
 
 ## Upgrades
 
@@ -119,7 +123,8 @@ damage, horse damage or maximum HP (`Player::upgradeKnife()`,
 `Player::upgradeHorse()`, `Player::upgradeMaxHp()`), each up to its maximum. All
 of a player's points must be spent in that one answer: a list that leaves a
 point over is turned down, and the game spends the points for the player
-instead.
+instead (`Logic::upgradeReply()` rejects the answer and fills in a feasible
+list that spends every point).
 
 ## Winning
 
@@ -127,7 +132,9 @@ A game ends when a player has nothing left to upgrade: knife damage, horse
 damage and maximum HP all at their maximum (`Room::isGameOver()`). Everyone who
 got there in the same round wins together. The check is made after the upgrade
 phase, so the points earned during the round can be what wins the game, not
-only points banked in earlier rounds.
+only the upgrades bought in earlier rounds. The points themselves are reset at
+the start of every round (`Player::prepareForRoundStart()`); the upgrades they
+buy are what carries from one round to the next.
 
 ## Which rules a game uses
 
