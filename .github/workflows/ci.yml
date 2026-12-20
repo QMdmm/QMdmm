@@ -143,6 +143,23 @@ jobs:
           '
           ctest --test-dir build --output-on-failure --timeout 1020
 
+      - name: Count the cases in the junit reports
+        if: always()
+        run: |
+          # ctest prints each suite's wall time and never how many cases it
+          # ran. The junit reports every QtTest entry is told to write carry
+          # that count, and they sit in the build tree only for the length of
+          # this job -- reading them here is what puts the count into the log,
+          # where a later reading can reach it with `gh run`. An entry whose
+          # main is not a QtTest one writes no report (the windows job's
+          # census note names those), and a cell whose build failed before the
+          # tests wrote any report prints nothing here.
+          if [ -d build ]; then
+            find build -name '*6.xml' | sort | while IFS= read -r report; do
+              echo "junit report ${report}: $(grep -c '<testcase' "${report}") cases"
+            done
+          fi
+
       - name: Test the system-wide configuration path
         run: |
           # The system scope of QSettings resolves under a directory that the configuration
@@ -955,6 +972,12 @@ jobs:
             echo "no junit report was written anywhere under build; what is there:"
             find build -name '*.xml' | head -20
           fi
+          # ctest prints each suite's wall time and never how many cases it
+          # ran; the same reports carry that count, so echo it per report
+          # below. A run that reads the count later reads it from this log.
+          for report in "${reports[@]}"; do
+            echo "junit report ${report}: $(grep -c '<testcase' "$report") cases"
+          done
           for report in "${failing[@]}"; do
             echo "=== $report"
             cat "$report"
