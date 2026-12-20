@@ -258,6 +258,8 @@ namespace v0 {
  * generation of its seat that is current, counted from the configuration line that generation
  * begins at; the server replays what came after that many of them, from the last configuration line
  * in its own record of the same seat. It is a count of what arrived, not of what was put to use.
+ * A sign-in whose @c receivedNotifyCount is not a whole, non-negative number no larger than an int
+ * is a protocol error and drops the connection.
  *
  * @c agentState is a self-declaration: on a fresh sign-in the server stores any whole number from
  * 0 to 255 as sent -- the state is a flag set over a byte, so every such value is a legal

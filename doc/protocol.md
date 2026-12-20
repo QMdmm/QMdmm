@@ -228,7 +228,8 @@ keep its seat: the same name signs in again as a new player, which begins a new
 generation, and the count starts over with it rather than carrying the old one across. On
 such a sign-in the declared state is not re-read -- only the online flag comes back -- so
 a player that was managed before the drop is not managed after it and has to say so
-again.
+again. `receivedNotifyCount` must be a whole, non-negative number no larger than an int;
+a sign-in whose count is not is a protocol error and drops the connection.
 
 ## Version negotiation
 
