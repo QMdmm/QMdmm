@@ -3264,6 +3264,8 @@ QList<UnusableFrame> unusableFrameCorpus()
          u"agentState"_s, 0},
         {"agent-state-is-out-of-range", asFrame(R"json({"type":3,"requestId":0,"notifyId":16386,"value":{"playerName":"a","screenName":"A","agentState":300}})json"), true,
          u"agentState"_s, 0},
+        {"agent-state-just-past-the-byte", asFrame(R"json({"type":3,"requestId":0,"notifyId":16386,"value":{"playerName":"a","screenName":"A","agentState":256}})json"), true,
+         u"agentState"_s, 0},
         {"observe-before-sign-in", asFrame(R"json({"type":3,"requestId":0,"notifyId":16387,"value":null})json"), true, QString(), 0},
         {"managed-changed-before-sign-in", asFrame(R"json({"type":3,"requestId":0,"notifyId":16388,"value":null})json"), true, QString(), 0},
 
@@ -3613,12 +3615,14 @@ void tst_QMdmmNetworking::server_turnsAwayAMalformedAgentStateDeclaration()
 
 // The other half of the guard: a whole number from 0 to 255 is a legal state whether or not it
 // spells one of the named enumerators. 0x19 is Online, Bot and Trust together, StateOffline is 0,
-// and both are accepted on either path -- a guard that checked the named members or treated 0 as
-// "not a number" would turn away states the protocol allows.
+// 0xff fills every flag the byte carries, and the ends of the range and the value just past it
+// are pinned here and in unusableFrameCorpus() -- a guard that checked the named members, treated
+// 0 as "not a number" or stopped short of the byte's maximum would turn away states the protocol
+// allows.
 void tst_QMdmmNetworking::server_acceptsEveryWholeAgentState()
 {
     // The loopback waits in this case each cover a step with a server in the same process; the whole
-    // case takes about 0.16 s here in full, so each wait below costs a fraction of that. A runner
+    // case takes about 0.27 s here in full, so each wait below costs a fraction of that. A runner
     // publishes one line for the whole suite and no per-case time -- in run 49802954527 that line
     // reads 48.42 s (windows Release) to 55.71 s (macos-latest Release) -- so the bounds below are
     // estimates, several times anything the local wait costs.
@@ -3627,17 +3631,22 @@ void tst_QMdmmNetworking::server_acceptsEveryWholeAgentState()
     constexpr int declarerConnectsWithinMs = 5000;
     // The server reading the declarer sign-in and seating it online.
     constexpr int declarerSignsInWithinMs = 5000;
-    // The state change declaration reaching the seat and its state reading 0.
+    // The state change declaration reaching the seat and its state reading the declared value.
     constexpr int stateChangeArrivesWithinMs = 5000;
     // The offline peer's loopback connect to the server.
     constexpr int offlinePeerConnectsWithinMs = 5000;
     // The server reading the offline sign-in and seating it offline.
     constexpr int offlineSignsInWithinMs = 5000;
+    // The every-flag peer's loopback connect to the server.
+    constexpr int everyFlagConnectsWithinMs = 5000;
+    // The server reading the every-flag sign-in and seating it.
+    constexpr int everyFlagSignsInWithinMs = 5000;
 
     LogicConfiguration conf = LogicConfiguration::defaults();
 
     ServerConfiguration serverConf = ServerConfiguration::defaults();
-    serverConf.setPlayerNumPerRoom(3);
+    // One seat more than this case signs in, so the room does not fill and start a game.
+    serverConf.setPlayerNumPerRoom(4);
     serverConf.setTcpPort(16398);
     serverConf.setLocalEnabled(false);
     serverConf.setWebsocketEnabled(false);
@@ -3681,6 +3690,23 @@ void tst_QMdmmNetworking::server_acceptsEveryWholeAgentState()
     QTRY_COMPARE_WITH_TIMEOUT(static_cast<int>(declarer->state().toInt()), 0, stateChangeArrivesWithinMs);
     QCOMPARE(peer->state(), QAbstractSocket::ConnectedState);
 
+    // The top of the byte's range is a legal state too: 0xff fills every flag the byte carries,
+    // and a guard that stopped short of the byte's maximum (> 32, or >= 255) would turn away a
+    // declaration the protocol allows. This case declares the same value on the sign-in path as
+    // well.
+    constexpr int everyFlag = 0xff;
+    QJsonObject everyFlagDeclaration;
+    everyFlagDeclaration.insert(u"agentState"_s, everyFlag);
+    peer->write(Packet(Protocol::NotifyStateChange, everyFlagDeclaration).serialize().append('\n'));
+    peer->flush();
+
+    // Looked up afresh on each poll: a peer turned away for the declaration takes its seat's
+    // object with it, and comparing through the pointer taken at sign-in would read freed storage
+    // instead of failing the case.
+    QTRY_VERIFY_WITH_TIMEOUT(serverAgentNamed(u"declarer"_s) != nullptr && static_cast<int>(serverAgentNamed(u"declarer"_s)->state().toInt()) == everyFlag,
+                             stateChangeArrivesWithinMs);
+    QCOMPARE(peer->state(), QAbstractSocket::ConnectedState);
+
     // And the same value is accepted as a sign-in state, not turned away for being zero.
     auto *offlinePeer = new QTcpSocket(&server);
     offlinePeer->connectToHost(QHostAddress::LocalHost, 16398);
@@ -3697,6 +3723,24 @@ void tst_QMdmmNetworking::server_acceptsEveryWholeAgentState()
     Agent *offlineAgent = serverAgentNamed(u"offline"_s);
     QVERIFY(offlineAgent != nullptr);
     QCOMPARE(static_cast<int>(offlineAgent->state().toInt()), static_cast<int>(Data::StateOffline));
+
+    // And the byte's maximum is accepted as a sign-in state, not turned away for being its
+    // maximum.
+    auto *everyFlagPeer = new QTcpSocket(&server);
+    everyFlagPeer->connectToHost(QHostAddress::LocalHost, 16398);
+    QVERIFY(everyFlagPeer->waitForConnected(everyFlagConnectsWithinMs));
+
+    QJsonObject everyFlagSignIn;
+    everyFlagSignIn.insert(u"playerName"_s, u"everyflag"_s);
+    everyFlagSignIn.insert(u"screenName"_s, u"EveryFlag"_s);
+    everyFlagSignIn.insert(u"agentState"_s, everyFlag);
+    everyFlagPeer->write(Packet(Protocol::NotifySignIn, everyFlagSignIn).serialize().append('\n'));
+    everyFlagPeer->flush();
+
+    QTRY_VERIFY_WITH_TIMEOUT(serverAgentNamed(u"everyflag"_s) != nullptr, everyFlagSignsInWithinMs);
+    Agent *everyFlagAgent = serverAgentNamed(u"everyflag"_s);
+    QVERIFY(everyFlagAgent != nullptr);
+    QCOMPARE(static_cast<int>(everyFlagAgent->state().toInt()), everyFlag);
 }
 
 // A peer that connects and never signs in is not a player yet, so nothing else in the server would
