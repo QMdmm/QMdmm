@@ -10,7 +10,7 @@ on:
 
 jobs:
   lint:
-    name: Source is pure ASCII
+    name: Source checks (ASCII and fixed-width integers)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
