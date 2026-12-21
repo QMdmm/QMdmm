@@ -115,7 +115,9 @@ struct RunResult
 //
 // @p extraEnvironment is laid over that environment for a run that asks the program to
 // say more than it normally would on its stderr, or that needs Qt to write its log there on
-// Windows (see the startup case for the QML import trace and the stderr override).
+// Windows (see the startup case for the QML import trace and the stderr override). A switch
+// for a Qt log channel goes in together with QT_ASSUME_STDERR_HAS_CONSOLE, or the extra
+// lines never reach this side on Windows.
 RunResult runGui(const QStringList &arguments, int timeoutMs = 60000, const QProcessEnvironment &extraEnvironment = {})
 {
     QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();

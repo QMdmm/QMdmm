@@ -402,6 +402,27 @@ Read these before touching code:
   When a stand-in rests on what a platform does, the comment names the
   platform that discriminates, so that a green in front of you says what it is
   worth.
+- A platform can also hand back no reading at all rather than a different one.
+  On Windows the Qt message handler gives a line to the debugger instead of
+  stderr whenever no console is attached -- the shape of any process started
+  by another one -- so an absence assertion over the child's log passes for
+  the wrong reason and a positive one has nothing to read.
+  `QT_ASSUME_STDERR_HAS_CONSOLE=1` in the child's environment is Qt's override
+  for a parent that reads that stderr itself. The line handed to the debugger
+  was found in the server's log-level case (`042f007`); the GUI startup case's
+  positive control saw an empty stderr on Windows (`31d5542`) until the
+  override went in (`2d0d6d8`). No mutation on macOS makes this reading
+  appear -- macOS is the platform that cannot tell -- so the discriminating
+  platform's reading is only obtained from its CI cell.
+- A case that reads lines a subprocess writes through Qt's message handler --
+  the `qWarning` family, a line from the QML engine -- sets
+  `QT_ASSUME_STDERR_HAS_CONSOLE=1` in the child's environment, and pairs an
+  absence assertion over that log with a positive control on the same channel,
+  a line only a working run writes: without one the absence check passes for
+  the wrong reason on Windows (`31d5542` caught exactly that kind of pass). A
+  new positive control of this kind states which criterion backs it: the
+  discriminating platform's CI reading, or an in-tree mutation run on that
+  platform's cell.
 
 ### Read the state, not a reading of it
 
