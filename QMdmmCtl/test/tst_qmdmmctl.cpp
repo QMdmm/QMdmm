@@ -421,8 +421,8 @@ void tst_QMdmmCtl::helpNamesEveryServiceAction()
 
 // The page lists the actions `service` takes; that list and the table in the program hold the same
 // names. `helpNamesEveryServiceAction()` holds the table to `--help`; this case holds it to the
-// `### service` subsection of doc/command-line.md, so adding an action to the table without naming
-// it on the page -- or naming one on the page the program does not take -- turns the suite red.
+// `### service` subsection of doc/command-line.md, so adding an action to the table without listing
+// it on the page -- or listing one on the page the program does not take -- turns the suite red.
 //
 // Only that subsection of the page's `## QMdmmCtl` section is read, so that neither the rest of the
 // tool's section nor the server's section below it can answer for the action list. The page is read
@@ -470,19 +470,49 @@ void tst_QMdmmCtl::pageNamesEveryServiceAction()
         QVERIFY2(asAWord.match(section).hasMatch(), qPrintable(u"the page's service section does not name the service action '%1'"_s.arg(action)));
     }
 
-    // And the other way round: the action names the page writes in backticks -- it lists them in
-    // prose and in the bullets below -- are the ones the table holds, with no extra one the program
-    // would refuse as unknown. `service` and `status` are QMdmmCtl commands the section's closing
-    // paragraph names, not actions, so they are left out.
+    // And the other way round: the action names the page lists are the ones the table holds, with
+    // no extra one the program would refuse as unknown. Only the places in the subsection that
+    // list actions are read: the opening paragraph, the sentence that says what `service <action>`
+    // does and names the actions, and a bullet item's opening term before the ` -- ` that
+    // introduces its explanation. The rest of the section is explanatory prose, where backticks
+    // name the platform's own things -- `systemd`, `launchctl`, a WinSW configuration -- that are
+    // not actions and must not read as ones the page claims the program takes. `service` and
+    // `status` are QMdmmCtl commands rather than actions, so they are left out wherever a
+    // sentence names them.
     static const QRegularExpression backtickedWord(u"`([a-z]+)`"_s);
     QStringList documented;
-    QRegularExpressionMatchIterator matches = backtickedWord.globalMatch(section);
-    while (matches.hasNext()) {
-        const QString word = matches.next().captured(1);
-        if (word == u"service"_s || word == u"status"_s)
+    auto readListedWords = [&documented](const QString &text) {
+        QRegularExpressionMatchIterator matches = backtickedWord.globalMatch(text);
+        while (matches.hasNext()) {
+            const QString word = matches.next().captured(1);
+            if (word == u"service"_s || word == u"status"_s)
+                continue;
+            if (!documented.contains(word))
+                documented.append(word);
+        }
+    };
+
+    const QStringList sectionLines = section.split(u'\n');
+
+    // The opening paragraph: the first run of non-blank lines in the subsection.
+    QString openingParagraph;
+    for (const QString &line : sectionLines) {
+        if (line.trimmed().isEmpty()) {
+            if (!openingParagraph.isEmpty())
+                break;
             continue;
-        if (!documented.contains(word))
-            documented.append(word);
+        }
+        openingParagraph += line + u' ';
+    }
+    QVERIFY2(!openingParagraph.isEmpty(), "the page's service section has no opening paragraph to read");
+    readListedWords(openingParagraph);
+
+    // A bullet item opens with the action it stands for, before the ` -- ` of its explanation.
+    for (const QString &line : sectionLines) {
+        if (!line.startsWith(u"- "))
+            continue;
+        const qsizetype explanation = line.indexOf(u" -- "_s);
+        readListedWords(explanation >= 0 ? line.left(explanation) : line);
     }
 
     QStringList extras;
@@ -490,7 +520,7 @@ void tst_QMdmmCtl::pageNamesEveryServiceAction()
         if (!actions.contains(documentedAction))
             extras.append(documentedAction);
     }
-    QVERIFY2(extras.isEmpty(), qPrintable(u"the page names service actions the program does not take: %1"_s.arg(extras.join(u", "_s))));
+    QVERIFY2(extras.isEmpty(), qPrintable(u"the page lists service actions the program does not take: %1"_s.arg(extras.join(u", "_s))));
 
     QStringList missing;
     for (const QString &action : actions) {
