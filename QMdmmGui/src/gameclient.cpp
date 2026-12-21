@@ -40,8 +40,9 @@ constexpr int ButtonFontPixelSize = 40;
 // requestTimeoutSeconds for the countdown over an open request. It is the server's own default
 // (ServerConfiguration::defaults().requestTimeout), which is the value a local game runs with --
 // that server is told nothing else. An online server may be configured with another one: the
-// number reaches this side with the session configuration, which the client does not receive yet
-// (backlog #33-10 / #33-11), and this constant is what the view counts down from until it does.
+// number reaches this side with the session configuration, which the client has received since
+// #33-10 / #33-11 landed (60246e8). What is still owed is the countdown reading it, which is
+// backlog #33-17; until then this constant is what the view counts down from.
 // The GUI test holds it against that default: tst_gamescene.qml's
 // test_theWaitTheThrowCountsIsTheServersOwn is what keeps the two copies together.
 constexpr int REQUEST_TIMEOUT_SECONDS = 20;
