@@ -2,8 +2,8 @@
 
 #include <QAction>
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
-#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -490,15 +490,20 @@ void tst_QMdmmGuiApp::theStartup_reachesTheViewWithoutWarningsFromTheBindings()
 void tst_QMdmmGuiApp::theScene_givesEveryTextItsSize()
 {
     const QDir scene(QString::fromLatin1(QMDMMGUI_QML_DIR));
-    const QFileInfoList files = scene.entryInfoList({u"*.qml"_s}, QDir::Files, QDir::Name);
+    QStringList files;
+    QDirIterator it(scene.absolutePath(), {u"*.qml"_s}, QDir::Files, QDirIterator::Subdirectories);
+    while (it.hasNext())
+        files.append(it.next());
+    files.sort();
 
     // The directory comes from the build system rather than from this file, and a scan of nothing
-    // reads as a scan that found nothing wrong.
+    // reads as a scan that found nothing wrong. The walk reaches into subdirectories as well: a
+    // scene file moved under one is still a scene file the scan has to read.
     QVERIFY2(!files.isEmpty(), qPrintable(scene.absolutePath()));
 
     QStringList problems;
-    for (const QFileInfo &file : files)
-        problems += textsWithoutASize(file.absoluteFilePath());
+    for (const QString &file : files)
+        problems += textsWithoutASize(file);
 
     QVERIFY2(problems.isEmpty(), qPrintable(problems.join(u'\n')));
 }
