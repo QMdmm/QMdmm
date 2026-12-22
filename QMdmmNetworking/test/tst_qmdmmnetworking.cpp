@@ -471,6 +471,19 @@ private slots:
 // and the smoke test.)
 void tst_QMdmmNetworking::signIn_disconnectInNotFullRoom_removesPlayer()
 {
+    // The loopback waits in this case each cover a step with a server in the same process; the
+    // whole case takes about 0.2 s here in full, so each wait below costs a fraction of that. A
+    // runner publishes one line for the whole suite and no per-case time -- in run 50876917976 that
+    // line reads 49.40 s (windows-latest Release) to 56.08 s (macos-latest Release) -- so the
+    // bounds below are estimates, several times anything the local wait costs.
+
+    // p1's loopback connect and its seat in the not-full room.
+    constexpr int p1SignsInWithinMs = 5000;
+    // p2's loopback connect and its seat in the room with p1.
+    constexpr int p2JoinsTheRoomWithinMs = 5000;
+    // The server noticing the aborted socket and telling the remaining player.
+    constexpr int p1RemovedWithinMs = 5000;
+
     LogicConfiguration conf = LogicConfiguration::defaults();
 
     ServerConfiguration serverConf = ServerConfiguration::defaults();
@@ -487,11 +500,11 @@ void tst_QMdmmNetworking::signIn_disconnectInNotFullRoom_removesPlayer()
 
     auto *p1 = new Client(ClientConfiguration(), &server);
     QVERIFY(p1->connectToHost(host, Data::StateOnline));
-    QTRY_VERIFY_WITH_TIMEOUT(p1->room() != nullptr && p1->room()->player(p1->objectName()) != nullptr, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(p1->room() != nullptr && p1->room()->player(p1->objectName()) != nullptr, p1SignsInWithinMs);
 
     auto *p2 = new Client(ClientConfiguration(), &server);
     QVERIFY(p2->connectToHost(host, Data::StateOnlineBot));
-    QTRY_VERIFY_WITH_TIMEOUT(p2->room() != nullptr && p2->room()->player(p1->objectName()) != nullptr, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(p2->room() != nullptr && p2->room()->player(p1->objectName()) != nullptr, p2JoinsTheRoomWithinMs);
 
     // p1 and p2 share a not-full room (3-person room, 2 players).
     QVERIFY(p1->room()->player(p2->objectName()) != nullptr);
@@ -508,7 +521,7 @@ void tst_QMdmmNetworking::signIn_disconnectInNotFullRoom_removesPlayer()
     QVERIFY(p1Sock != nullptr);
     p1Sock->abort();
 
-    QTRY_VERIFY_WITH_TIMEOUT(p1Removed, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(p1Removed, p1RemovedWithinMs);
 }
 
 // A reconnecting player may live in ANY room, not just `current`. `current` only tracks
@@ -519,6 +532,23 @@ void tst_QMdmmNetworking::signIn_disconnectInNotFullRoom_removesPlayer()
 // public Server / Client API over a real TCP connection.
 void tst_QMdmmNetworking::signIn_reconnectsPlayerInNonCurrentRoom()
 {
+    // The loopback waits in this case each cover a step with a server in the same process; the
+    // whole case takes about 0.7 s here in full, so each wait below costs a fraction of that. A
+    // runner publishes one line for the whole suite and no per-case time -- in run 50876917976 that
+    // line reads 49.40 s (windows-latest Release) to 56.08 s (macos-latest Release) -- so the
+    // bounds below are estimates, several times anything the local wait costs.
+
+    // p1's loopback connect and its seat in room 1.
+    constexpr int p1SignsInWithinMs = 5000;
+    // p2's loopback connect, filling the room.
+    constexpr int p2JoinsTheRoomWithinMs = 5000;
+    // p3's loopback connect and its seat in a fresh room 2.
+    constexpr int p3BuildsASecondRoomWithinMs = 5000;
+    // The dropped client reconnecting on its own after the abort.
+    constexpr int reconnectSucceedsWithinMs = 10000;
+    // The reconnected client seeing its old room and the player still in it.
+    constexpr int reconnectedSeesTheRoomWithinMs = 5000;
+
     LogicConfiguration conf = LogicConfiguration::defaults();
 
     ServerConfiguration serverConf = ServerConfiguration::defaults();
@@ -537,15 +567,15 @@ void tst_QMdmmNetworking::signIn_reconnectsPlayerInNonCurrentRoom()
     // room 1, p3 -> fresh room 2).
     auto *p1 = new Client(ClientConfiguration(), &server);
     QVERIFY(p1->connectToHost(host, Data::StateOnline));
-    QTRY_VERIFY_WITH_TIMEOUT(p1->room() != nullptr && p1->room()->player(p1->objectName()) != nullptr, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(p1->room() != nullptr && p1->room()->player(p1->objectName()) != nullptr, p1SignsInWithinMs);
 
     auto *p2 = new Client(ClientConfiguration(), &server);
     QVERIFY(p2->connectToHost(host, Data::StateOnlineBot));
-    QTRY_VERIFY_WITH_TIMEOUT(p1->room() != nullptr && p1->room()->player(p2->objectName()) != nullptr, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(p1->room() != nullptr && p1->room()->player(p2->objectName()) != nullptr, p2JoinsTheRoomWithinMs);
 
     auto *p3 = new Client(ClientConfiguration(), &server);
     QVERIFY(p3->connectToHost(host, Data::StateOnlineBot));
-    QTRY_VERIFY_WITH_TIMEOUT(p3->room() != nullptr && p3->room()->player(p3->objectName()) != nullptr, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(p3->room() != nullptr && p3->room()->player(p3->objectName()) != nullptr, p3BuildsASecondRoomWithinMs);
 
     // Drop p1 (in the non-current full room 1); it must reconnect into room 1, not room 2.
     QTcpSocket *p1Sock = p1->findChild<QTcpSocket *>();
@@ -555,11 +585,11 @@ void tst_QMdmmNetworking::signIn_reconnectsPlayerInNonCurrentRoom()
     connect(p1, &Client::socketReconnectSucceeded, p1, [&reconnected]() { reconnected = true; });
     p1Sock->abort();
 
-    QTRY_VERIFY_WITH_TIMEOUT(reconnected, 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(reconnected, reconnectSucceedsWithinMs);
 
     // p1 is back in room 1 (it still sees p2), and it was not added as a new player to
     // room 2 (p3's room).
-    QTRY_VERIFY_WITH_TIMEOUT(p1->room() != nullptr && p1->room()->player(p2->objectName()) != nullptr, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(p1->room() != nullptr && p1->room()->player(p2->objectName()) != nullptr, reconnectedSeesTheRoomWithinMs);
     QVERIFY(p3->room() == nullptr || p3->room()->player(p1->objectName()) == nullptr);
 }
 
@@ -577,6 +607,25 @@ void tst_QMdmmNetworking::signIn_reconnectsPlayerInNonCurrentRoom()
 // is why both halves are latched here.
 void tst_QMdmmNetworking::reconnectDoesNotAutoTrust()
 {
+    // The loopback waits in this case each cover a step with a server in the same process; the
+    // whole case takes about 0.7 s here in full, so each wait below costs a fraction of that. A
+    // runner publishes one line for the whole suite and no per-case time -- in run 50876917976 that
+    // line reads 49.40 s (windows-latest Release) to 56.08 s (macos-latest Release) -- so the
+    // bounds below are estimates, several times anything the local wait costs.
+
+    // p1's loopback connect and its seat in the full room.
+    constexpr int p1SignsInWithinMs = 5000;
+    // p2's loopback connect, filling the room.
+    constexpr int p2JoinsTheRoomWithinMs = 5000;
+    // p1's managed declaration reaching p2.
+    constexpr int managedDeclarationArrivesWithinMs = 5000;
+    // The dropped client reconnecting on its own after the abort.
+    constexpr int reconnectSucceedsWithinMs = 10000;
+    // p2 seeing the reconnected player online again with Trust clear.
+    constexpr int onlineWithoutTrustArrivesWithinMs = 5000;
+    // The declaring client's own flag clearing from the snapshot the reconnect resends.
+    constexpr int managedFlagClearsWithinMs = 5000;
+
     LogicConfiguration conf = LogicConfiguration::defaults();
 
     ServerConfiguration serverConf = ServerConfiguration::defaults();
@@ -593,11 +642,11 @@ void tst_QMdmmNetworking::reconnectDoesNotAutoTrust()
 
     auto *p1 = new Client(ClientConfiguration(), &server);
     QVERIFY(p1->connectToHost(host, Data::StateOnline));
-    QTRY_VERIFY_WITH_TIMEOUT(p1->room() != nullptr && p1->room()->player(p1->objectName()) != nullptr, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(p1->room() != nullptr && p1->room()->player(p1->objectName()) != nullptr, p1SignsInWithinMs);
 
     auto *p2 = new Client(ClientConfiguration(), &server);
     QVERIFY(p2->connectToHost(host, Data::StateOnlineBot));
-    QTRY_VERIFY_WITH_TIMEOUT(p2->room() != nullptr && p2->room()->player(p1->objectName()) != nullptr, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(p2->room() != nullptr && p2->room()->player(p1->objectName()) != nullptr, p2JoinsTheRoomWithinMs);
 
     // The flag has to really be on the server before the drop, otherwise the reconnect would not
     // have anything stale to withdraw and the guard below would pass for the wrong reason.
@@ -607,7 +656,7 @@ void tst_QMdmmNetworking::reconnectDoesNotAutoTrust()
             p2SawManaged = true;
     });
     p1->agent()->setManaged(true);
-    QTRY_VERIFY_WITH_TIMEOUT(p2SawManaged, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(p2SawManaged, managedDeclarationArrivesWithinMs);
 
     // p2 observes p1's state broadcasts. The drop reports p1 offline (Online cleared); only the
     // reconnect broadcasts p1 online again, and it must do so with Trust still clear. If the old
@@ -641,14 +690,14 @@ void tst_QMdmmNetworking::reconnectDoesNotAutoTrust()
     connect(p1, &Client::socketReconnectSucceeded, &server, [&reconnected]() { reconnected = true; });
     p1Sock->abort();
 
-    QTRY_VERIFY_WITH_TIMEOUT(reconnected, 10000);
-    QTRY_VERIFY_WITH_TIMEOUT(p1OnlineNotTrusted, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(reconnected, reconnectSucceedsWithinMs);
+    QTRY_VERIFY_WITH_TIMEOUT(p1OnlineNotTrusted, onlineWithoutTrustArrivesWithinMs);
 
     // The declaring client itself takes the server's word on the way back in: the snapshot the
     // reconnect resends clears the flag it still held, and it is the snapshot -- not the client's
     // own memory -- that settles it. Asserting the local flag after the broadcast above also pins
     // the order: the state the client holds is the one the server reported.
-    QTRY_VERIFY_WITH_TIMEOUT(!p1->agent()->managed(), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(!p1->agent()->managed(), managedFlagClearsWithinMs);
     QVERIFY(!p1TrustedAfterDrop);
 }
 
@@ -708,6 +757,13 @@ void tst_QMdmmNetworking::client_exposesSelfAgent()
 // deferred to the event loop, which is the contract's whole point.
 void tst_QMdmmNetworking::localAgent_asyncReplyContract()
 {
+    // The wait covers the deferred RPS replies making the round trip through the logic side and
+    // the result coming back; the whole case takes about 0.05 s here in full. A runner publishes
+    // one line for the whole suite and no per-case time -- in run 50876917976 that line reads
+    // 49.40 s (windows-latest Release) to 56.08 s (macos-latest Release) -- so the bound is an
+    // estimate, several times anything the local wait costs.
+    constexpr int rpsResultArrivesWithinMs = 5000;
+
     LogicConfiguration conf = LogicConfiguration::defaults();
 
     LogicRunner runner(conf, 2);
@@ -741,7 +797,7 @@ void tst_QMdmmNetworking::localAgent_asyncReplyContract()
 
     // Both agents got asked and their async replies produced at least one RPS result. A
     // synchronous reply would never round-trip here; only the deferred singleShot(0) does.
-    QTRY_VERIFY_WITH_TIMEOUT(rpsResults >= 1, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(rpsResults >= 1, rpsResultArrivesWithinMs);
     QVERIFY(rpsRequests >= 2);
 }
 
@@ -754,6 +810,19 @@ void tst_QMdmmNetworking::localAgent_asyncReplyContract()
 // sending, so the give-up reply carried RequestInvalid and was dropped by the server).
 void tst_QMdmmNetworking::client_giveUpTriggersServerDefaultReply()
 {
+    // The loopback waits in this case each cover a step with a server in the same process; the
+    // whole case takes about 0.1 s here in full, so each wait below costs a fraction of that. A
+    // runner publishes one line for the whole suite and no per-case time -- in run 50876917976 that
+    // line reads 49.40 s (windows-latest Release) to 56.08 s (macos-latest Release) -- so the
+    // bounds below are estimates, several times anything the local wait costs.
+
+    // p1's loopback connect and its seat in the room that is not full yet.
+    constexpr int p1SignsInWithinMs = 5000;
+    // p2 filling the room and the opening RPS request reaching it.
+    constexpr int giveUpRequestArrivesWithinMs = 5000;
+    // p1 seeing the RPS result the server answered with its default reply.
+    constexpr int rpsResultArrivesWithinMs = 10000;
+
     LogicConfiguration conf = LogicConfiguration::defaults();
 
     ServerConfiguration serverConf = ServerConfiguration::defaults();
@@ -787,12 +856,12 @@ void tst_QMdmmNetworking::client_giveUpTriggersServerDefaultReply()
 
     // p1 joins first (room not full yet); p2 fills the room, kicking off the game + first RPS.
     QVERIFY(p1->connectToHost(host, Data::StateOnlineBot));
-    QTRY_VERIFY_WITH_TIMEOUT(p1->room() != nullptr && p1->room()->player(p1->objectName()) != nullptr, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(p1->room() != nullptr && p1->room()->player(p1->objectName()) != nullptr, p1SignsInWithinMs);
 
     QVERIFY(p2->connectToHost(host, Data::StateOnline));
 
-    QTRY_VERIFY_WITH_TIMEOUT(p2GiveUps >= 1, 5000);
-    QTRY_VERIFY_WITH_TIMEOUT(rpsResults >= 1, 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(p2GiveUps >= 1, giveUpRequestArrivesWithinMs);
+    QTRY_VERIFY_WITH_TIMEOUT(rpsResults >= 1, rpsResultArrivesWithinMs);
 }
 
 // A client yields the action-order contest by replying with a 0 sentinel -- the "yield" marker:
@@ -806,6 +875,25 @@ void tst_QMdmmNetworking::client_giveUpTriggersServerDefaultReply()
 // round-tripped, the logic would stall in the action-order phase waiting for p1's selection.
 void tst_QMdmmNetworking::client_actionOrderYieldAcceptsAssignment()
 {
+    // The loopback waits in this case each cover a step with a server in the same process; the
+    // whole case takes about 0.2 s here in full, so each wait below costs a fraction of that. A
+    // runner publishes one line for the whole suite and no per-case time -- in run 50876917976 that
+    // line reads 49.40 s (windows-latest Release) to 56.08 s (macos-latest Release) -- so the
+    // bounds below are estimates, several times anything the local wait costs.
+
+    // p1's loopback connect and its seat in room 1.
+    constexpr int p1SignsInWithinMs = 5000;
+    // p2's loopback connect, seated in the room with p1.
+    constexpr int p2JoinsTheRoomWithinMs = 5000;
+    // p3's loopback connect, filling the room and starting the game.
+    constexpr int p3JoinsTheRoomWithinMs = 5000;
+    // p1 receiving the action-order request it yields on.
+    constexpr int p1ActionOrderRequestArrivesWithinMs = 5000;
+    // p2 reaching the action phase after the yield.
+    constexpr int p2ActionRequestArrivesWithinMs = 10000;
+    // p1, assigned the leftover order, reaching the action phase too.
+    constexpr int p1ActionRequestArrivesWithinMs = 10000;
+
     LogicConfiguration conf = LogicConfiguration::defaults();
 
     ServerConfiguration serverConf = ServerConfiguration::defaults();
@@ -853,18 +941,18 @@ void tst_QMdmmNetworking::client_actionOrderYieldAcceptsAssignment()
     });
 
     QVERIFY(p1->connectToHost(host, Data::StateOnline));
-    QTRY_VERIFY_WITH_TIMEOUT(p1->room() != nullptr && p1->room()->player(p1->objectName()) != nullptr, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(p1->room() != nullptr && p1->room()->player(p1->objectName()) != nullptr, p1SignsInWithinMs);
     QVERIFY(p2->connectToHost(host, Data::StateOnline));
-    QTRY_VERIFY_WITH_TIMEOUT(p2->room() != nullptr && p2->room()->player(p1->objectName()) != nullptr, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(p2->room() != nullptr && p2->room()->player(p1->objectName()) != nullptr, p2JoinsTheRoomWithinMs);
     QVERIFY(p3->connectToHost(host, Data::StateOnline));
-    QTRY_VERIFY_WITH_TIMEOUT(p3->room() != nullptr && p3->room()->player(p1->objectName()) != nullptr, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(p3->room() != nullptr && p3->room()->player(p1->objectName()) != nullptr, p3JoinsTheRoomWithinMs);
 
     // p1 entered the action-order negotiation and yielded.
-    QTRY_VERIFY_WITH_TIMEOUT(p1ActionOrderRequests >= 1, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(p1ActionOrderRequests >= 1, p1ActionOrderRequestArrivesWithinMs);
 
     // The game advanced past the action-order phase into the action phase for both winners.
-    QTRY_VERIFY_WITH_TIMEOUT(p2ActionRequests >= 1, 10000);
-    QTRY_VERIFY_WITH_TIMEOUT(p1ActionRequests >= 1, 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(p2ActionRequests >= 1, p2ActionRequestArrivesWithinMs);
+    QTRY_VERIFY_WITH_TIMEOUT(p1ActionRequests >= 1, p1ActionRequestArrivesWithinMs);
 }
 
 // A player's state change (online -> offline on a drop) is broadcast to every client, and the
