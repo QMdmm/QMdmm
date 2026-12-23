@@ -117,6 +117,22 @@ std::uint16_t freePortOtherThan(std::initializer_list<std::uint16_t> taken)
     return port;
 }
 
+// What one connect attempt in askStatus() may take, and what one read of its answer may take,
+// in milliseconds. Each ask is a loopback connect followed by a read of the answer, and the
+// caller retries under its own deadline: startServer() gives the plane 60 s to answer.
+//
+// Readings: on the machine this was written on the cases here take about 1.5 s
+// (headlessGame_aMatchEndsAndTheBotsExit), 6.2 s
+// (headlessGame_aMissingBot_leavesTheRoomRecruiting, most of it the 5 s room watch), and 0.04 s
+// (headlessGame_printsTheConfigurationTheLegPassed). No per-case runner figure is published;
+// the runner suite line is 8.01 s on macos-latest Debug up to 79.18 s on ubuntu-26.04-arm
+// Release (run 51404444314).
+constexpr int statusConnectWithinMs = 1000;
+
+// What one read of the answer after a successful connect may take, in milliseconds; the loop
+// around it bounds the answer at 5 s. The readings above apply.
+constexpr int statusReadWithinMs = 1000;
+
 // One HTTP/1.0 exchange with the control plane at @p port, answering what /status says.
 //
 // A run that is not listening yet and one that is listening but says nothing are both silent here,
@@ -133,7 +149,7 @@ bool askStatus(std::uint16_t port, Snapshot *snapshot)
 {
     QTcpSocket socket;
     socket.connectToHost(QHostAddress::LocalHost, port);
-    if (!socket.waitForConnected(1000) || socket.peerPort() != port)
+    if (!socket.waitForConnected(statusConnectWithinMs) || socket.peerPort() != port)
         return false;
 
     socket.write(QByteArray("GET /status HTTP/1.0\r\n\r\n"));
@@ -143,7 +159,7 @@ bool askStatus(std::uint16_t port, Snapshot *snapshot)
     QElapsedTimer answerTimer;
     answerTimer.start();
     while (socket.state() == QAbstractSocket::ConnectedState && answerTimer.elapsed() < 5000) {
-        if (socket.waitForReadyRead(1000))
+        if (socket.waitForReadyRead(statusReadWithinMs))
             answer += socket.readAll();
     }
     answer += socket.readAll();
@@ -226,6 +242,11 @@ QString botsThatDidNotEnd(const std::vector<std::unique_ptr<QProcess>> &bots, qs
 
     return complaints.join(u"; "_s);
 }
+
+// What stopRun() waits after asking a run to stop, in milliseconds. The comment on stopRun()
+// below says why the bound is a fallback rather than a reading of a machine; the cases here
+// take about 1.5 s to 6.2 s on this machine.
+constexpr int stopGraceWithinMs = 15000;
 
 // The bots and the server a case starts, and what takes them down.
 //
@@ -314,7 +335,7 @@ private:
         process.kill();
 #endif
 
-        if (!process.waitForFinished(15000)) {
+        if (!process.waitForFinished(stopGraceWithinMs)) {
             process.kill();
             process.waitForFinished();
         }
@@ -569,7 +590,13 @@ void tst_QMdmmHeadlessGame::headlessGame_printsTheConfigurationTheLegPassed()
     if (!server.waitForStarted(60000))
         qFatal("the server did not start");
 
-    if (!server.waitForFinished(60000)) {
+    // What the run is given to print the configuration and exit, in milliseconds. The run is
+    // -d behind the same arguments its sibling cases use, and exits on its own; the case takes
+    // about 0.04 s here. The runner suite line is 8.01 s on macos-latest Debug up to 79.18 s on
+    // ubuntu-26.04-arm Release (run 51404444314).
+    constexpr int configurationExitWithinMs = 60000;
+
+    if (!server.waitForFinished(configurationExitWithinMs)) {
         server.kill();
         server.waitForFinished();
         qFatal("the server did not print its configuration and exit");

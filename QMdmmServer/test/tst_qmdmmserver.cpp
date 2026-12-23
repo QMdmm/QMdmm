@@ -738,6 +738,24 @@ std::uint16_t freePort()
     return port;
 }
 
+// What one connect attempt to the control plane may take, in milliseconds, and what one read of
+// its answer may take. The attempt is a loopback handshake against a listener the run has
+// already been given time to open: a refused attempt comes back at once, and the retry loop
+// around it is bounded at 10 s. The read sits in a loop bounded at 10 s of its own.
+//
+// Readings: on the machine this was written on the cases that ask the plane take about 0.14 s
+// to 0.15 s (onlyStatusOverGet_getsTheSnapshot), 5.2 s for
+// controlConnectionThatSaysNothing_isClosed (most of that the run's own silence deadline being
+// watched), and 0.15 s for controlPlaneIsOnlyReachableOnLoopback. No per-case runner figure is
+// published; the runner suite line is 6.20 s on ubuntu-latest Release up to 13.12 s on
+// windows-latest Debug (run 51404444314), so a thousand milliseconds per attempt is many times
+// the local cost.
+constexpr int controlPlaneConnectWithinMs = 1000;
+
+// The wait for the answer bytes of one read once the connection is made; the loop around it
+// bounds the whole exchange at 10 s. The readings above apply.
+constexpr int controlPlaneAnswerWithinMs = 1000;
+
 // One HTTP/1.0 exchange with the control plane, tried again while the run has not reached its
 // listener yet. A run that is not there yet and a run that is there but says nothing are both
 // silent from here, so what the wait is made of is the answer: it is the reading that says the run
@@ -770,7 +788,7 @@ QByteArray askControlPlane(QProcess &process, std::uint16_t port, const QByteArr
 
         QTcpSocket socket;
         socket.connectToHost(QHostAddress::LocalHost, port);
-        const bool connected = socket.waitForConnected(1000) && socket.peerPort() == port;
+        const bool connected = socket.waitForConnected(controlPlaneConnectWithinMs) && socket.peerPort() == port;
         reached = reached || connected;
 
         if (connected) {
@@ -785,7 +803,7 @@ QByteArray askControlPlane(QProcess &process, std::uint16_t port, const QByteArr
             QElapsedTimer answerTimer;
             answerTimer.start();
             while (socket.state() == QAbstractSocket::ConnectedState && answerTimer.elapsed() < 10000) {
-                if (socket.waitForReadyRead(1000))
+                if (socket.waitForReadyRead(controlPlaneAnswerWithinMs))
                     answer += socket.readAll();
             }
             answer += socket.readAll();
@@ -801,6 +819,13 @@ QByteArray askControlPlane(QProcess &process, std::uint16_t port, const QByteArr
     *diagnosis = reached ? u"the control plane answered nothing on 127.0.0.1:%1"_s.arg(port) : u"the run never listened on 127.0.0.1:%1"_s.arg(port);
     return {};
 }
+
+// What stopRun() waits after asking a run to stop, in milliseconds. The request is a signal
+// whose handler makes the run close its listeners and exit a tick later; a run that outlasts the
+// wait is killed on the next line. This is a fallback for a run that has stopped stopping rather
+// than a reading of a machine, so the wait owes no runner reading; the cases that stop a run
+// take about 0.12 s here (stopSignal_closesTheListenersAndExitsZero).
+constexpr int stopGraceWithinMs = 15000;
 
 // Asks a run of the executable under test to stop, and does not come back while it is still
 // there.
@@ -824,7 +849,7 @@ void stopRun(QProcess &process)
     process.kill();
 #endif
 
-    if (!process.waitForFinished(15000)) {
+    if (!process.waitForFinished(stopGraceWithinMs)) {
         process.kill();
         process.waitForFinished();
     }
@@ -2107,7 +2132,12 @@ void tst_QMdmmServer::stopSignal_closesTheListenersAndExitsZero()
 
     process.terminate();
 
-    if (!process.waitForFinished(60000)) {
+    // What the run is given to leave after the stop signal, in milliseconds. The case takes
+    // about 0.12 s here; the runner suite line is 6.20 s on ubuntu-latest Release up to 13.12 s
+    // on windows-latest Debug (run 51404444314).
+    constexpr int stopSignalExitWithinMs = 60000;
+
+    if (!process.waitForFinished(stopSignalExitWithinMs)) {
         process.kill();
         process.waitForFinished();
         qFatal("the executable under test did not exit on the signal; a run that handles it exits with a code of its own");
@@ -2230,7 +2260,14 @@ void tst_QMdmmServer::controlConnectionThatSaysNothing_isClosed()
     // The connect is read against the port it landed on, not against its own success, for the
     // reason askControlPlane spells out: Qt reports a connection to a port with no listener as
     // one that was made, with no peer.
-    QVERIFY(silent.waitForConnected(5000));
+    //
+    // What the connect to the silent peer is given, in milliseconds. It is a loopback handshake
+    // against a plane known to be serving, so it lands at once; the case takes about 5.2 s here,
+    // most of it the run's own silence deadline being watched below. The runner suite line
+    // is 6.20 s on ubuntu-latest Release up to 13.12 s on windows-latest Debug (run 51404444314).
+    constexpr int silentPeerConnectWithinMs = 5000;
+
+    QVERIFY(silent.waitForConnected(silentPeerConnectWithinMs));
     QCOMPARE(silent.peerPort(), controlPort);
     QCOMPARE(silent.state(), QAbstractSocket::ConnectedState);
 
@@ -2296,7 +2333,14 @@ void tst_QMdmmServer::controlPlaneIsOnlyReachableOnLoopback()
     // Judged on the port the connection landed on, not on whether the connect call reported
     // success: Qt reports a connection to a port with no listener as one that was made, with no
     // peer behind it (see the note on askControlPlane).
-    const bool reached = other.waitForConnected(2000) && other.peerPort() == controlPort;
+    //
+    // What the connect to the machine's other address is given, in milliseconds. The address is
+    // expected to be refused, so the wait covers a refused attempt; the case takes about 0.15 s
+    // here. The runner suite line is 6.20 s on ubuntu-latest Release up to 13.12 s on
+    // windows-latest Debug (run 51404444314).
+    constexpr int elsewhereConnectWithinMs = 2000;
+
+    const bool reached = other.waitForConnected(elsewhereConnectWithinMs) && other.peerPort() == controlPort;
     QVERIFY2(!reached, qPrintable(u"the control plane answered on %1, which is not the loopback address"_s.arg(elsewhere.toString())));
 }
 

@@ -2199,7 +2199,12 @@ void tst_QMdmmBot::stopSignal_recordsTheStopAndExitsZero()
 
     process.terminate();
 
-    if (!process.waitForFinished(60000)) {
+    // What the run is given to leave after the stop signal, in milliseconds. Readings: the case
+    // takes about 0.12 s here; the runner suite line is 1.57 s on windows-latest Release up to
+    // 29.93 s on ubuntu-26.04-arm Release (run 51404444314).
+    constexpr int stopSignalExitWithinMs = 60000;
+
+    if (!process.waitForFinished(stopSignalExitWithinMs)) {
         process.kill();
         process.waitForFinished();
         qFatal("the executable under test did not exit on the signal; a run that handles it exits with a code of its own");

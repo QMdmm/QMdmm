@@ -34,13 +34,20 @@ struct RunResult
     QByteArray standardError;
 };
 
+// What a ctl run may take to finish, in milliseconds. Each run made here ends on its own: --help
+// and a rejected command line exit after reading the configuration, and a status run ends at
+// its own deadline or as soon as the plane answers or refuses. The wait covers that exit.
+// Readings: the runs take 0.015 s to 0.13 s here; the runner suite line is 5.30 s on
+// ubuntu-26.04-arm Release up to 10.84 s on windows-latest Debug (run 51404444314).
+constexpr int ctlRunExitWithinMs = 60000;
+
 RunResult runCtl(const QStringList &arguments)
 {
     QProcess process;
     process.start(QString::fromLatin1(QMDMMCTL_EXECUTABLE), arguments);
     if (!process.waitForStarted(60000))
         qFatal("the executable under test did not start");
-    if (!process.waitForFinished(60000))
+    if (!process.waitForFinished(ctlRunExitWithinMs))
         qFatal("the executable under test did not finish");
 
     RunResult result;
@@ -184,6 +191,12 @@ std::uint16_t freePort()
 // over ten times the local reading.
 constexpr int theRunKnocksWithinMs = 15000;
 
+// What the stand-in waits for the run's request bytes, in milliseconds. The knock is the request
+// the run sends as soon as it is up; the cases that use the stand-in take 0.015 s to 0.13 s
+// here, and the runner suite line is 5.30 s on ubuntu-26.04-arm Release up to 10.84 s on
+// windows-latest Debug (run 51404444314).
+constexpr int requestArrivesWithinMs = 5000;
+
 // A stand-in for the control plane: it answers one connection with the bytes a case hands it.
 //
 // The answers worth checking here are the ones a real server never produces -- a body that never
@@ -247,7 +260,7 @@ QByteArray answerWith(const QByteArray &body)
 // which is exactly the reading a case about the content of an answer must not be looking at.
 void answerAndClose(QTcpSocket *connection, const QByteArray &answer)
 {
-    if (connection->bytesAvailable() == 0 && !connection->waitForReadyRead(5000))
+    if (connection->bytesAvailable() == 0 && !connection->waitForReadyRead(requestArrivesWithinMs))
         qFatal("the run never asked the stand-in control plane anything");
     connection->readAll();
 
@@ -270,6 +283,12 @@ void startCtlAgainst(QProcess &process, std::uint16_t port)
         qFatal("the executable under test did not start");
 }
 
+// What a run that reports no snapshot is given to leave, in milliseconds. The run writes its
+// reason to stderr and exits 1; the wait covers that exit. Readings: the cases that call this
+// take 0.015 s to 0.033 s here, and the runner suite line is 5.30 s on ubuntu-26.04-arm Release
+// up to 10.84 s on windows-latest Debug (run 51404444314).
+constexpr int refusalExitWithinMs = 60000;
+
 // Everything the program owes a caller whose answer was not a snapshot: the exit status carries the
 // failure, nothing that could be read as a snapshot lands on stdout, and the reason on stderr is the
 // one this case is about -- each of them is a different bound or a different check, and a case that
@@ -277,7 +296,7 @@ void startCtlAgainst(QProcess &process, std::uint16_t port)
 void checkNoSnapshotWasReported(QProcess &process, const QByteArray &reason)
 {
     // A run that is already over needs no waiting: the status it left behind is the one to read.
-    if (process.state() != QProcess::NotRunning && !process.waitForFinished(60000))
+    if (process.state() != QProcess::NotRunning && !process.waitForFinished(refusalExitWithinMs))
         qFatal("the run did not finish");
 
     const QByteArray standardOutput = process.readAllStandardOutput();
@@ -288,6 +307,21 @@ void checkNoSnapshotWasReported(QProcess &process, const QByteArray &reason)
     QVERIFY2(standardOutput.isEmpty(), qPrintable(QString::fromLocal8Bit(standardOutput)));
     QVERIFY2(standardError.contains(reason), qPrintable(QString::fromLocal8Bit(standardError)));
 }
+
+// What one connect attempt to the control plane may take, in milliseconds, and what one read of
+// its answer may take. The attempt is a loopback handshake against a listener the run has
+// already been given time to reach: a refused attempt comes back at once, and the retry loop
+// around it is bounded at 15 s. The read sits in a loop bounded at 10 s of its own.
+//
+// Readings: the case that asks the plane takes about 0.12 s here
+// (status_printsWhatTheControlPlaneServesByteForByte); the runner suite line is 5.30 s on
+// ubuntu-26.04-arm Release up to 10.84 s on windows-latest Debug (run 51404444314), so a
+// thousand milliseconds per attempt is many times the local cost.
+constexpr int controlPlaneConnectWithinMs = 1000;
+
+// The wait for the answer bytes of one read once the connection is made; the loop around it
+// bounds the whole exchange at 10 s. The readings above apply.
+constexpr int controlPlaneAnswerWithinMs = 1000;
 
 // One HTTP/1.0 exchange with the control plane, tried again while the run has not reached its
 // listener yet. What the wait is made of is the answer, not the connection: Qt reports a connection
@@ -308,7 +342,7 @@ QByteArray askControlPlane(QProcess &process, std::uint16_t port, const QByteArr
 
         QTcpSocket socket;
         socket.connectToHost(QHostAddress::LocalHost, port);
-        const bool connected = socket.waitForConnected(1000) && socket.peerPort() == port;
+        const bool connected = socket.waitForConnected(controlPlaneConnectWithinMs) && socket.peerPort() == port;
         reached = reached || connected;
 
         if (connected) {
@@ -322,7 +356,7 @@ QByteArray askControlPlane(QProcess &process, std::uint16_t port, const QByteArr
             QElapsedTimer answerTimer;
             answerTimer.start();
             while (socket.state() == QAbstractSocket::ConnectedState && answerTimer.elapsed() < 10000) {
-                if (socket.waitForReadyRead(1000))
+                if (socket.waitForReadyRead(controlPlaneAnswerWithinMs))
                     answer += socket.readAll();
             }
             answer += socket.readAll();
@@ -339,6 +373,11 @@ QByteArray askControlPlane(QProcess &process, std::uint16_t port, const QByteArr
     return {};
 }
 
+// What stopRun() waits after asking a run to stop, in milliseconds. The comment above says why
+// the bound owes no readings of a machine: the child ends on its own, and this is a fallback for
+// one that has stopped stopping.
+constexpr int stopGraceWithinMs = 15000;
+
 // A run that is asked to stop ends on its own: on POSIX the request is a signal whose handler the
 // run's own poll turns into closing the listeners and exiting, a tick later; elsewhere there is no
 // such request a console run can read, so the run is killed outright. Either way the child ends on
@@ -353,7 +392,7 @@ void stopRun(QProcess &process)
     process.kill();
 #endif
 
-    if (!process.waitForFinished(15000)) {
+    if (!process.waitForFinished(stopGraceWithinMs)) {
         process.kill();
         process.waitForFinished();
     }
@@ -676,7 +715,12 @@ void tst_QMdmmCtl::answerThatNeverEnds_exitsOneWithinTheDeadline()
     // than a reading of how slow a machine may be. A child that has already gone needs no waiting,
     // and Qt answers a wait on one with a failure rather than a success -- read the other way round,
     // a run that ended before the byte arrived would be reported as one that outlived its deadline.
-    if (process.state() != QProcess::NotRunning && !process.waitForFinished(15000))
+    //
+    // Readings: the case takes about 5.0 s here; the runner suite line is 5.30 s on
+    // ubuntu-26.04-arm Release up to 10.84 s on windows-latest Debug (run 51404444314).
+    constexpr int deadlineExitWithinMs = 15000;
+
+    if (process.state() != QProcess::NotRunning && !process.waitForFinished(deadlineExitWithinMs))
         qFatal("the run outlived its own deadline");
 
     QCOMPARE(process.exitStatus(), QProcess::NormalExit);
@@ -727,8 +771,14 @@ void tst_QMdmmCtl::answerThatKeepsGrowing_isGivenUpOn()
 
     // The socket this side holds goes away before the child is collected: the run gave up, the
     // connection closed, and the exit status is read once it is there rather than assumed to be.
+    //
+    // What the run is given to leave after it gave up on the growing answer, in milliseconds.
+    // Readings: the case takes about 0.07 s here; the runner suite line is 5.30 s on
+    // ubuntu-26.04-arm Release up to 10.84 s on windows-latest Debug (run 51404444314).
+    constexpr int growingAnswerExitWithinMs = 60000;
+
     if (process.state() != QProcess::NotRunning)
-        QVERIFY(process.waitForFinished(60000));
+        QVERIFY(process.waitForFinished(growingAnswerExitWithinMs));
 
     QCOMPARE(process.exitStatus(), QProcess::NormalExit);
     QCOMPARE(process.exitCode(), 1);

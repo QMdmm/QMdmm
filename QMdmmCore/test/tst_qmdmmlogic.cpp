@@ -63,6 +63,11 @@ QHash<QString, QString> parseFingerprints(const QByteArray &output)
     return fingerprints;
 }
 
+// How long the process collects a killed child, in milliseconds. What this covers is one notice
+// that a child already killed has ended: the child is gone, and the wait is for the reaping to
+// be observed. Ten seconds is far past anything that notice could cost.
+constexpr int killedChildReapWithinMs = 10000;
+
 // Runs this binary once more, in a process of its own, with the fingerprints switched on.
 // `error` stays empty only when that child ran to completion with a zero exit status; the
 // map is what it printed, and an empty map means it printed nothing.
@@ -85,7 +90,7 @@ QHash<QString, QString> fingerprintsOfAnotherProcess(const QString &workingDirec
     }
     if (!child.waitForFinished(FINGERPRINT_CHILD_TIMEOUT_MS)) {
         child.kill();
-        child.waitForFinished(10000);
+        child.waitForFinished(killedChildReapWithinMs);
         *error = u"a fingerprint child did not finish within %1 seconds"_s.arg(FINGERPRINT_CHILD_TIMEOUT_MS / 1000);
         return {};
     }
