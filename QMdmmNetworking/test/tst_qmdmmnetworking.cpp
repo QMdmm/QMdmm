@@ -4274,6 +4274,21 @@ void tst_QMdmmNetworking::server_acceptsEveryWholeAgentState()
 // deadline, since the deadline is about a peer that never became a player, not about silence.
 void tst_QMdmmNetworking::server_signInDeadlineReapsAPeerThatNeverSignsIn()
 {
+    // The waits in this case each cover a step with the server in the same process; the whole case
+    // takes about 0.08 s here in full. A runner publishes one line for the whole suite and no
+    // per-case time -- in run 51148371907 that line reads 49.04 s (windows-latest Release) to
+    // 63.75 s (macos-latest MinSizeRel) -- so the bounds below are estimates, several times
+    // anything the local wait costs.
+
+    // The bystander's connect and its seat in the room.
+    constexpr int bystanderSitsDownWithinMs = 5000;
+    // The idle peer's loopback connect to the server.
+    constexpr int peerConnectsWithinMs = 5000;
+    // The version packet the server sends when it introduces the peer's socket.
+    constexpr int versionArrivesWithinMs = 5000;
+    // The server dropping the peer once the sign-in deadline was fired.
+    constexpr int peerDroppedWithinMs = 10000;
+
     constexpr int signInTimeout = 45;
 
     LogicConfiguration conf = LogicConfiguration::defaults();
@@ -4294,12 +4309,12 @@ void tst_QMdmmNetworking::server_signInDeadlineReapsAPeerThatNeverSignsIn()
     // A legitimate client: it signs in, so the deadline has to leave it and its seat alone.
     auto *bystander = new Client(ClientConfiguration(), &server);
     QVERIFY(bystander->connectToHost(host, Data::StateOnline));
-    QTRY_VERIFY_WITH_TIMEOUT(bystander->room() != nullptr && bystander->room()->player(bystander->objectName()) != nullptr, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(bystander->room() != nullptr && bystander->room()->player(bystander->objectName()) != nullptr, bystanderSitsDownWithinMs);
 
     // The idle peer: it connects and never says anything, not even a sign-in.
     auto *peer = new QTcpSocket(&server);
     peer->connectToHost(QHostAddress::LocalHost, 16390);
-    QVERIFY(peer->waitForConnected(5000));
+    QVERIFY(peer->waitForConnected(peerConnectsWithinMs));
 
     bool peerDropped = false;
     QObject::connect(peer, &QAbstractSocket::disconnected, peer, [&peerDropped]() { peerDropped = true; });
@@ -4308,7 +4323,7 @@ void tst_QMdmmNetworking::server_signInDeadlineReapsAPeerThatNeverSignsIn()
     // how this case knows the server's side of the peer's connection exists -- and with it, whatever
     // deadline that connection was (or was not) given. (The server accepts the connection from its
     // own event loop, so this also gives that loop its turn.)
-    QVERIFY2(QTest::qWaitFor([&peer]() { return peer->canReadLine(); }, 5000), "the server never introduced the peer's connection");
+    QVERIFY2(QTest::qWaitFor([&peer]() { return peer->canReadLine(); }, versionArrivesWithinMs), "the server never introduced the peer's connection");
 
     // The deadlines the server armed for its own sockets. A transport creates timers of its own (the
     // connect timeout, say), and those hang off the transport rather than off the wrapper, so the
@@ -4334,7 +4349,7 @@ void tst_QMdmmNetworking::server_signInDeadlineReapsAPeerThatNeverSignsIn()
         deadline->start();
     }
 
-    QVERIFY2(QTest::qWaitFor([&peerDropped]() { return peerDropped; }, 10000), "the server kept a peer that never signed in");
+    QVERIFY2(QTest::qWaitFor([&peerDropped]() { return peerDropped; }, peerDroppedWithinMs), "the server kept a peer that never signed in");
 
     // The server records why, on the connection object it was talking over.
     QList<Socket *> failed;
@@ -4370,6 +4385,23 @@ void tst_QMdmmNetworking::server_reapsASignedInPeerThatGoesSilent_data()
 
 void tst_QMdmmNetworking::server_reapsASignedInPeerThatGoesSilent()
 {
+    // The waits in this case each cover a step with the server in the same process; the whole case
+    // takes about 0.1 s here in full for either row. A runner publishes one line for the whole
+    // suite and no per-case time -- in run 51148371907 that line reads 49.04 s (windows-latest
+    // Release) to 63.75 s (macos-latest MinSizeRel) -- so the bounds below are estimates, several
+    // times anything the local wait costs.
+
+    // The bystander's connect and its seat in the room.
+    constexpr int bystanderSitsDownWithinMs = 5000;
+    // The silent peer's loopback connect to the server.
+    constexpr int peerConnectsWithinMs = 5000;
+    // The greeting and the room configuration reaching the silent peer after its sign-in.
+    constexpr int peerSeatedWithinMs = 5000;
+    // The server dropping the peer once its silence deadline was fired.
+    constexpr int peerDroppedWithinMs = 10000;
+    // The bystander being told the silent player was removed.
+    constexpr int silentRemovedWithinMs = 5000;
+
     QFETCH(int, requestTimeout);
 
     LogicConfiguration conf = LogicConfiguration::defaults();
@@ -4390,7 +4422,7 @@ void tst_QMdmmNetworking::server_reapsASignedInPeerThatGoesSilent()
 
     auto *bystander = new Client(ClientConfiguration(), &server);
     QVERIFY(bystander->connectToHost(host, Data::StateOnline));
-    QTRY_VERIFY_WITH_TIMEOUT(bystander->room() != nullptr && bystander->room()->player(bystander->objectName()) != nullptr, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(bystander->room() != nullptr && bystander->room()->player(bystander->objectName()) != nullptr, bystanderSitsDownWithinMs);
 
     bool silentRemoved = false;
     connect(bystander->agent(), &Agent::playerRemoveNotified, &server, [&silentRemoved](const QString &playerName) {
@@ -4401,7 +4433,7 @@ void tst_QMdmmNetworking::server_reapsASignedInPeerThatGoesSilent()
     // The peer: a bare socket, so nothing pings on its behalf. It signs in and then says nothing.
     auto *peer = new QTcpSocket(&server);
     peer->connectToHost(QHostAddress::LocalHost, 16391);
-    QVERIFY(peer->waitForConnected(5000));
+    QVERIFY(peer->waitForConnected(peerConnectsWithinMs));
 
     QByteArray fromServer;
     connect(peer, &QTcpSocket::readyRead, peer, [peer, &fromServer]() { fromServer.append(peer->readAll()); });
@@ -4415,7 +4447,7 @@ void tst_QMdmmNetworking::server_reapsASignedInPeerThatGoesSilent()
 
     // Seated: the version packet arrives on its own and the room's configuration follows the
     // sign-in, so two lines mean this peer is a player of that room.
-    QVERIFY2(QTest::qWaitFor([&fromServer]() { return fromServer.count('\n') >= 2; }, 5000), "the server never seated the peer");
+    QVERIFY2(QTest::qWaitFor([&fromServer]() { return fromServer.count('\n') >= 2; }, peerSeatedWithinMs), "the server never seated the peer");
 
     bool peerDropped = false;
     connect(peer, &QAbstractSocket::disconnected, peer, [&peerDropped]() { peerDropped = true; });
@@ -4464,8 +4496,8 @@ void tst_QMdmmNetworking::server_reapsASignedInPeerThatGoesSilent()
     silentDeadline->setInterval(0);
     silentDeadline->start();
 
-    QVERIFY2(QTest::qWaitFor([&peerDropped]() { return peerDropped; }, 10000), "the server kept a peer that had stopped speaking");
-    QTRY_VERIFY_WITH_TIMEOUT(silentRemoved, 5000);
+    QVERIFY2(QTest::qWaitFor([&peerDropped]() { return peerDropped; }, peerDroppedWithinMs), "the server kept a peer that had stopped speaking");
+    QTRY_VERIFY_WITH_TIMEOUT(silentRemoved, silentRemovedWithinMs);
 
     // The recorded reason names the silence. The request timer would have dropped it too, with an
     // empty reason, so this is what tells the two apart.
@@ -4486,6 +4518,21 @@ void tst_QMdmmNetworking::server_reapsASignedInPeerThatGoesSilent()
 // than handing to the connection.
 void tst_QMdmmNetworking::server_silenceDeadlineStartsOverWithEveryPacket()
 {
+    // The waits in this case each cover a step with the server in the same process; the whole case
+    // takes about 2.1 s here in full, most of that the fixed pause in the middle. A runner
+    // publishes one line for the whole suite and no per-case time -- in run 51148371907 that line
+    // reads 49.04 s (windows-latest Release) to 63.75 s (macos-latest MinSizeRel) -- so the bounds
+    // below are estimates, several times anything the local wait costs.
+
+    // The peer's loopback connect to the server.
+    constexpr int peerConnectsWithinMs = 5000;
+    // The greeting and the room configuration reaching the peer after its sign-in.
+    constexpr int peerSeatedWithinMs = 5000;
+    // The pong answering the ping that was sent after the pause.
+    constexpr int pongArrivesWithinMs = 5000;
+    // The silence deadline reading back past its pre-ping value once the ping restarted it.
+    constexpr int deadlineRestartsWithinMs = 5000;
+
     LogicConfiguration conf = LogicConfiguration::defaults();
 
     ServerConfiguration serverConf = ServerConfiguration::defaults();
@@ -4500,7 +4547,7 @@ void tst_QMdmmNetworking::server_silenceDeadlineStartsOverWithEveryPacket()
 
     auto *peer = new QTcpSocket(&server);
     peer->connectToHost(QHostAddress::LocalHost, 16392);
-    QVERIFY(peer->waitForConnected(5000));
+    QVERIFY(peer->waitForConnected(peerConnectsWithinMs));
 
     QByteArray fromServer;
     connect(peer, &QTcpSocket::readyRead, peer, [peer, &fromServer]() { fromServer.append(peer->readAll()); });
@@ -4512,7 +4559,7 @@ void tst_QMdmmNetworking::server_silenceDeadlineStartsOverWithEveryPacket()
     peer->write(Packet(Protocol::NotifySignIn, signIn).serialize().append('\n'));
     peer->flush();
 
-    QVERIFY2(QTest::qWaitFor([&fromServer]() { return fromServer.count('\n') >= 2; }, 5000), "the server never seated the peer");
+    QVERIFY2(QTest::qWaitFor([&fromServer]() { return fromServer.count('\n') >= 2; }, peerSeatedWithinMs), "the server never seated the peer");
 
     QTimer *deadline = nullptr;
     const QList<QObject *> connections = server.findChildren<QObject *>();
@@ -4548,8 +4595,8 @@ void tst_QMdmmNetworking::server_silenceDeadlineStartsOverWithEveryPacket()
         }
         return count;
     };
-    QTRY_VERIFY_WITH_TIMEOUT(pongs() >= 1, 5000);
-    QTRY_VERIFY_WITH_TIMEOUT(deadline->remainingTime() > leftBeforePing + 1000, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(pongs() >= 1, pongArrivesWithinMs);
+    QTRY_VERIFY_WITH_TIMEOUT(deadline->remainingTime() > leftBeforePing + 1000, deadlineRestartsWithinMs);
 }
 
 // A room holds playerNumPerRoom players, and a sign-in that finds the recruiting room full builds
@@ -4562,6 +4609,19 @@ void tst_QMdmmNetworking::server_silenceDeadlineStartsOverWithEveryPacket()
 // bound" and would pass whether or not the key is read at all.
 void tst_QMdmmNetworking::server_roomCapRefusesTheSignInThatWouldBuildOneMoreRoom()
 {
+    // The waits in this case each cover a client's loopback connect and its seat in the room; the
+    // whole case takes about 0.16 s here in full. A runner publishes one line for the whole suite
+    // and no per-case time -- in run 51148371907 that line reads 49.04 s (windows-latest Release)
+    // to 63.75 s (macos-latest MinSizeRel) -- so the bounds below are estimates, several times
+    // anything the local wait costs.
+
+    // p1's connect and its seat in the room.
+    constexpr int p1SignsInWithinMs = 5000;
+    // p2's connect and its seat in the room with p1, which fills it.
+    constexpr int p2JoinsTheRoomWithinMs = 5000;
+    // The server recording the refusal of p3's sign-in.
+    constexpr int refusalRecordedWithinMs = 5000;
+
     LogicConfiguration conf = LogicConfiguration::defaults();
 
     ServerConfiguration serverConf = ServerConfiguration::defaults();
@@ -4579,11 +4639,11 @@ void tst_QMdmmNetworking::server_roomCapRefusesTheSignInThatWouldBuildOneMoreRoo
 
     auto *p1 = new Client(ClientConfiguration(), &server);
     QVERIFY(p1->connectToHost(host, Data::StateOnline));
-    QTRY_VERIFY_WITH_TIMEOUT(p1->room() != nullptr && p1->room()->player(p1->objectName()) != nullptr, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(p1->room() != nullptr && p1->room()->player(p1->objectName()) != nullptr, p1SignsInWithinMs);
 
     auto *p2 = new Client(ClientConfiguration(), &server);
     QVERIFY(p2->connectToHost(host, Data::StateOnlineBot));
-    QTRY_VERIFY_WITH_TIMEOUT(p1->room() != nullptr && p1->room()->player(p2->objectName()) != nullptr, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(p1->room() != nullptr && p1->room()->player(p2->objectName()) != nullptr, p2JoinsTheRoomWithinMs);
 
     // The one room this configuration allows is full, so its game has started.
     const QJsonObject beforeRefusal = server.status();
@@ -4604,7 +4664,7 @@ void tst_QMdmmNetworking::server_roomCapRefusesTheSignInThatWouldBuildOneMoreRoo
     auto *p3 = new Client(ClientConfiguration(), &server);
     QVERIFY(p3->connectToHost(host, Data::StateOnlineBot));
 
-    QTRY_VERIFY_WITH_TIMEOUT(refused() != nullptr, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(refused() != nullptr, refusalRecordedWithinMs);
     QCOMPARE(refused()->error()->code, Socket::ProtocolError);
 
     // Nothing was built for it: the count the configuration allows is the count the server holds,
@@ -4631,6 +4691,19 @@ void tst_QMdmmNetworking::server_roomCapRefusesTheSignInThatWouldBuildOneMoreRoo
 // nothing at all -- the third player's room is built exactly as it was before the key existed.
 void tst_QMdmmNetworking::server_noRoomCapLetsTheThirdPlayerBuildASecondRoom()
 {
+    // The waits in this case each cover a client's loopback connect and its seat in a room; the
+    // whole case takes about 0.16 s here in full. A runner publishes one line for the whole suite
+    // and no per-case time -- in run 51148371907 that line reads 49.04 s (windows-latest Release)
+    // to 63.75 s (macos-latest MinSizeRel) -- so the bounds below are estimates, several times
+    // anything the local wait costs.
+
+    // p1's connect and its seat in room 1.
+    constexpr int p1SignsInWithinMs = 5000;
+    // p2's connect and its seat in room 1 with p1, which fills it.
+    constexpr int p2JoinsTheRoomWithinMs = 5000;
+    // p3's connect and its seat in room 2, built for it.
+    constexpr int p3SignsInWithinMs = 5000;
+
     LogicConfiguration conf = LogicConfiguration::defaults();
 
     ServerConfiguration serverConf = ServerConfiguration::defaults();
@@ -4647,15 +4720,15 @@ void tst_QMdmmNetworking::server_noRoomCapLetsTheThirdPlayerBuildASecondRoom()
 
     auto *p1 = new Client(ClientConfiguration(), &server);
     QVERIFY(p1->connectToHost(host, Data::StateOnline));
-    QTRY_VERIFY_WITH_TIMEOUT(p1->room() != nullptr && p1->room()->player(p1->objectName()) != nullptr, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(p1->room() != nullptr && p1->room()->player(p1->objectName()) != nullptr, p1SignsInWithinMs);
 
     auto *p2 = new Client(ClientConfiguration(), &server);
     QVERIFY(p2->connectToHost(host, Data::StateOnlineBot));
-    QTRY_VERIFY_WITH_TIMEOUT(p1->room() != nullptr && p1->room()->player(p2->objectName()) != nullptr, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(p1->room() != nullptr && p1->room()->player(p2->objectName()) != nullptr, p2JoinsTheRoomWithinMs);
 
     auto *p3 = new Client(ClientConfiguration(), &server);
     QVERIFY(p3->connectToHost(host, Data::StateOnlineBot));
-    QTRY_VERIFY_WITH_TIMEOUT(p3->room() != nullptr && p3->room()->player(p3->objectName()) != nullptr, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(p3->room() != nullptr && p3->room()->player(p3->objectName()) != nullptr, p3SignsInWithinMs);
 
     // Two rooms, three players, and only the first room has started its game.
     const QJsonObject ob = server.status();
@@ -5545,6 +5618,14 @@ void tst_QMdmmNetworking::server_reportsACountPastTheRecord()
 // has just answered is from the server half rather than from an agent, so it is not one of these.
 void tst_QMdmmNetworking::client_reportsEveryNotifyItWasHanded()
 {
+    // The wait in this case covers the client reconnecting after the stray action dropped the link
+    // and its sign-in arriving on the reopened connection; the whole case takes about 0.6 s here
+    // in full. A runner publishes one line for the whole suite and no per-case time -- in run
+    // 51148371907 that line reads 49.04 s (windows-latest Release) to 63.75 s (macos-latest
+    // MinSizeRel) -- so the bound below is an estimate, several times anything the local wait
+    // costs.
+    constexpr int reSignInArrivesWithinMs = 10000;
+
     QTcpServer rawServer;
     QVERIFY(rawServer.listen(QHostAddress::LocalHost, 0));
 
@@ -5609,7 +5690,7 @@ void tst_QMdmmNetworking::client_reportsEveryNotifyItWasHanded()
 
     // A sign-in per connection: the one that opened the game, and the one the connection was
     // reopened with.
-    QTRY_COMPARE_WITH_TIMEOUT(static_cast<int>(reportedCounts.size()), 2, 10000);
+    QTRY_COMPARE_WITH_TIMEOUT(static_cast<int>(reportedCounts.size()), 2, reSignInArrivesWithinMs);
     QCOMPARE(reportedCounts.at(0), 0);
 
     // Everything the client was handed over that connection, the turned-away action included: the
@@ -5633,6 +5714,13 @@ void tst_QMdmmNetworking::client_reportsEveryNotifyItWasHanded()
 // than the first on purpose: a count that went on would read neither of these two numbers.
 void tst_QMdmmNetworking::client_countsFromTheConfigurationItsGenerationStartsAt()
 {
+    // The wait in this case covers the reconnects the dropped links draw and the sign-ins they
+    // produce, until the tally has been read; the whole case takes about 1.0 s here in full. A
+    // runner publishes one line for the whole suite and no per-case time -- in run 51148371907
+    // that line reads 49.04 s (windows-latest Release) to 63.75 s (macos-latest MinSizeRel) -- so
+    // the bound below is an estimate, several times anything the local wait costs.
+    constexpr int everySignInArrivesWithinMs = 10000;
+
     QTcpServer rawServer;
     QVERIFY(rawServer.listen(QHostAddress::LocalHost, 0));
 
@@ -5696,7 +5784,7 @@ void tst_QMdmmNetworking::client_countsFromTheConfigurationItsGenerationStartsAt
     QVERIFY(client->connectToHost(u"qmdmm://127.0.0.1:%1"_s.arg(rawServer.serverPort()), Data::StateOnline));
 
     // A sign-in per connection, and the waits the retry loop puts between them.
-    QTRY_COMPARE_WITH_TIMEOUT(static_cast<int>(reportedCounts.size()), 3, 10000);
+    QTRY_COMPARE_WITH_TIMEOUT(static_cast<int>(reportedCounts.size()), 3, everySignInArrivesWithinMs);
     QCOMPARE(reportedCounts.at(0), 0);
 
     // The first generation: the configuration, the player added, and the action turned away -- what
