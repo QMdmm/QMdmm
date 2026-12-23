@@ -2349,6 +2349,23 @@ void tst_QMdmmNetworking::client_keepsTheNewerReadingWhenAnOlderPongArrivesLate(
 // answered twice with a known gap between the two.
 void tst_QMdmmNetworking::client_keepsTheReadingWhenTheSameAnswerArrivesAgain()
 {
+    // The waits in this case each cover a step of the loopback exchange with the raw server in
+    // the same process; the whole case takes about 2.3 s here in full (most of that the fixed
+    // pauses below). A runner publishes one line for the whole suite and no per-case time -- in
+    // run 50876917976 that line reads 49.40 s (windows-latest Release) to 56.08 s (macos-latest
+    // Release) -- so the bounds below are estimates, several times anything the local wait costs.
+
+    // A ping from the client reaching the raw server.
+    constexpr int pingArrivesWithinMs = 5000;
+    // The deadline restarted once the answer to that ping has been processed.
+    constexpr int answerTakenWithinMs = 5000;
+    // The deadline restarted once the repeated answer has been processed.
+    constexpr int repeatedAnswerTakenWithinMs = 5000;
+    // A later ping from the client reaching the raw server.
+    constexpr int newerPingArrivesWithinMs = 5000;
+    // The deadline restarted once the answer to the later ping has been processed.
+    constexpr int newerAnswerTakenWithinMs = 5000;
+
     constexpr int repeatGapMs = 1200;
     constexpr int newerAnswerHoldMs = 700;
 
@@ -2390,7 +2407,7 @@ void tst_QMdmmNetworking::client_keepsTheReadingWhenTheSameAnswerArrivesAgain()
     // stops it and watches for its restart to see when an answer has been taken.
     heartbeat->setInterval(200);
 
-    QTRY_VERIFY_WITH_TIMEOUT(newestPingStamp >= 0, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(newestPingStamp >= 0, pingArrivesWithinMs);
     const std::int64_t answeredStamp = newestPingStamp;
 
     // The first answer to that ping. The deadline is stopped first so that its restart says the
@@ -2398,7 +2415,7 @@ void tst_QMdmmNetworking::client_keepsTheReadingWhenTheSameAnswerArrivesAgain()
     deadline->stop();
     peer->write(QMdmmCore::Packet(QMdmmCore::Protocol::NotifyPongServer, QJsonValue(qint64(answeredStamp))).serialize().append('\n'));
     peer->flush();
-    QTRY_VERIFY_WITH_TIMEOUT(deadline->isActive(), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(deadline->isActive(), answerTakenWithinMs);
 
     const std::int64_t first = client->roundTripTime();
     QVERIFY2(first >= 0, qPrintable(u"the first answer left no reading, it reads %1 ms"_s.arg(first)));
@@ -2410,21 +2427,21 @@ void tst_QMdmmNetworking::client_keepsTheReadingWhenTheSameAnswerArrivesAgain()
     deadline->stop();
     peer->write(QMdmmCore::Packet(QMdmmCore::Protocol::NotifyPongServer, QJsonValue(qint64(answeredStamp))).serialize().append('\n'));
     peer->flush();
-    QTRY_VERIFY_WITH_TIMEOUT(deadline->isActive(), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(deadline->isActive(), repeatedAnswerTakenWithinMs);
 
     QVERIFY2(client->roundTripTime() == first, qPrintable(u"a repeated answer for the same ping moved the reading from %1 ms to %2 ms"_s.arg(first).arg(client->roundTripTime())));
 
     // And a newer ping's answer still replaces it: the strictness above is about the same answer
     // arriving again, not about turning away the answers that come after it. Held back long enough
     // that the reading it produces cannot be mistaken for the one already there.
-    QTRY_VERIFY_WITH_TIMEOUT(newestPingStamp > answeredStamp, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(newestPingStamp > answeredStamp, newerPingArrivesWithinMs);
     const std::int64_t newerStamp = newestPingStamp;
     QTest::qWait(newerAnswerHoldMs);
 
     deadline->stop();
     peer->write(QMdmmCore::Packet(QMdmmCore::Protocol::NotifyPongServer, QJsonValue(qint64(newerStamp))).serialize().append('\n'));
     peer->flush();
-    QTRY_VERIFY_WITH_TIMEOUT(deadline->isActive(), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(deadline->isActive(), newerAnswerTakenWithinMs);
 
     QVERIFY2(client->roundTripTime() >= newerAnswerHoldMs,
              qPrintable(u"the answer to a newer ping read %1 ms, under the %2 ms it was held back"_s.arg(client->roundTripTime()).arg(newerAnswerHoldMs)));
@@ -2438,6 +2455,13 @@ void tst_QMdmmNetworking::client_keepsTheReadingWhenTheSameAnswerArrivesAgain()
 // a raw TCP server that greets every incoming client with a mismatched protocolVersion.
 void tst_QMdmmNetworking::client_disconnectsOnProtocolVersionMismatch()
 {
+    // The wait in this case covers the client dropping its connection on the mismatched protocol
+    // version; the whole case takes about 0.8 s here in full (most of that the fixed pause after
+    // the drop). A runner publishes one line for the whole suite and no per-case time -- in run
+    // 50876917976 that line reads 49.40 s (windows-latest Release) to 56.08 s (macos-latest
+    // Release) -- so the bound is an estimate, several times anything the local wait costs.
+    constexpr int connectionDroppedWithinMs = 5000;
+
     QTcpServer rawServer;
     QVERIFY(rawServer.listen(QHostAddress::Any, 16371));
 
@@ -2456,7 +2480,7 @@ void tst_QMdmmNetworking::client_disconnectsOnProtocolVersionMismatch()
     QVERIFY(p1->connectToHost(host, Data::StateOnline));
 
     // The client drops the connection on the mismatch (never reaching a signed-in state).
-    QTRY_VERIFY_WITH_TIMEOUT(!p1->isConnected(), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(!p1->isConnected(), connectionDroppedWithinMs);
 
     // No auto-reconnect: past the first retry interval the client is still disconnected.
     QTest::qWait(700);
@@ -2469,6 +2493,13 @@ void tst_QMdmmNetworking::client_disconnectsOnProtocolVersionMismatch()
 // makes this test fail instead of passing quietly.
 void tst_QMdmmNetworking::client_reportsAVersionNumberMismatchAndSignsIn()
 {
+    // The wait in this case covers the client's sign-in packet arriving at the raw server; the
+    // whole case takes about 0.06 s here in full. A runner publishes one line for the whole suite
+    // and no per-case time -- in run 50876917976 that line reads 49.40 s (windows-latest Release)
+    // to 56.08 s (macos-latest Release) -- so the bound is an estimate, several times anything
+    // the local wait costs.
+    constexpr int signInArrivesWithinMs = 5000;
+
     QTcpServer rawServer;
     QVERIFY(rawServer.listen(QHostAddress::Any, 16383));
 
@@ -2494,7 +2525,7 @@ void tst_QMdmmNetworking::client_reportsAVersionNumberMismatchAndSignsIn()
     QVERIFY(p1->connectToHost(u"qmdmm://localhost:16383"_s, Data::StateOnline));
 
     // The handshake proceeds over the same connection: the client signs in rather than dropping it.
-    QTRY_VERIFY_WITH_TIMEOUT(received.contains('\n'), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(received.contains('\n'), signInArrivesWithinMs);
     const Packet signIn = Packet::fromJson(received.left(received.indexOf('\n')));
     QVERIFY(!signIn.hasError());
     QCOMPARE(int(signIn.type()), int(Protocol::TypeNotify));
@@ -2552,6 +2583,19 @@ void tst_QMdmmNetworking::server_listenErrorAndClose()
 // proof the fallback advanced the game instead of stalling.
 void tst_QMdmmNetworking::client_infeasibleUpgradeReplyDoesNotStall()
 {
+    // The waits in this case each cover a step with a server in the same process; the whole case
+    // takes about 0.2 s here in full. A runner publishes one line for the whole suite and no
+    // per-case time -- in run 50876917976 that line reads 49.40 s (windows-latest Release) to
+    // 56.08 s (macos-latest Release) -- so the bounds below are estimates, several times anything
+    // the local wait costs.
+
+    // p1's loopback connect and its seat in the room.
+    constexpr int p1SignsInWithinMs = 5000;
+    // p2's loopback connect and its seat in the room with p1.
+    constexpr int p2JoinsTheRoomWithinMs = 5000;
+    // The upgrade result reaching p1 after the fallback spent its point.
+    constexpr int upgradeResultArrivesWithinMs = 15000;
+
     LogicConfiguration conf = LogicConfiguration::defaults();
     conf.setInitialMaxHp(1); // a single 1-damage slash kills the 1-HP victim
     conf.setMaximumMaxHp(1); // maxHp is already maxed out: no UpgradeMaxHp is feasible
@@ -2612,12 +2656,12 @@ void tst_QMdmmNetworking::client_infeasibleUpgradeReplyDoesNotStall()
     connect(p1->agent(), &Agent::upgradeNotified, &server, [&upgradeResults](const QHash<QString, QList<Data::UpgradeItem>> &) { ++upgradeResults; });
 
     QVERIFY(p1->connectToHost(host, Data::StateOnline));
-    QTRY_VERIFY_WITH_TIMEOUT(p1->room() != nullptr && p1->room()->player(p1->objectName()) != nullptr, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(p1->room() != nullptr && p1->room()->player(p1->objectName()) != nullptr, p1SignsInWithinMs);
     QVERIFY(p2->connectToHost(host, Data::StateOnline));
-    QTRY_VERIFY_WITH_TIMEOUT(p2->room() != nullptr && p2->room()->player(p1->objectName()) != nullptr, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(p2->room() != nullptr && p2->room()->player(p1->objectName()) != nullptr, p2JoinsTheRoomWithinMs);
     QVERIFY(p1->room()->player(p2->objectName()) != nullptr);
 
-    QTRY_VERIFY_WITH_TIMEOUT(upgradeResults >= 1, 15000);
+    QTRY_VERIFY_WITH_TIMEOUT(upgradeResults >= 1, upgradeResultArrivesWithinMs);
 }
 
 // A player whose socket drops during the upgrade phase must still let the game advance: the
@@ -2633,6 +2677,19 @@ void tst_QMdmmNetworking::client_infeasibleUpgradeReplyDoesNotStall()
 // UpgradeMaxHp default would have been infeasible (the exact deadlock this guards against).
 void tst_QMdmmNetworking::client_disconnectDuringUpgradeStillAdvances()
 {
+    // The waits in this case each cover a step with a server in the same process; the whole case
+    // takes about 0.2 s here in full. A runner publishes one line for the whole suite and no
+    // per-case time -- in run 50876917976 that line reads 49.40 s (windows-latest Release) to
+    // 56.08 s (macos-latest Release) -- so the bounds below are estimates, several times anything
+    // the local wait costs.
+
+    // p1's loopback connect and its seat in the room.
+    constexpr int p1SignsInWithinMs = 5000;
+    // p2's loopback connect and its seat in the room with p1.
+    constexpr int p2JoinsTheRoomWithinMs = 5000;
+    // The game over notice reaching p2 after the fallback spent the dropped player's point.
+    constexpr int gameOverArrivesWithinMs = 15000;
+
     LogicConfiguration conf = LogicConfiguration::defaults();
     conf.setInitialMaxHp(1); // a single 1-damage slash kills the 1-HP victim
     conf.setMaximumMaxHp(1); // maxHp is already maxed out: the old default reply would be infeasible
@@ -2693,12 +2750,12 @@ void tst_QMdmmNetworking::client_disconnectDuringUpgradeStillAdvances()
     connect(p2->agent(), &Agent::gameOverNotified, &server, [&p2GameOver](const QStringList &) { p2GameOver = true; });
 
     QVERIFY(p1->connectToHost(host, Data::StateOnline));
-    QTRY_VERIFY_WITH_TIMEOUT(p1->room() != nullptr && p1->room()->player(p1->objectName()) != nullptr, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(p1->room() != nullptr && p1->room()->player(p1->objectName()) != nullptr, p1SignsInWithinMs);
     QVERIFY(p2->connectToHost(host, Data::StateOnline));
-    QTRY_VERIFY_WITH_TIMEOUT(p2->room() != nullptr && p2->room()->player(p1->objectName()) != nullptr, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(p2->room() != nullptr && p2->room()->player(p1->objectName()) != nullptr, p2JoinsTheRoomWithinMs);
     QVERIFY(p1->room()->player(p2->objectName()) != nullptr);
 
-    QTRY_VERIFY_WITH_TIMEOUT(p2GameOver, 15000);
+    QTRY_VERIFY_WITH_TIMEOUT(p2GameOver, gameOverArrivesWithinMs);
 }
 
 // The transport is chosen by a prefix whitelist on the connect address: qmdmm:// is TCP,
@@ -2783,6 +2840,19 @@ void tst_QMdmmNetworking::socket_accessorsReportTheTransportAndAnyError()
 // not full so no game traffic rides along with the speak.
 void tst_QMdmmNetworking::client_speakReachesTheOtherPlayer()
 {
+    // The waits in this case each cover a step with a server in the same process; the whole case
+    // takes about 0.2 s here in full. A runner publishes one line for the whole suite and no
+    // per-case time -- in run 50876917976 that line reads 49.40 s (windows-latest Release) to
+    // 56.08 s (macos-latest Release) -- so the bounds below are estimates, several times anything
+    // the local wait costs.
+
+    // p1's loopback connect and its seat in the room.
+    constexpr int p1SignsInWithinMs = 5000;
+    // p2's loopback connect and its seat in the room with p1.
+    constexpr int p2JoinsTheRoomWithinMs = 5000;
+    // The spoken text reaching p2.
+    constexpr int spokenTextArrivesWithinMs = 5000;
+
     LogicConfiguration conf = LogicConfiguration::defaults();
 
     ServerConfiguration serverConf = ServerConfiguration::defaults();
@@ -2799,11 +2869,11 @@ void tst_QMdmmNetworking::client_speakReachesTheOtherPlayer()
 
     auto *p1 = new Client(ClientConfiguration(), &server);
     QVERIFY(p1->connectToHost(host, Data::StateOnline));
-    QTRY_VERIFY_WITH_TIMEOUT(p1->room() != nullptr && p1->room()->player(p1->objectName()) != nullptr, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(p1->room() != nullptr && p1->room()->player(p1->objectName()) != nullptr, p1SignsInWithinMs);
 
     auto *p2 = new Client(ClientConfiguration(), &server);
     QVERIFY(p2->connectToHost(host, Data::StateOnline));
-    QTRY_VERIFY_WITH_TIMEOUT(p2->room() != nullptr && p2->room()->player(p1->objectName()) != nullptr, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(p2->room() != nullptr && p2->room()->player(p1->objectName()) != nullptr, p2JoinsTheRoomWithinMs);
 
     // p2 learns about the speaker before it can hear anything from them (the receiver drops a
     // speak whose speaker it does not know), so the wait above is part of the case, not preamble.
@@ -2816,7 +2886,7 @@ void tst_QMdmmNetworking::client_speakReachesTheOtherPlayer()
 
     p1->agent()->speak(u"hello there"_s);
 
-    QTRY_COMPARE_WITH_TIMEOUT(heardFrom, p1->objectName(), 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(heardFrom, p1->objectName(), spokenTextArrivesWithinMs);
     QCOMPARE(heardWhat, u"hello there"_s);
 }
 
@@ -2891,6 +2961,17 @@ void tst_QMdmmNetworking::client_dropsOnAnUnparseablePacket_data()
 
 void tst_QMdmmNetworking::client_dropsOnAnUnparseablePacket()
 {
+    // The waits in this case each cover the client's reaction to the wrong-shaped payload; a row
+    // takes about 0.03 s here and the rows together about 0.45 s. A runner publishes one line for
+    // the whole suite and no per-case time -- in run 50876917976 that line reads 49.40 s
+    // (windows-latest Release) to 56.08 s (macos-latest Release) -- so the bounds below are
+    // estimates, several times anything the local wait costs.
+
+    // The connection lost notice arriving for a row that reports one.
+    constexpr int connectionLostWithinMs = 5000;
+    // The client ending its connection for the row that does not announce the loss.
+    constexpr int disconnectWithinMs = 5000;
+
     QFETCH(int, type);
     QFETCH(int, id);
     QFETCH(bool, reported);
@@ -2925,9 +3006,11 @@ void tst_QMdmmNetworking::client_dropsOnAnUnparseablePacket()
     QVERIFY(client->connectToHost(host, Data::StateOnline));
 
     if (reported) {
-        QVERIFY2(QTest::qWaitFor([&connectionLost]() { return connectionLost; }, 5000), qPrintable(u"the client kept the connection after a %1 it cannot parse"_s.arg(what)));
+        QVERIFY2(QTest::qWaitFor([&connectionLost]() { return connectionLost; }, connectionLostWithinMs),
+                 qPrintable(u"the client kept the connection after a %1 it cannot parse"_s.arg(what)));
     } else {
-        QVERIFY2(QTest::qWaitFor([client]() { return !client->isConnected(); }, 5000), qPrintable(u"the client kept the connection after a %1 it cannot parse"_s.arg(what)));
+        QVERIFY2(QTest::qWaitFor([client]() { return !client->isConnected(); }, disconnectWithinMs),
+                 qPrintable(u"the client kept the connection after a %1 it cannot parse"_s.arg(what)));
         // The odd one out tears its connection down before it even looks at the payload, and it
         // detaches the socket's signals on the way, so its drop is never announced as a connection
         // loss. Had the packet been turned away by the client's unknown-kind fallback instead, the
@@ -2964,6 +3047,17 @@ void tst_QMdmmNetworking::client_dropsOnAConfigurationThatIsNotAPair_data()
 
 void tst_QMdmmNetworking::client_dropsOnAConfigurationThatIsNotAPair()
 {
+    // The waits in this case each cover the client's handling of the configuration shape; a row
+    // takes about 0.03 s here and the rows together about 0.09 s. A runner publishes one line for
+    // the whole suite and no per-case time -- in run 50876917976 that line reads 49.40 s
+    // (windows-latest Release) to 56.08 s (macos-latest Release) -- so the bounds below are
+    // estimates, several times anything the local wait costs.
+
+    // The connection lost notice arriving for a payload that is not a pair.
+    constexpr int connectionLostWithinMs = 5000;
+    // The pair landing in the mirror room.
+    constexpr int pairLandsWithinMs = 5000;
+
     QFETCH(bool, asAPair);
     QFETCH(bool, flat);
 
@@ -3009,7 +3103,8 @@ void tst_QMdmmNetworking::client_dropsOnAConfigurationThatIsNotAPair()
     QVERIFY(client->connectToHost(host, Data::StateOnline));
 
     if (!asAPair) {
-        QVERIFY2(QTest::qWaitFor([&connectionLost]() { return connectionLost; }, 5000), "the client kept the connection after a configuration that is not a pair");
+        QVERIFY2(QTest::qWaitFor([&connectionLost]() { return connectionLost; }, connectionLostWithinMs),
+                 "the client kept the connection after a configuration that is not a pair");
         // Neither half is committed: the room still answers what it answered before, so a payload the
         // guard turns away cannot leave the mirror playing by half of it.
         QVERIFY(client->room()->logicConfiguration().initialMaxHp() != conf.initialMaxHp());
@@ -3018,7 +3113,7 @@ void tst_QMdmmNetworking::client_dropsOnAConfigurationThatIsNotAPair()
     }
 
     // The pair lands whole: both halves are in the mirror, and the connection is still up.
-    QVERIFY2(QTest::qWaitFor([client, &conf]() { return client->room()->logicConfiguration().initialMaxHp() == conf.initialMaxHp(); }, 5000),
+    QVERIFY2(QTest::qWaitFor([client, &conf]() { return client->room()->logicConfiguration().initialMaxHp() == conf.initialMaxHp(); }, pairLandsWithinMs),
              "the rules never reached the mirror room");
     QCOMPARE(client->room()->sessionConfiguration().playerNumPerRoom(), session.playerNumPerRoom());
     QVERIFY(!connectionLost);
@@ -3043,6 +3138,19 @@ void tst_QMdmmNetworking::client_dropsOnAConfigurationThatIsNotAPair()
 // timer is never armed, so no amount of silence ends the wait.
 void tst_QMdmmNetworking::server_requestTimeoutDisconnectsASilentClient()
 {
+    // The waits in this case each cover a step with the server in the same process; the whole
+    // case takes about 0.1 s here in full. A runner publishes one line for the whole suite and no
+    // per-case time -- in run 50876917976 that line reads 49.40 s (windows-latest Release) to
+    // 56.08 s (macos-latest Release) -- so the bounds below are estimates, several times anything
+    // the local wait costs.
+
+    // The request reaching p1, which tells the case the request timer is armed.
+    constexpr int requestArrivesWithinMs = 5000;
+    // p1 learning that its connection was closed after the timer fired.
+    constexpr int p1ConnectionLostWithinMs = 5000;
+    // p2 learning that its connection was closed after the timer fired.
+    constexpr int p2ConnectionLostWithinMs = 5000;
+
     LogicConfiguration conf = LogicConfiguration::defaults();
 
     ServerConfiguration serverConf = ServerConfiguration::defaults();
@@ -3074,7 +3182,7 @@ void tst_QMdmmNetworking::server_requestTimeoutDisconnectsASilentClient()
     QVERIFY(p2->connectToHost(host, Data::StateOnline));
 
     // p2 fills the room, the game starts, and the first RPS request goes out to both.
-    QTRY_VERIFY_WITH_TIMEOUT(requestsSeen >= 1, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(requestsSeen >= 1, requestArrivesWithinMs);
 
     // Fire every live connection's request timer. The class name is spelled out because the type
     // itself is private to the library; findChildren still hands over the live objects, and each of
@@ -3094,8 +3202,8 @@ void tst_QMdmmNetworking::server_requestTimeoutDisconnectsASilentClient()
     }
     QCOMPARE(fired, 2);
 
-    QTRY_VERIFY_WITH_TIMEOUT(p1Lost >= 1, 5000);
-    QTRY_VERIFY_WITH_TIMEOUT(p2Lost >= 1, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(p1Lost >= 1, p1ConnectionLostWithinMs);
+    QTRY_VERIFY_WITH_TIMEOUT(p2Lost >= 1, p2ConnectionLostWithinMs);
 }
 
 // A requestTimeout of 0 means the request timer is never armed: the server waits on a reply for as
