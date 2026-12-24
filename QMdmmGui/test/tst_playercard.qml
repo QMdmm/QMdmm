@@ -11,7 +11,9 @@ import QtTest 1.2
 // Like tst_scene.qml, the card is loaded from the source tree (the QMdmm.Gui module resource
 // lives in the QMdmm6 executable, which this test does not link) and reads the client through
 // the `game` context property that tst_qmdmmgui.cpp installs the same way MainWindow does. The
-// player is a plain object: the card only ever reads properties off it.
+// player is a plain object in the state-line and switch cases, which only read properties off
+// it; the cover case and the binding on `alive` take a seat out of the room mirror so that
+// changes are announced.
 //
 // The switch cases need the card on screen -- a hidden toggle is not a control -- so those run
 // in a window of their own with the window shown, the way tst_statusbar.qml does it.
@@ -27,6 +29,7 @@ TestCase {
         // The switch case drives the engine's own client (the `game` context property), shared
         // with the other cases: drop the connection and leave it idle behind us.
         cardUnderTest = null;
+        aliveProbe.seat = null;
         game.disconnectAll();
     }
 
@@ -103,8 +106,9 @@ TestCase {
     }
 
     // The card reads the player it is handed and writes nothing back, so the cases about the state
-    // line and the switch pass a plain object. The one about the cover needs a player that
-    // announces its own changes, so it takes a real one out of the room mirror.
+    // line and the switch pass a plain object. The cases about calculated properties -- the cover
+    // and the binding on `alive` -- need a player that announces its own changes, so they take a
+    // real one out of the room mirror.
     function plainPlayer() {
         return {
             "dead": false,
@@ -115,6 +119,26 @@ TestCase {
             "place": 0,
             "upgradePoint": 0
         };
+    }
+
+    function test_aBindingOnAliveFollowsTheHealth() {
+        // `alive` is calculated from `hp` just as `dead` is, and a binding on it moves only if the
+        // property reports the health. The probe below binds it to a seat taken out of the room
+        // mirror, the way the cover case does; a plain object announces nothing. The reading
+        // follows the health on the next turn of the event loop and the bound is far above that
+        // turn, so a property that stopped reporting reads as a binding that never moved.
+        game.connectOnline("QMdmmUnstartedServer", "Tester");
+        verify(bridgeDriver.fillRoom(game, 2), "the bridge has a room to fill");
+
+        const player = game.players[0];
+        verify(player.hp > 0, "a seat starts with health");
+        aliveProbe.seat = player;
+        verify(aliveProbe.alive, "a seat with health reads alive");
+
+        player.hp = 0;
+        tryVerify(function () {
+            return !aliveProbe.alive;
+        }, 15000, "the binding recomputes once the health reaches zero");
     }
 
     function test_eachStateBitIsSpelledOut() {
@@ -232,5 +256,12 @@ TestCase {
         Item {
             anchors.fill: parent
         }
+    }
+
+    QtObject {
+        id: aliveProbe
+
+        readonly property bool alive: seat !== null && seat.alive
+        property var seat
     }
 }

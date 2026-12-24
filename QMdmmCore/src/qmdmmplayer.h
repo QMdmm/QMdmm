@@ -39,7 +39,7 @@ class QMDMMCORE_EXPORT Player final : public QObject
 
     // Not-stored properties (i.e. calculated one)
     Q_PROPERTY(bool dead READ dead NOTIFY hpChanged STORED false DESIGNABLE false FINAL)
-    Q_PROPERTY(bool alive READ alive STORED false DESIGNABLE false FINAL)
+    Q_PROPERTY(bool alive READ alive NOTIFY hpChanged STORED false DESIGNABLE false FINAL)
 
 public:
     Q_DISABLE_COPY_MOVE(Player)

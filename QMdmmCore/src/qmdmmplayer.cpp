@@ -93,6 +93,11 @@ namespace v0 {
  * @brief if the player is alive
  *
  * @note This property is not stored and is calculated from @c hp property.
+ *
+ * It reports @c hpChanged instead of a signal of its own, @c hp being what it is calculated from:
+ * a binding on @c alive is a binding on @c hp. Which @c hp counts as alive comes from
+ * @c LogicConfiguration::zeroHpAsDead, and a configuration that arrives after the binding
+ * was made does not announce itself through that signal.
  */
 
 /**
@@ -879,7 +884,7 @@ void Player::resetUpgrades()
  * @fn Player::die(QPrivateSignal)
  * @brief emitted when the player dies
  *
- * Acts as the notify signal for property @c alive and @c dead
+ * This is not the notify signal of a property: @c alive and @c dead report @c hpChanged.
  */
 
 #ifndef DOXYGEN
