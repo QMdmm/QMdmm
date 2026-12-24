@@ -10,7 +10,7 @@ on:
 
 jobs:
   lint:
-    name: Source checks (ASCII and fixed-width integers)
+    name: Source checks
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -53,6 +53,19 @@ jobs:
 
       - name: Check Qt spellings of a width stay where Qt hands them back
         run: bash QMdmm/.github/scripts/check-fixed-width.sh qt
+
+      #
+      # The step below is the gate half of AGENTS.md's "Timing constants in
+      # tests" section: a wait for an event is bounded by a named constant
+      # whose comment carries both readings, not by a bare number. It reads
+      # the test translation units and their headers as text, so it runs here
+      # for the same reason the fixed-width steps do -- no build is needed.
+      # .github/wait-bound-allowlist.txt names any place allowed to keep a
+      # bare literal and how many lines each file may carry; the step reports
+      # a file with more or fewer, and an empty list is valid.
+      #
+      - name: Check waits in tests are bounded by a named constant
+        run: python3 QMdmm/.github/scripts/check-wait-bounds.py
 
   build:
     name: Build & test (${{ matrix.os }}, ${{ matrix.build_type }})

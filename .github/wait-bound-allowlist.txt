@@ -1,0 +1,19 @@
+# Places where a test waits with a bare numeric bound rather than with a named
+# constant, which AGENTS.md's "Timing constants in tests" section asks for.
+#
+# One entry per line: path, a TAB, how many lines in that file may carry such a
+# bound, a TAB, and why the number is allowed to stand there. The count is a
+# reading this file's gate holds -- .github/scripts/check-wait-bounds.py -- so
+# it is held in both directions: a file with one more turns the gate red, and
+# so does a file with one fewer, because an allowance that no longer matches
+# anything is a permit nobody rereads. Change an entry in the same commit that
+# changes the code it covers.
+#
+# A place belongs here only when the literal is not a bound on an event that
+# the slowest machine will run -- for example a wait deliberately given zero to
+# show that an already-satisfied condition comes back at once. A bound that an
+# event has to finish within is named in the test instead, with both readings
+# in its comment.
+#
+# An empty list is valid, and this one is empty: no place has been allowed a
+# bare bound so far.
