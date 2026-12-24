@@ -293,6 +293,7 @@ private slots:
     void theWindow_showsTheSeatItsRecordWasWrittenFrom();
     void theWindow_drivesThePaceOfARecord();
     void theWindow_playsARecordAtThePaceItWasWritten();
+    void theWindow_saysWhetherARecordEndedWithTheGame();
 
 private:
     // The home this process resolves, which is where a window that is closed leaves its size.
@@ -770,6 +771,78 @@ void tst_QMdmmGuiApp::theWindow_playsARecordAtThePaceItWasWritten()
 
     QTRY_COMPARE_WITH_TIMEOUT(bareClient->gameState(), u"gameover"_s, RecordPlaysWithinMs);
     QCOMPARE(bareClient->players().size(), qsizetype(2));
+}
+
+// A record is written while a game is played, and whether it holds the game to its end is where its
+// lines stop: the verdict is the last line of a record whose writer saw the game out, while one cut
+// short ends on any other packet. QMdmmNetworking::Client::replayEndsWithTheGameOver reads that, and
+// the status line a window opens a record on says which of the two it is showing (see
+// QMdmmGameClient::openRecord).
+//
+// What is held here is the status line against that reading rather than the words of either: the
+// records are told apart by what the client each window opened them with reads, and the lines have
+// to follow it -- two records read the same way open on the same line, and the one read the other
+// way opens on a different one.
+void tst_QMdmmGuiApp::theWindow_saysWhetherARecordEndedWithTheGame()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+
+    const QByteArray endedBytes = recordOfAGame(u"Seat A"_s, u"Seat B"_s);
+
+    // The same game minus its verdict: every packet before it is still a whole line and still
+    // replays, so the window opens it as far as it goes.
+    const QByteArray stoppedSource = recordOfAGame(u"Seat C"_s, u"Seat D"_s);
+    const QByteArray stoppedBytes = stoppedSource.left(stoppedSource.lastIndexOf('\n', stoppedSource.size() - 2) + 1);
+    QVERIFY(stoppedBytes.size() < stoppedSource.size());
+    QVERIFY(stoppedBytes.endsWith('\n'));
+
+    // Another record that ended, carrying more packets: a window says what the record is, not how
+    // many packets went by.
+    const QByteArray chatteredBytes = recordOfAGame(u"Seat E"_s, u"Seat F"_s, 2);
+
+    const QString endedPath = recordPathFor(directory.path(), u"Seat A"_s);
+    const QString stoppedPath = recordPathFor(directory.path(), u"Seat C"_s);
+    const QString chatteredPath = recordPathFor(directory.path(), u"Seat E"_s);
+    QVERIFY2(writeFile(endedPath, endedBytes), qPrintable(endedPath));
+    QVERIFY2(writeFile(stoppedPath, stoppedBytes), qPrintable(stoppedPath));
+    QVERIFY2(writeFile(chatteredPath, chatteredBytes), qPrintable(chatteredPath));
+
+    MainWindow endedWindow(u""_s, u""_s);
+    MainWindow stoppedWindow(u""_s, u""_s);
+    MainWindow chatteredWindow(u""_s, u""_s);
+
+    auto *endedBridge = endedWindow.findChild<QMdmmGameClient *>();
+    auto *stoppedBridge = stoppedWindow.findChild<QMdmmGameClient *>();
+    auto *chatteredBridge = chatteredWindow.findChild<QMdmmGameClient *>();
+    QVERIFY(endedBridge != nullptr);
+    QVERIFY(stoppedBridge != nullptr);
+    QVERIFY(chatteredBridge != nullptr);
+
+    QVERIFY(endedBridge->openRecord(endedPath));
+    QVERIFY(stoppedBridge->openRecord(stoppedPath));
+    QVERIFY(chatteredBridge->openRecord(chatteredPath));
+
+    // The client each window opened its record with: what it reads off the record is what the status
+    // line is held against.
+    auto *endedClient = endedBridge->findChild<QMdmmNetworking::Client *>();
+    auto *stoppedClient = stoppedBridge->findChild<QMdmmNetworking::Client *>();
+    auto *chatteredClient = chatteredBridge->findChild<QMdmmNetworking::Client *>();
+    QVERIFY(endedClient != nullptr);
+    QVERIFY(stoppedClient != nullptr);
+    QVERIFY(chatteredClient != nullptr);
+
+    QVERIFY2(endedClient->replayEndsWithTheGameOver(), "a record whose last line is the game over was read as one that stopped before it");
+    QVERIFY2(chatteredClient->replayEndsWithTheGameOver(), "a record whose last line is the game over was read as one that stopped before it");
+    QVERIFY2(!stoppedClient->replayEndsWithTheGameOver(), "a record without its game over was read as a whole game");
+
+    const QString endedMessage = endedBridge->statusMessage();
+    const QString stoppedMessage = stoppedBridge->statusMessage();
+    const QString chatteredMessage = chatteredBridge->statusMessage();
+    QVERIFY(!endedMessage.isEmpty());
+    QVERIFY(!stoppedMessage.isEmpty());
+    QCOMPARE(chatteredMessage, endedMessage);
+    QVERIFY2(endedMessage != stoppedMessage, "a record that ended and one that stopped before it opened on the same status line");
 }
 
 QTEST_MAIN(tst_QMdmmGuiApp)
