@@ -26,6 +26,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 
 #ifdef Q_OS_UNIX
 #include <arpa/inet.h>
@@ -518,31 +519,12 @@ qsizetype rowsThatOpenWithAFlag(const QString &usage)
     return ret;
 }
 
-// The names the level table in QMdmmCore's debug source holds, in file order: the names
-// --log-level takes, and the copy the parser itself goes by.
-//
-// The table is read out of the source text like the option list above it: QMdmmCore is linked into
-// this target, but the table is a function-local static with no public face, and what the case
-// below is about is what the tree writes down rather than what the linked code does with it.
-QStringList levelNamesInTheTable(const QString &source)
-{
-    static const QRegularExpression table(uR"table(levelHash \{(.*?)\};)table"_s, QRegularExpression::DotMatchesEverythingOption);
-    static const QRegularExpression name(uR"name(u"([A-Za-z]+)"_s)name"_s);
-
-    const QString body = table.match(source).captured(1);
-
-    QStringList ret;
-    QRegularExpressionMatchIterator spelled = name.globalMatch(body);
-    while (spelled.hasNext())
-        ret.append(spelled.next().captured(1));
-    return ret;
-}
-
 // The level names a program's own help text writes out, in file order: the rows of the "One of:"
 // block that follows its --log-level line, each row's name being the word it opens with.
 //
-// That block is written by hand -- the table above is what the program reads, so a name added there
-// and not here is one the program takes while its own help text says it does not.
+// That block is written by hand -- the parser takes the reflected levels (the case below asks it
+// for each), so a name added there and not here is one the program takes while its own help text
+// says it does not.
 QStringList levelNamesInTheUsageText(const QString &source)
 {
     static const QRegularExpression option(uR"option(--log-level <level>)option"_s);
@@ -1078,32 +1060,37 @@ void tst_QMdmmServer::documentedOptions_areTheRegisteredOnes()
     QVERIFY2(printed == registered, qPrintable(usageMessage));
 }
 
-// The level names --log-level takes are settled in one table and written out again by hand in the
-// help text of each program that carries the option, and in a section of the command-line page per
-// such program. The table is the copy the parser goes by, so a name added to it is one the programs
-// take while their help text and the page go on offering the list they were written with -- and
-// nothing noticed: the debug source said that table was the only place the names were written down,
-// which was false from the day it was written.
-//
-// Each copy is read as text -- the configuration code of those programs is not linked into this
-// target, the table has no public face, and the page is not a build input -- and held to the table
-// in both directions, so a name that reaches one place and not the others turns this red and is
-// named.
+// The level names --log-level takes are the enumerators of LogLevel, a Q_ENUM_NS in QMdmmCore's
+// debug header, and written out again by hand in the help text of each program that carries the
+// option, and in a section of the command-line page per such program. The parser's table is held
+// to the enumeration here by asking the parser for every reflected name; the help texts and the
+// page cannot be derived that way -- the configuration code of those programs is not linked into
+// this target, and the page is not a build input -- so they are read as text and held to the same
+// set in both directions, so a name that reaches one place and not the others turns this red and
+// is named.
 void tst_QMdmmServer::logLevelNames_areTheOnesEveryHandWrittenCopyNames()
 {
-    QFile debug(QString::fromLatin1(QMDMMDEBUG_SOURCE));
-    QVERIFY2(debug.open(QIODevice::ReadOnly), qPrintable(debug.fileName() + u": "_s + debug.errorString()));
+    const QMetaEnum levels = QMetaEnum::fromType<QMdmmCore::LogLevel>();
+    QVERIFY2(levels.isValid(), "LogLevel is not registered with Q_ENUM_NS");
 
-    const QStringList table = levelNamesInTheTable(QString::fromLocal8Bit(debug.readAll()));
-    QVERIFY2(!table.isEmpty(), "no level name was read out of the table");
-
+    // The reflected keys are the enumerator names; --log-level takes the same words in lower
+    // case and compares them without case. The parser is asked for each reflected name rather
+    // than its table read out of the source text, so a name the table no longer takes is
+    // reported here as the level it did not answer with.
     QSet<QString> expected;
-    for (const QString &name : table)
+    for (int i = 0; i < levels.keyCount(); ++i) {
+        const QString name = QString::fromLatin1(levels.key(i)).toLower();
         expected.insert(name);
 
+        const std::optional<QMdmmCore::LogLevel> parsed = QMdmmCore::qMdmmDebugLogLevelFromString(name);
+        QVERIFY2(parsed.has_value(), qPrintable(u"the parser takes no level named "_s + name));
+        QVERIFY2(static_cast<int>(parsed.value()) == levels.value(i), qPrintable(u"the parser reads "_s + name + u" as another level"_s));
+    }
+
     // The help text of each program that carries the option. The bot's file is read here rather
-    // than by its own suite because the copies are one fact: one reading holds them to the table,
-    // and another reading of the same block elsewhere would be another hand copy of the reading.
+    // than by its own suite because the copies are one fact: one reading holds them to the
+    // reflection, and another reading of the same block elsewhere would be another hand copy of
+    // the reading.
     const struct HelpText
     {
         const char *path;
@@ -1148,8 +1135,8 @@ void tst_QMdmmServer::logLevelNames_areTheOnesEveryHandWrittenCopyNames()
         for (const QString &name : named)
             namedSet.insert(name);
 
-        QString message = what + u" and the table disagree -- named there but not in the table: ["_s + sortedWords(namedSet - expected);
-        message += u"]; in the table but not named there: ["_s + sortedWords(expected - namedSet) + u"]"_s;
+        QString message = what + u" and the reflected levels disagree -- named there but not declared: ["_s + sortedWords(namedSet - expected);
+        message += u"]; declared but not named there: ["_s + sortedWords(expected - namedSet) + u"]"_s;
         QVERIFY2(namedSet == expected, qPrintable(message));
     }
 
@@ -1172,8 +1159,8 @@ void tst_QMdmmServer::logLevelNames_areTheOnesEveryHandWrittenCopyNames()
         for (const QString &name : list)
             listed.insert(name);
 
-        QString message = u"the page's list of level names and the table disagree -- listed there but not in the table: ["_s + sortedWords(listed - expected);
-        message += u"]; in the table but not listed there: ["_s + sortedWords(expected - listed) + u"]"_s;
+        QString message = u"the page's list of level names and the reflected levels disagree -- listed there but not declared: ["_s + sortedWords(listed - expected);
+        message += u"]; declared but not listed there: ["_s + sortedWords(expected - listed) + u"]"_s;
         QVERIFY2(listed == expected, qPrintable(message));
     }
 }

@@ -7,7 +7,12 @@
 // lets either header be the one included first. Doxygen instead stops at the cycle and
 // publishes this header with nothing in it, so the include is kept out of its sight. DOXYGEN
 // is never defined for the compiler, which therefore still sees the include where it was.
+// moc reads the include and enters this header a second time before QMDMMDEBUG_H is defined,
+// which leaves the namespace declaration below unseen; the guard keeps the include out of moc's
+// reading without changing what the compiler sees.
+#ifndef Q_MOC_RUN
 #include "qmdmmcoreglobal.h" // NOLINT(misc-header-include-cycle): deliberate mutual include, see qmdmmcoreglobal.h
+#endif
 #endif
 
 #ifndef QMDMMDEBUG_H
@@ -15,6 +20,7 @@
 
 #include <QDebug>
 #include <QFileDevice>
+#include <QMetaObject>
 
 #include <cstdint>
 #include <optional>
@@ -24,6 +30,7 @@ QMDMM_EXPORT_NAME(QMdmmDebug)
 namespace QMdmmCore {
 #ifndef DOXYGEN
 namespace v0 {
+Q_NAMESPACE_EXPORT(QMDMMCORE_EXPORT)
 #endif
 
 enum class LogLevel : std::uint8_t
@@ -34,6 +41,10 @@ enum class LogLevel : std::uint8_t
     Warning,
     Critical,
 };
+
+#ifndef DOXYGEN
+Q_ENUM_NS(LogLevel)
+#endif
 
 QMDMMCORE_EXPORT void qMdmmDebugSetDevice(QIODevice *f);
 QMDMMCORE_EXPORT void qMdmmDebugSetConsoleLevel(LogLevel level);

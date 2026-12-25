@@ -76,16 +76,15 @@ target_compile_definitions(tst_qmdmmserver6 PRIVATE
     "QMDMM_COMMAND_LINE_DOC=\"${PROJECT_SOURCE_DIR}/doc/command-line.md\""
 )
 
-# The level names --log-level takes are settled in QMdmmCore's debug source and written out again
-# by hand in each program's help text. Each is read as text: the table is a function-local static
-# with no public face, and the configuration code of the programs that carry the option is not
-# linked into this target. The bot's file is named here because the copies are one fact and one
-# case holds them to the table -- a reading split across suites would be another copy of the
-# reading. The tree root is here so that the set of programs carrying the option is found by
-# reading the programs rather than listed by hand: a program that starts writing the option into
-# its own help text has to turn that case red until it is read there too.
+# The level names --log-level takes are the Q_ENUM_NS enumerators of LogLevel and written out
+# again by hand in each program's help text. The help text is read as text: the configuration code
+# of the programs that carry the option is not linked into this target. The bot's file is named
+# here because the copies are one fact and one case holds them to the reflection -- a reading split
+# across suites would be another copy of the reading. The tree root is here so that the set of
+# programs carrying the option is found by reading the programs rather than listed by hand: a
+# program that starts writing the option into its own help text has to turn that case red until it
+# is read there too.
 target_compile_definitions(tst_qmdmmserver6 PRIVATE
-    "QMDMMDEBUG_SOURCE=\"${PROJECT_SOURCE_DIR}/QMdmmCore/src/qmdmmdebug.cpp\""
     "QMDMMBOT_CONFIG_SOURCE=\"${PROJECT_SOURCE_DIR}/QMdmmBot/src/config.cpp\""
     "QMDMM_SOURCE_ROOT=\"${PROJECT_SOURCE_DIR}\""
 )
