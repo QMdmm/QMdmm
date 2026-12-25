@@ -697,6 +697,35 @@ TestCase {
         compare(sent[1], 0, "and the row left at pass, as the 0 the core reads");
     }
 
+    // The press that gives the negotiation up in one go: the reply leaves each row at pass, and
+    // the core reads a reply short of the selections the request named as a round thrown away.
+    function test_theYieldSendsAPassForEachSelection() {
+        const win = createTemporaryObject(windowComponent, testCase);
+        verify(win !== null, "the host window should be created");
+
+        const scene = makeScene(win.contentItem);
+
+        game.connectOnline("QMdmmUnstartedServer", "Tester");
+        verify(bridgeDriver.watchOrderReplies(game), "a started bridge has an agent to read the reply off");
+
+        // A request naming more than one selection, so a yield that answered with a single 0
+        // would come back short of what the core accepts.
+        game.requestActionOrder([3, 4], 5, 2);
+        verifyOnlyPageIsUp(scene, "order");
+
+        const yieldButton = findByObjectName(scene, "orderYield");
+        verify(yieldButton !== null, "the page should have its yield");
+        verify(waitForRendering(yieldButton), "the yield should reach the screen");
+        mouseClick(yieldButton);
+
+        const sent = bridgeDriver.lastOrderReply();
+        compare(sent.length, 2, "the reply carries one entry per selection");
+        compare(sent[0], 0, "a selection left at pass, as the 0 the core reads");
+        compare(sent[1], 0, "and the selection beside it too");
+        compare(scene.activeRequest, "", "the request goes down with the press");
+        verifyOnlyPageIsUp(scene, "");
+    }
+
     // The whole way out of the action page: one press sends the entry it landed on, and the request
     // comes down with it. What the entries are is the client's list; this is the press, so the reply
     // the agent receives is where the case reads what left the screen.

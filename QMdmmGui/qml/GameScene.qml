@@ -874,6 +874,7 @@ Item {
                     // of the orders left should not have to step each row back.
                     Button {
                         height: 48
+                        objectName: "orderYield"
                         text: qsTr("Yield (auto-assign)")
                         width: 200
 
