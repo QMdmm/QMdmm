@@ -265,6 +265,25 @@ TestCase {
         verify(Math.abs(centreOf(token).x - start.x) > 1, "and no longer on the one it left");
     }
 
+    function test_aTokenWithNoSeatLeavesNoTypeErrorInTheLog() {
+        // A token reads its seat through bindings, and the seat can be gone while the token is
+        // still drawn: the room lets the seats go when this side disconnects. The readings that
+        // answer for a token holding no seat (see PlayerToken) keep that stretch from asking a
+        // null, and asking anyway leaves its verdict in the log rather than on anything the token
+        // shows -- so the log is what is read here, from the field being built through the seats
+        // arriving and then leaving.
+        logWatch.watch();
+        const field = makeField(4);
+        verify(fillRoom(4), "the bridge has a room to fill");
+        field.players = game.players;
+        tryVerify(function () {
+            return tokensOf(field).length === 4;
+        }, 5000, "the seats arrive on the field");
+        game.disconnectAll();
+        wait(0);
+        compare(logWatch.countContaining("TypeError"), 0, "no reading off a token asks a seat it does not hold");
+    }
+
     function test_everyCountGetsOneNodePerSeatAndOneVillage() {
         // What the count decides: how many cities there are and where the ring sits. The village
         // does not move with either -- it is the centre of the field, which is the one thing the
