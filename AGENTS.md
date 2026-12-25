@@ -190,6 +190,35 @@ Read these before touching code:
 - QML: run `qmlformat -i` (config: `.qmlformat.ini`); note a known indentation
   bug -- check the resulting diff afterwards.
 
+### QML property defaults
+
+- Do not give a QML property a JavaScript object literal as its default
+  (`property var screenNames: ({})`). `qmlcachegen` compiles such a literal
+  into the unit it generates for that file, together with the `QVariantMap`
+  constructor, inserts, destructor and copy constructor the literal needs.
+  `QMdmmCore` already exports that instantiation -- the `QVariantMap map;`
+  member of `SettingsWrapperP_QVariantMap` in `qmdmmsettings_p.h` -- and it is
+  not a COMDAT, so MSVC reads the unit's copy as a multiple definition of the
+  exported one: LNK2005, then LNK1169, and the Windows link stops. That is
+  what the windows-latest cells of `12c0e3c` hit in their Build step; `7d14b3b`
+  removed the object-literal defaults and those cells built again (run
+  `47125058209` failed, `47160147456` passed).
+- The same literal inside a function body is not this: a builder such as
+  `GameScene.qml`'s `screenNames()` puts no `QVariantMap` into its unit. Leave
+  the property default unset (or `null`) and answer for the unset case in a
+  reader: `Battlefield.qml`'s `labelOf()` falls back to the name the room gave
+  the seat while `screenNames` is unset, and `PlayerToken.qml`'s `seated` /
+  `hasKnife` / `hasHorse` / `healthFraction` / `healthLow` answer for a token
+  that holds no seat.
+- To tell before the windows-latest cells do, run qmlcachegen on the file and
+  read the unit it writes:
+  `~/Qt/6.12.0/macos/libexec/qmlcachegen --resource-name qml/X.qml --resource-path . -o out.cpp X.qml`
+  (from the module directory, so the resource name and the file agree).
+  Without `--resource-path` it prints `No resource path` and writes nothing.
+  A unit carrying `QVariantMap` is one that will be linked against the
+  exported instantiation. Whether MSVC accepts the link can be read off the
+  windows-latest `Build` cell; there is no Windows toolchain here.
+
 ### `clang-tidy`
 
 - Test code (`test/`) is not linted. The policy is written
