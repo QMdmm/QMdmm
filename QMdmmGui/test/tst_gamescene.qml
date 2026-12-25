@@ -25,7 +25,7 @@ import QtTest 1.2
 //
 // The throw's page is guarded here past the point where the other pages stop:
 // its press keeps the page up and shuts it, its countdown is read off the wait
-// the server's own defaults carry, and what happens when that runs out is a
+// the server's session configuration carries, and what happens when that runs out is a
 // give-up the page says out loud rather than a page that vanishes.
 //
 // Like tst_scene.qml, the scene is loaded from the source tree (the QMdmm.Gui
@@ -381,14 +381,51 @@ TestCase {
         compare(scene.matchLog[0], "Rock-paper-scissors: p1 (Rock), p2 (Scissors), p3 (Paper)");
     }
 
-    // The number the throw's countdown counts from is a second copy of the server's own default --
-    // the bridge holds one, the server configuration holds the other, and until the session
-    // configuration reaches this side (backlog #33-10 / #33-11) nothing else keeps them together.
+    // The number the throw's countdown counts from is the wait the server sent with the session
+    // configuration: the bridge reads it off the room mirror and the scene counts down from the
+    // bridge's number. A server configured with another wait is what this case puts on the mirror;
+    // the bridge holds no copy of the default of its own.
     function test_theWaitTheThrowCountsIsTheServersOwn() {
         const scene = makeScene();
 
-        compare(scene.requestTimeoutSeconds, bridgeRequestTimeoutSeconds, "the scene counts down from the bridge's number");
-        compare(bridgeRequestTimeoutSeconds, serverDefaultRequestTimeout, "which is the wait the server's own defaults carry");
+        game.connectOnline("QMdmmUnstartedServer", "Tester");
+        verify(bridgeDriver.setRequestTimeoutOnTheMirror(game, 45), "a started bridge has a mirror to configure");
+
+        compare(game.requestTimeoutSeconds, 45, "the bridge reads the wait the mirror carries");
+        tryCompare(scene, "requestTimeoutSeconds", 45);
+
+        game.requestRockPaperScissors(["p1", "p2"], 0);
+        compare(scene.throwSecondsLeft, 45, "the request opens with the whole wait in front of it");
+        verify(hasText(scene, "45 s left"));
+
+        game.disconnectAll();
+    }
+
+    // The same path with the wait the server sent as 0: the page says there is no limit rather than
+    // counting down from zero, and a request stays open past the point a counted wait would have
+    // given it up.
+    function test_theThrowCountsNothingWhenTheServerSendsNoLimit() {
+        const scene = makeScene();
+
+        game.connectOnline("QMdmmUnstartedServer", "Tester");
+        verify(bridgeDriver.setRequestTimeoutOnTheMirror(game, 0), "a started bridge has a mirror to configure");
+
+        compare(game.requestTimeoutSeconds, 0, "the bridge reads the no-limit wait the mirror carries");
+        tryCompare(scene, "requestTimeoutSeconds", 0);
+
+        game.requestRockPaperScissors(["p1", "p2"], 0);
+
+        compare(scene.throwSecondsLeft, -1, "nothing to count down");
+        verify(hasText(scene, "No time limit"));
+
+        // A request that is counted gives up after one second in
+        // test_theThrowIsGivenUpWhenItsWaitIsOver, so staying open this long says none counted.
+        wait(1200);
+        compare(scene.activeRequest, "rps", "a request with no limit stays open");
+        compare(scene.throwSent, -1, "and nothing was given up or sent on its behalf");
+        compare(scene.throwSecondsLeft, -1, "still nothing counting");
+
+        game.disconnectAll();
     }
 
     // The seconds on the page are read off the clock the request arrived at, so what a case can say

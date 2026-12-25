@@ -12,6 +12,7 @@
 
 #include <QMdmmAgent>
 #include <QMdmmLogicConfiguration>
+#include <QMdmmSessionConfiguration>
 
 using namespace Qt::StringLiterals;
 
@@ -35,17 +36,6 @@ constexpr char LOCAL_SOCKET_NAME[] = "QMdmm";
 // would not fit.
 constexpr int BodyFontPixelSize = 22;
 constexpr int ButtonFontPixelSize = 40;
-
-// How long a server waits for an answer to a request, handed out by QMdmmGameClient::
-// requestTimeoutSeconds for the countdown over an open request. It is the server's own default
-// (ServerConfiguration::defaults().requestTimeout), which is the value a local game runs with --
-// that server is told nothing else. An online server may be configured with another one: the
-// number reaches this side with the session configuration, which the client has received since
-// #33-10 / #33-11 landed (60246e8). What is still owed is the countdown reading it, which is
-// backlog #33-17; until then this constant is what the view counts down from.
-// The GUI test holds it against that default: tst_gamescene.qml's
-// test_theWaitTheThrowCountsIsTheServersOwn is what keeps the two copies together.
-constexpr int REQUEST_TIMEOUT_SECONDS = 20;
 
 // How long a program a local game runs gets to appear and to go away again before the bridge
 // stops waiting for it. The server is what the game is played on and the bots are what fill its
@@ -140,6 +130,7 @@ void QMdmmGameClient::reset()
     emit agentStatesChanged();
     emit chatLogChanged();
     emit logicConfigurationChanged();
+    emit requestTimeoutSecondsChanged();
 }
 
 void QMdmmGameClient::stopBots()
@@ -320,7 +311,9 @@ int QMdmmGameClient::fontSizeButton() const
 
 int QMdmmGameClient::requestTimeoutSeconds() const
 {
-    return REQUEST_TIMEOUT_SECONDS;
+    if (m_room == nullptr)
+        return QMdmmCore::SessionConfiguration::defaults().requestTimeout();
+    return m_room->sessionConfiguration().requestTimeout();
 }
 
 QString QMdmmGameClient::locateProgram(const QString &programName, const QString &explicitPath)
@@ -449,8 +442,10 @@ void QMdmmGameClient::wireClient(QMdmmNetworking::Client *client)
 
     // notify signals -> re-emit (and keep the local view in sync)
     connect(agent, &QMdmmNetworking::Agent::configurationNotified, this, [this]() {
-        if (m_room != nullptr)
+        if (m_room != nullptr) {
             setLogicConfiguration(m_room->logicConfiguration());
+            emit requestTimeoutSecondsChanged();
+        }
     });
     // A player joining is also the one moment a card needs more than the state: the display name
     // travels with the initial state here, and the room's own signals follow. The state map is

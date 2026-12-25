@@ -37,7 +37,7 @@ class QMdmmGameClient : public QObject
     Q_PROPERTY(int stateMaskTrust READ stateMaskTrust CONSTANT)
     Q_PROPERTY(int fontSizeBody READ fontSizeBody CONSTANT)
     Q_PROPERTY(int fontSizeButton READ fontSizeButton CONSTANT)
-    Q_PROPERTY(int requestTimeoutSeconds READ requestTimeoutSeconds CONSTANT)
+    Q_PROPERTY(int requestTimeoutSeconds READ requestTimeoutSeconds NOTIFY requestTimeoutSecondsChanged)
 
 public:
     Q_DISABLE_COPY_MOVE(QMdmmGameClient)
@@ -93,12 +93,12 @@ public:
     [[nodiscard]] int fontSizeButton() const;
 
     // How long the server waits for an answer to a request, in seconds, as the view needs it for the
-    // countdown it puts over an open request. Read here rather than written into the QML for the
-    // reason the socket name above is: the server that value belongs to is a second copy of its own
-    // default (see the definition), and the GUI test is what holds the two together. A server
-    // configured with something else is not reflected yet -- the value travels with the session
-    // configuration the client does not receive (backlog #33-10 / #33-11), and until it does this is
-    // the number a local game's server runs with.
+    // countdown it puts over an open request. Read off the room mirror's session configuration --
+    // the value the server sent on joining (see Room::sessionConfiguration) -- rather than written
+    // into the QML. A bridge with no room yet, or a mirror that has not been told a session
+    // configuration, answers the session configuration's own default. The property is announced
+    // when a configuration notification lands and when the room is given up, so the page follows a
+    // server configured with another wait; a value of 0 means the server set no limit.
     [[nodiscard]] int requestTimeoutSeconds() const;
 
     // The socket a local game runs on: the name the server of such a game listens on, and the
@@ -189,6 +189,7 @@ signals:
     void playerCountChanged();
     void programPathsChanged();
     void recordOpenChanged();
+    void requestTimeoutSecondsChanged();
 
     void requestRockPaperScissors(const QStringList &playerNames, int strivedOrder);
     void requestActionOrder(const QList<int> &remainedOrders, int maximumOrder, int selectionNum);

@@ -17,6 +17,7 @@
 #include <QMdmmData>
 #include <QMdmmPlayer>
 #include <QMdmmServer>
+#include <QMdmmSessionConfiguration>
 
 #include "gameclient.h"
 
@@ -268,6 +269,12 @@ public:
     // own in it.
     Q_INVOKABLE bool setPointsLeftOnEachItem(QObject *bridge, int knife, int horse, int maxHp) const;
 
+    // Write a request timeout into the mirror room's session configuration and announce it the way
+    // a server's configuration notification does, so the bridge and the scene can be read on a wait
+    // a test server cannot be configured with. False when the bridge has no room to configure or
+    // no agent to announce on.
+    Q_INVOKABLE bool setRequestTimeoutOnTheMirror(QObject *bridge, int seconds) const;
+
     // Read the action-order reply the bridge sends next: what reaches the agent, which is where a
     // choice handed over from the screen ends. Installed before the press: the bridge's reply call
     // returns nothing, so the agent's own signal is where the press can be read. False when the
@@ -447,6 +454,23 @@ bool QMdmmBridgeDriver::setPointsLeftOnEachItem(QObject *bridge, int knife, int 
     if (maxHp >= 0)
         configuration.setMaximumMaxHp(me->maxHp() + maxHp);
     room->setLogicConfiguration(configuration);
+    return true;
+}
+
+bool QMdmmBridgeDriver::setRequestTimeoutOnTheMirror(QObject *bridge, int seconds) const
+{
+    const auto *game = qobject_cast<const QMdmmGameClient *>(bridge);
+    if (game == nullptr)
+        return false;
+
+    auto *client = game->findChild<QMdmmNetworking::Client *>();
+    if (client == nullptr || client->agent() == nullptr || client->room() == nullptr)
+        return false;
+
+    QMdmmCore::SessionConfiguration configuration = client->room()->sessionConfiguration();
+    configuration.setRequestTimeout(seconds);
+    client->room()->setSessionConfiguration(configuration);
+    client->agent()->notifyConfiguration();
     return true;
 }
 
@@ -650,13 +674,8 @@ public slots:
         engine->rootContext()->setContextProperty(u"bridgeSocketName"_s, QMdmmGameClient::serverSocketName());
         engine->rootContext()->setContextProperty(u"serverDefaultSocketName"_s, QMdmmNetworking::ServerConfiguration::defaults().localSocketName());
 
-        // The same arrangement for the countdown's number: the bridge holds the server's own default
-        // for how long it waits on a request (see REQUEST_TIMEOUT_SECONDS), the scene counts down
-        // from it, and the case in tst_gamescene.qml holds the two together. A server configured
-        // with another value is not reflected yet -- that reading arrives with the session
-        // configuration (backlog #33-10 / #33-11).
-        engine->rootContext()->setContextProperty(u"bridgeRequestTimeoutSeconds"_s, m_game->requestTimeoutSeconds());
-        engine->rootContext()->setContextProperty(u"serverDefaultRequestTimeout"_s, QMdmmNetworking::ServerConfiguration::defaults().requestTimeout());
+        // The same arrangement for the countdown's number: the case in tst_gamescene.qml reads the
+        // wait off the bridge itself and holds the scene to it.
 
         // The stand-in bot the seat-watch case hands the bridge: a program that leaves with code 0
         // at once, which is what a bot's own exit looks like once the match it played is over (see
