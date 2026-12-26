@@ -273,11 +273,16 @@ namespace v0 {
 
 /**
  * @var Protocol::NotifyId Protocol::NotifyObserve
- * @brief A notify to server of observe
+ * @brief A notify to server asking to watch a running game instead of taking a seat
  *
  * Wire format: @c {"observerName": string, "playerName": string}.
  *
- * @todo OB functionality
+ * The connection becomes an observer rather than a player: @c observerName names who is watching
+ * and @c playerName names the seat whose view is watched. The handshake is accepted only while a
+ * game is in progress that seats @c playerName -- the room is full and its game has not ended. A
+ * payload that is not an object, a missing or non-string field, a game that has not started, an
+ * ended game, and a connection that already carries a player are each a protocol error that drops
+ * the connection. An accepted connection stays up and is closed when the game it watches ends.
  */
 
 /**

@@ -461,6 +461,8 @@ private slots:
     void client_refusesARecordWrittenBeforeTheConfigurationWasAPair();
     void server_recordsAnAbandonedGameWhereItStopped();
     void server_announcesARoundStartForEveryRound();
+    void server_acceptsAnObserverOnlyForARunningGame();
+    void server_turnsAwayAnObserverWithoutARunningGame();
 };
 
 // A room that is not full has not started a game yet: a dropped socket removes the player
@@ -3644,9 +3646,10 @@ void tst_QMdmmNetworking::server_statusListsEachRoom()
 //     offending field (unparseable, truncated and non-object JSON, a fractional or out-of-range
 //     enum field, a request carrying a notify id and the other way round, a missing value, bytes
 //     that are not UTF-8, a nesting depth the parser refuses);
-//   - the parser accepts the frame, but the packet is not one this side may send, and the dispatch
-//     layer drops it: control traffic requiring a signed-in player, before signing in (observe,
-//     managed-changed), a sign-in whose payload is not the object sign-in needs, and one whose count
+//   - the parser accepts the frame, but the packet is not one this side may use, and the dispatch
+//     layer drops it: an observe that carries no observerName / playerName (the observe handshake
+//     reads its own fields and turns the rest away), managed-changed before signing in, a sign-in
+//     whose payload is not the object sign-in needs, and one whose count
 //     of notifications it was handed is not a count (see ServerP::signIn);
 //   - the frame is legal client-to-server traffic (one ping; two pings in a single write), which
 //     must come back answered with the connection kept -- that is what says the rows above are
@@ -3746,7 +3749,7 @@ QList<UnusableFrame> unusableFrameCorpus()
          u"agentState"_s, 0},
         {"agent-state-just-past-the-byte", asFrame(R"json({"type":3,"requestId":0,"notifyId":16386,"value":{"playerName":"a","screenName":"A","agentState":256}})json"), true,
          u"agentState"_s, 0},
-        {"observe-before-sign-in", asFrame(R"json({"type":3,"requestId":0,"notifyId":16387,"value":null})json"), true, QString(), 0},
+        {"observe-without-its-fields", asFrame(R"json({"type":3,"requestId":0,"notifyId":16387,"value":null})json"), true, QString(), 0},
         {"managed-changed-before-sign-in", asFrame(R"json({"type":3,"requestId":0,"notifyId":16388,"value":null})json"), true, QString(), 0},
 
         // Legal client-to-server traffic.
@@ -4735,6 +4738,255 @@ void tst_QMdmmNetworking::server_noRoomCapLetsTheThirdPlayerBuildASecondRoom()
     QCOMPARE(ob.value(u"rooms"_s).toInt(), 2);
     QCOMPARE(ob.value(u"players"_s).toInt(), 3);
     QCOMPARE(ob.value(u"games"_s).toInt(), 1);
+}
+
+// An observer is a connection, not a seat: the handshake accepts it only while a game is in
+// progress that seats the player it names, and the connection it accepts is left up -- past the
+// sign-in deadline that reaps a peer which never spoke -- with no agent or seat added anywhere.
+// Its pings are answered like any other connection's, and the room's own counts stay the players'.
+void tst_QMdmmNetworking::server_acceptsAnObserverOnlyForARunningGame()
+{
+    // Waits: each covers one loopback handshake or one answer. The bounds are several times what
+    // those cost locally.
+    constexpr int playerSitsDownWithinMs = 5000;
+    constexpr int peerConnectsWithinMs = 5000;
+    constexpr int versionArrivesWithinMs = 5000;
+    constexpr int pongsArriveWithinMs = 5000;
+    // The sign-in deadline of this server is 2 s (the least the configuration allows): the wait is
+    // that deadline plus a margin, and what it asserts is an absence -- that no drop happens while
+    // one whole deadline passes.
+    constexpr int oneSignInDeadlineMs = 2500;
+
+    LogicConfiguration conf = LogicConfiguration::defaults();
+
+    ServerConfiguration serverConf = ServerConfiguration::defaults();
+    serverConf.setPlayerNumPerRoom(3);
+    serverConf.setTcpPort(16401);
+    serverConf.setLocalEnabled(false);
+    serverConf.setWebsocketEnabled(false);
+    serverConf.setRequestTimeout(0);
+    serverConf.setSignInTimeout(2);
+
+    Server server(serverConf, conf);
+    QVERIFY(server.listen());
+
+    const QString host = u"qmdmm://localhost:16401"_s;
+
+    auto *p1 = new Client(ClientConfiguration(), &server);
+    QVERIFY(p1->connectToHost(host, Data::StateOnline));
+    auto *p2 = new Client(ClientConfiguration(), &server);
+    QVERIFY(p2->connectToHost(host, Data::StateOnlineBot));
+    auto *p3 = new Client(ClientConfiguration(), &server);
+    QVERIFY(p3->connectToHost(host, Data::StateOnlineBot));
+    QTRY_VERIFY_WITH_TIMEOUT(p1->room() != nullptr && p1->room()->player(p3->objectName()) != nullptr, playerSitsDownWithinMs);
+    QTRY_COMPARE_WITH_TIMEOUT(server.status().value(u"games"_s).toInt(), 1, playerSitsDownWithinMs);
+    QCOMPARE(server.status().value(u"players"_s).toInt(), 3);
+
+    const qsizetype agentsBefore = server.findChildren<Agent *>().size();
+
+    QTcpSocket peer;
+    peer.connectToHost(QHostAddress::LocalHost, 16401);
+    QVERIFY(peer.waitForConnected(peerConnectsWithinMs));
+
+    bool peerDropped = false;
+    int pongs = 0;
+    QObject::connect(&peer, &QAbstractSocket::disconnected, &peer, [&peerDropped]() { peerDropped = true; });
+
+    // The version packet is the server accepting the connection -- and arming the deadline below.
+    // It is left in the buffer for the line reader below, which counts only the pongs it carries.
+    QVERIFY2(QTest::qWaitFor([&peer]() { return peer.canReadLine(); }, versionArrivesWithinMs), "the server never introduced the peer's connection");
+
+    QObject::connect(&peer, &QAbstractSocket::readyRead, &peer, [&peer, &pongs]() {
+        while (peer.canReadLine()) {
+            const Packet packet = Packet::fromJson(peer.readLine());
+            if (packet.type() == Protocol::TypeNotify && packet.notifyId() == Protocol::NotifyPongServer)
+                ++pongs;
+        }
+    });
+
+    QJsonObject observeValue;
+    observeValue.insert(u"observerName"_s, u"watcher"_s);
+    observeValue.insert(u"playerName"_s, p1->objectName());
+    peer.write(Packet(Protocol::NotifyObserve, observeValue).serialize().append('\n'));
+    peer.flush();
+
+    // One whole sign-in deadline passes; an accepted observer is not a peer that never spoke.
+    QTest::qWait(oneSignInDeadlineMs);
+    QVERIFY2(!peerDropped, "the server dropped an observer it had accepted");
+    QCOMPARE(peer.state(), QAbstractSocket::ConnectedState);
+
+    peer.write(Packet(Protocol::NotifyPingServer, QJsonValue(qint64(1))).serialize().append('\n'));
+    peer.flush();
+    QTRY_COMPARE_WITH_TIMEOUT(pongs, 1, pongsArriveWithinMs);
+
+    // The observer is not in the room: neither the room's counts nor its agents moved.
+    QCOMPARE(server.status().value(u"rooms"_s).toInt(), 1);
+    QCOMPARE(server.status().value(u"games"_s).toInt(), 1);
+    QCOMPARE(server.status().value(u"players"_s).toInt(), 3);
+    QCOMPARE(server.findChildren<Agent *>().size(), agentsBefore);
+}
+
+// The other side of the observe handshake: an observe refused because there is no game in progress
+// to watch -- because the room is still recruiting, because the fields do not make an observe, or
+// because the game is already over -- leaves the connection dropped with a ProtocolError and the
+// server's rooms and agents as they were. An accepted observer's connection ends with the game it
+// watched.
+void tst_QMdmmNetworking::server_turnsAwayAnObserverWithoutARunningGame()
+{
+    // Waits: each covers one loopback handshake or one answer. The bounds are several times what
+    // those cost locally.
+    constexpr int playerSitsDownWithinMs = 5000;
+    constexpr int peerConnectsWithinMs = 5000;
+    constexpr int versionArrivesWithinMs = 5000;
+    constexpr int peerDroppedWithinMs = 10000;
+    constexpr int pongsArriveWithinMs = 5000;
+    // A wait to let the server answer an accepted observe with nothing: the point is that the
+    // connection is still up after the event loop has run a few turns, which the ping that follows
+    // then proves as well.
+    constexpr int stillConnectedCheckMs = 300;
+
+    LogicConfiguration conf = LogicConfiguration::defaults();
+
+    ServerConfiguration serverConf = ServerConfiguration::defaults();
+    serverConf.setPlayerNumPerRoom(2);
+    serverConf.setTcpPort(16402);
+    serverConf.setLocalEnabled(false);
+    serverConf.setWebsocketEnabled(false);
+    serverConf.setRequestTimeout(0);
+    serverConf.setSignInTimeout(60);
+
+    Server server(serverConf, conf);
+    QVERIFY(server.listen());
+
+    const QString host = u"qmdmm://localhost:16402"_s;
+
+    // One player sits in a room of two: the room is recruiting and no game has started.
+    auto *p1 = new Client(ClientConfiguration(), &server);
+    QVERIFY(p1->connectToHost(host, Data::StateOnline));
+    QTRY_VERIFY_WITH_TIMEOUT(p1->room() != nullptr && p1->room()->player(p1->objectName()) != nullptr, playerSitsDownWithinMs);
+    QCOMPARE(server.status().value(u"games"_s).toInt(), 0);
+
+    const qsizetype agentsBefore = server.findChildren<Agent *>().size();
+
+    const auto refused = [&](const QByteArray &frame, const QString &reason) {
+        const auto matchingErrors = [&]() {
+            qsizetype count = 0;
+            for (const Socket *socket : server.findChildren<Socket *>()) {
+                if (socket->error().has_value() && socket->error()->code == Socket::ProtocolError && socket->error()->errorString.contains(reason))
+                    ++count;
+            }
+            return count;
+        };
+        const qsizetype before = matchingErrors();
+
+        QTcpSocket peer;
+        peer.connectToHost(QHostAddress::LocalHost, 16402);
+        QVERIFY2(peer.waitForConnected(peerConnectsWithinMs), "the refused peer never connected");
+        bool peerDropped = false;
+        QObject::connect(&peer, &QAbstractSocket::disconnected, &peer, [&peerDropped]() { peerDropped = true; });
+        QVERIFY2(QTest::qWaitFor([&peer]() { return peer.canReadLine(); }, versionArrivesWithinMs), "the server never introduced the refused peer's connection");
+
+        peer.write(frame);
+        peer.flush();
+        QVERIFY2(QTest::qWaitFor([&peerDropped]() { return peerDropped; }, peerDroppedWithinMs), "the server kept an observe it should have refused");
+        QCOMPARE(matchingErrors(), before + 1);
+    };
+
+    // Nobody named is seated in any running room yet.
+    {
+        QJsonObject value;
+        value.insert(u"observerName"_s, u"watcher"_s);
+        value.insert(u"playerName"_s, p1->objectName());
+        refused(Packet(Protocol::NotifyObserve, value).serialize().append('\n'), u"no game in progress"_s);
+    }
+
+    // The fields are read before the room is: a payload that is not an object, or that lacks a
+    // string observerName or playerName, is refused naming the field that failed.
+    {
+        refused(Packet(Protocol::NotifyObserve, QJsonValue()).serialize().append('\n'), u"observe needs an object"_s);
+
+        QJsonObject noObserver;
+        noObserver.insert(u"playerName"_s, p1->objectName());
+        refused(Packet(Protocol::NotifyObserve, noObserver).serialize().append('\n'), u"observerName"_s);
+
+        QJsonObject numericObserver;
+        numericObserver.insert(u"observerName"_s, 7);
+        numericObserver.insert(u"playerName"_s, p1->objectName());
+        refused(Packet(Protocol::NotifyObserve, numericObserver).serialize().append('\n'), u"observerName"_s);
+
+        QJsonObject noPlayer;
+        noPlayer.insert(u"observerName"_s, u"watcher"_s);
+        refused(Packet(Protocol::NotifyObserve, noPlayer).serialize().append('\n'), u"playerName"_s);
+
+        QJsonObject listPlayer;
+        listPlayer.insert(u"observerName"_s, u"watcher"_s);
+        listPlayer.insert(u"playerName"_s, QJsonArray {1, 2});
+        refused(Packet(Protocol::NotifyObserve, listPlayer).serialize().append('\n'), u"playerName"_s);
+    }
+
+    // None of the refusals added a seat, an agent, or a changed count.
+    QCOMPARE(server.status().value(u"rooms"_s).toInt(), 1);
+    QCOMPARE(server.status().value(u"games"_s).toInt(), 0);
+    QCOMPARE(server.status().value(u"players"_s).toInt(), 1);
+    QCOMPARE(server.findChildren<Agent *>().size(), agentsBefore);
+
+    // The second player fills the room: the game starts, and an observer of a seat in it is accepted.
+    auto *p2 = new Client(ClientConfiguration(), &server);
+    QVERIFY(p2->connectToHost(host, Data::StateOnlineBot));
+    QTRY_VERIFY_WITH_TIMEOUT(p1->room() != nullptr && p1->room()->player(p2->objectName()) != nullptr, playerSitsDownWithinMs);
+    QTRY_COMPARE_WITH_TIMEOUT(server.status().value(u"games"_s).toInt(), 1, playerSitsDownWithinMs);
+    const qsizetype agentsWithFullRoom = server.findChildren<Agent *>().size();
+
+    QTcpSocket observer;
+    observer.connectToHost(QHostAddress::LocalHost, 16402);
+    QVERIFY(observer.waitForConnected(peerConnectsWithinMs));
+
+    bool observerDropped = false;
+    int pongs = 0;
+    QObject::connect(&observer, &QAbstractSocket::disconnected, &observer, [&observerDropped]() { observerDropped = true; });
+    QVERIFY2(QTest::qWaitFor([&observer]() { return observer.canReadLine(); }, versionArrivesWithinMs), "the server never introduced the observer's connection");
+
+    // Attached after the version wait: it reads every line the observer gets, including the one
+    // already buffered, and counts only the pongs among them.
+    QObject::connect(&observer, &QAbstractSocket::readyRead, &observer, [&observer, &pongs]() {
+        while (observer.canReadLine()) {
+            const Packet packet = Packet::fromJson(observer.readLine());
+            if (packet.type() == Protocol::TypeNotify && packet.notifyId() == Protocol::NotifyPongServer)
+                ++pongs;
+        }
+    });
+
+    QJsonObject observeValue;
+    observeValue.insert(u"observerName"_s, u"watcher"_s);
+    observeValue.insert(u"playerName"_s, p1->objectName());
+    observer.write(Packet(Protocol::NotifyObserve, observeValue).serialize().append('\n'));
+    observer.flush();
+
+    QTest::qWait(stillConnectedCheckMs);
+    QVERIFY2(!observerDropped, "the server turned away an observe of a running game");
+    observer.write(Packet(Protocol::NotifyPingServer, QJsonValue(qint64(1))).serialize().append('\n'));
+    observer.flush();
+    QTRY_COMPARE_WITH_TIMEOUT(pongs, 1, pongsArriveWithinMs);
+    QCOMPARE(server.findChildren<Agent *>().size(), agentsWithFullRoom);
+    QCOMPARE(server.status().value(u"players"_s).toInt(), 2);
+
+    // The game ends when the players disconnect: the observer's connection is closed with it, and
+    // an observe arriving after that finds no game in progress and never becomes an agent.
+    p1->disconnectFromHost();
+    p2->disconnectFromHost();
+    QVERIFY2(QTest::qWaitFor([&observerDropped]() { return observerDropped; }, peerDroppedWithinMs), "the server kept an observer after its game ended");
+    QTRY_COMPARE_WITH_TIMEOUT(server.status().value(u"rooms"_s).toInt(), 0, peerDroppedWithinMs);
+
+    const qsizetype agentsAfterGame = server.findChildren<Agent *>().size();
+    {
+        QJsonObject value;
+        value.insert(u"observerName"_s, u"watcher"_s);
+        value.insert(u"playerName"_s, p1->objectName());
+        refused(Packet(Protocol::NotifyObserve, value).serialize().append('\n'), u"no game in progress"_s);
+    }
+    QCOMPARE(server.findChildren<Agent *>().size(), agentsAfterGame);
+    QCOMPARE(server.status().value(u"rooms"_s).toInt(), 0);
+    QCOMPARE(server.status().value(u"players"_s).toInt(), 0);
 }
 
 // The settings a client is held to arrive as QMdmmCore::SessionConfiguration, while the server

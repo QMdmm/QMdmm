@@ -135,7 +135,7 @@ runs for the players in a room, or at a client.
 | `NotifySpoken` | broadcast | `{"playerName": string, "content": string}` -- what an agent said |
 | `NotifyPingServer` | client to server | `int64` -- an epoch-milliseconds timestamp |
 | `NotifySignIn` | client to server | `{"playerName": string, "screenName": string, "agentState": int, "receivedNotifyCount": int}` |
-| `NotifyObserve` | client to server | `{"observerName": string, "playerName": string}` -- not defined beyond this yet |
+| `NotifyObserve` | client to server | `{"observerName": string, "playerName": string}` -- handshake for an observer, not a seat: accepted only while a game that seats `playerName` is in progress; a payload that is not an object, a missing or non-string field, a game not started, an ended game, or a connection already a player's is a protocol error that drops the connection |
 | `NotifyStateChange` | client to server | `{"agentState": int}`, the state the client declares for its own player. The player is identified by the connection, so no name travels. A payload that is not an object, or whose `agentState` is not a whole number from 0 to 255, is a protocol error, as is this notify from a connection that has not signed in |
 | `NotifySpeak` | client to agent | `string`, base64-encoded UTF-8 content -- keeps a frame on one line whatever was said |
 
@@ -151,6 +151,11 @@ runs for the players in a room, or at a client.
    was handed in the current generation of its seat.
 4. The connection is a player's from then on: the server sends the room's notifies, and
    the requests the Logic raises go to the clients that have to answer them.
+
+A connection that is to watch a game rather than play one sends `NotifyObserve` in place of
+`NotifySignIn` on step 3, naming itself and the seat whose view it watches. It owns no seat and no
+agent; the server accepts it only while that seat's game is in progress and closes it when the game
+ends.
 
 `agentState` in a sign-in is a self-declaration, not a privilege: when it is a whole number from
 0 to 255 -- the state is a flag set over a byte, so every such value is a legal combination -- the

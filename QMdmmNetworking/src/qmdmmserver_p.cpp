@@ -290,9 +290,73 @@ void ServerP::stateChange(Socket *socket, const QJsonValue &packetValue)
 
 void ServerP::observe(Socket *socket, const QJsonValue &packetValue)
 {
-    // TODO
-    Q_UNUSED(packetValue);
-    socket->setError({.code = Socket::ProtocolError, .errorString = {}});
+    // An observer is a connection, not a seat: nothing is added to any room and no Agent is built
+    // for it. The handshake settles whether this connection may watch and which seat's view it
+    // watches, and leaves the connection up; the view itself is what the socket is sent afterwards.
+    // Refusals use the same ProtocolError the server raises for any peer it cannot use, and never a
+    // notify of their own.
+    const auto refuse = [socket](const QString &reason) { socket->setError({.code = Socket::ProtocolError, .errorString = reason}); };
+
+    if (!packetValue.isObject()) {
+        refuse(u"observe needs an object naming observerName and playerName"_s);
+        return;
+    }
+
+    const QJsonObject ob = packetValue.toObject();
+    const QJsonValue observerNameValue = ob.value(u"observerName"_s);
+    const QJsonValue playerNameValue = ob.value(u"playerName"_s);
+    if (!observerNameValue.isString()) {
+        refuse(u"observerName is missing or not a string"_s);
+        return;
+    }
+    if (!playerNameValue.isString()) {
+        refuse(u"playerName is missing or not a string"_s);
+        return;
+    }
+
+    const QString observerName = observerNameValue.toString();
+    const QString playerName = playerNameValue.toString();
+
+    // A connection that already carries a seat keeps that seat: observing is what a connection asks
+    // for instead of signing in, not something it does on top of being a player.
+    for (const p::ServerConnectionP *connection : findChildren<p::ServerConnectionP *>()) {
+        if (connection->socket == socket) {
+            refuse(u"the connection is already a player's"_s);
+            return;
+        }
+    }
+
+    // The seat named is the view. It has to be sitting in a room whose game has started -- a full
+    // room -- and whose game is not over: a room still recruiting has no game to show, and one
+    // whose game is over is waiting to be deleted or already gone. A live player name identifies
+    // one seat of the server, so a running room that seats the name is the one found.
+    LogicRunner *room = nullptr;
+    for (LogicRunner *runner : findChildren<LogicRunner *>()) {
+        if (finishedRooms.contains(runner) || !runner->full())
+            continue;
+        if (runner->agent(playerName) == nullptr)
+            continue;
+
+        room = runner;
+        break;
+    }
+
+    if (room == nullptr) {
+        refuse(u"no game in progress seats the player named"_s);
+        return;
+    }
+
+    const Agent *anchorAgent = room->agent(playerName);
+    ServerConnectionP *anchor = anchorAgent != nullptr ? anchorAgent->findChild<ServerConnectionP *>() : nullptr;
+    if (anchor == nullptr) {
+        refuse(u"the seat named has no connection whose record could be its view"_s);
+        return;
+    }
+
+    if (!observers.contains(socket))
+        connect(socket, &QObject::destroyed, this, [this, socket] { observers.remove(socket); });
+
+    observers.insert(socket, Observer {.socket = socket, .observerName = observerName, .playerName = playerName, .runner = room, .anchor = anchor});
 }
 
 void ServerP::introduceSocket(Socket *socket) // NOLINT(readability-make-member-function-const)
@@ -330,6 +394,11 @@ void ServerP::introduceSocket(Socket *socket) // NOLINT(readability-make-member-
             if (connection->socket == socket)
                 return;
         }
+
+        // An accepted observer has answered the handshake too: the deadline is for a peer that has
+        // said nothing, not for one that has said what it is here for.
+        if (observers.contains(socket))
+            return;
 
         socket->setError({.code = Socket::ProtocolError, .errorString = u"the peer did not sign in within %1 second(s)"_s.arg(signInTimeout)});
     });
@@ -542,6 +611,25 @@ void ServerP::logicRunnerGameOver()
     if (LogicRunner *runner = qobject_cast<LogicRunner *>(sender()); runner != nullptr) {
         if (current == runner)
             current = nullptr;
+
+        // The game the observers of this room were watching is over, which is the end of their
+        // stream: they are closed the ordinary way, no error recorded -- no packet was at fault.
+        QList<Socket *> closing;
+        for (QHash<Socket *, Observer>::const_iterator it = observers.constBegin(); it != observers.constEnd(); ++it) {
+            if (it.value().runner == runner)
+                closing.append(it.value().socket.data());
+        }
+        for (Socket *socket : std::as_const(closing)) {
+            observers.remove(socket);
+            if (socket != nullptr)
+                socket->disconnectFromHost();
+        }
+
+        // The runner is deleted through the event loop after this slot returns, so an observe that
+        // arrives before that deletion still finds it among the children; remembering the room keeps
+        // that window from handing out a view of a game that has already ended.
+        finishedRooms.insert(runner);
+        connect(runner, &QObject::destroyed, this, [this, runner] { finishedRooms.remove(runner); });
 
         runner->deleteLater();
     }
