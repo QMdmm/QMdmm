@@ -188,6 +188,11 @@ void ServerConnectionP::setSocket(Socket *_socket)
     }
 }
 
+QString ServerConnectionP::recordFilePath() const
+{
+    return transcript != nullptr ? transcript->filePath() : QString();
+}
+
 void ServerConnectionP::onSocketDisconnected()
 {
     // Translate the socket drop into an Agent event (D-018: the socket is digested at the
@@ -747,17 +752,7 @@ void ServerConnectionP::replayMissedNotifies(int receivedNotifyCount) const
 
     // The lines the peer's count is about, in the order they were written: the down-link, a notify,
     // and one of those that came from an agent -- the properties the client counted as it received
-    // them. An up-link line is the peer's own packet, and one that is not a notify is a
-    // request, which the room asked and answered in its own time and which a catch-up must not ask
-    // again.
-    auto isHandedOver = [](const QMdmmCore::Packet &packet, const RecordLine &recordLine) {
-        if (!recordLine.direction.has_value() || *recordLine.direction != RecordDirection::Out)
-            return false;
-        if (packet.type() != QMdmmCore::Protocol::TypeNotify)
-            return false;
-        return (packet.notifyId() & QMdmmCore::Protocol::NotifyFromAgentMask) != 0;
-    };
-
+    // them. Which lines those are is the record reader's to judge (see handedOverPacket).
     QList<QMdmmCore::Packet> handedOver;
     // Where the generation the peer's count is about begins: the last configuration line this
     // record holds, which is the one the peer's count starts at. A re-sent configuration is a line
@@ -765,8 +760,8 @@ void ServerConnectionP::replayMissedNotifies(int receivedNotifyCount) const
     // the two stay on the same line without either end having to say which generation it is on.
     qsizetype generationStart = 0;
     for (const RecordLine &recordLine : lines) {
-        const QMdmmCore::Packet packet = QMdmmCore::Packet::fromJson(recordLine.packet);
-        if (!isHandedOver(packet, recordLine))
+        QMdmmCore::Packet packet;
+        if (!handedOverPacket(recordLine, &packet))
             continue;
         if (packet.notifyId() == QMdmmCore::Protocol::NotifyConfiguration)
             generationStart = handedOver.size();

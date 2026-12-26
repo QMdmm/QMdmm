@@ -5,9 +5,11 @@
 #include "qmdmmagent.h"
 #include "qmdmmserverconnection_p.h"
 #include "qmdmmsocket.h"
+#include "qmdmmtranscript_p.h"
 
 #include <QMdmmProtocol>
 
+#include <QDebug>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QTimer>
@@ -43,6 +45,11 @@ bool parseAgentState(const QJsonValue &v, QMdmmCore::Data::AgentState *out)
     return true;
 }
 
+// How often the observers' records are read for lines appended since the last read. A new event is
+// to reach an observer within a second, and a poll this short leaves the event loop's own lateness
+// between a line being appended and going out.
+constexpr int observerFollowIntervalMs = 100;
+
 } // namespace
 
 const QHash<QMdmmCore::Protocol::NotifyId, void (ServerP::*)(Socket *, const QJsonValue &)> &ServerP::notifyCallbacks()
@@ -66,6 +73,7 @@ ServerP::ServerP(ServerConfiguration serverConfiguration_, QMdmmCore::LogicConfi
     , w(nullptr)
     , c(nullptr)
     , current(nullptr)
+    , observerFollow(new QTimer(this))
 {
     // What a client is told about the session is a projection of the server's own configuration:
     // the same keys, under the type the wire carries them in. Spelled out here rather than in
@@ -76,6 +84,10 @@ ServerP::ServerP(ServerConfiguration serverConfiguration_, QMdmmCore::LogicConfi
     sessionConfiguration.setRequestTimeout(serverConfiguration.requestTimeout());
     sessionConfiguration.setSignInTimeout(serverConfiguration.signInTimeout());
     sessionConfiguration.setPlayerNumPerRoom(serverConfiguration.playerNumPerRoom());
+
+    observerFollow->setInterval(observerFollowIntervalMs);
+    observerFollow->setObjectName(u"observerFollow"_s);
+    connect(observerFollow, &QTimer::timeout, this, &ServerP::followObservers);
 
     // Tcp
     if (serverConfiguration.tcpEnabled()) {
@@ -353,10 +365,92 @@ void ServerP::observe(Socket *socket, const QJsonValue &packetValue)
         return;
     }
 
-    if (!observers.contains(socket))
-        connect(socket, &QObject::destroyed, this, [this, socket] { observers.remove(socket); });
+    // The view is the anchor's record: the seat was handed its configuration on joining, so a game
+    // in progress has a record to read from its first line. A growing reader from that line onward
+    // is what the observer is handed, polled by followObservers.
+    const QString recordPath = anchor->recordFilePath();
+    if (recordPath.isEmpty()) {
+        refuse(u"the seat named has no record to watch yet"_s);
+        return;
+    }
+    std::shared_ptr<TranscriptReaderP> reader = std::make_shared<TranscriptReaderP>(recordPath, RecordRead::Growing);
+    if (!reader->errorString().isEmpty()) {
+        refuse(u"the record of the seat named cannot be read: "_s + reader->errorString());
+        return;
+    }
 
-    observers.insert(socket, Observer {.socket = socket, .observerName = observerName, .playerName = playerName, .runner = room, .anchor = anchor});
+    if (!observers.contains(socket)) {
+        connect(socket, &QObject::destroyed, this, [this, socket] { forgetObserver(socket); });
+        // A peer that closes its connection ends its view there; the entry is not kept for a
+        // socket nothing can go out on.
+        connect(socket, &Socket::socketDisconnected, this, [this, socket] { forgetObserver(socket); });
+    }
+
+    observers.insert(socket, Observer {.socket = socket, .observerName = observerName, .playerName = playerName, .runner = room, .anchor = anchor, .reader = std::move(reader)});
+    if (!observerFollow->isActive())
+        observerFollow->start();
+}
+
+// Hands each observer the lines its anchor's record appended since the last turn. Called on the
+// follow timer; a line is put on the observer's socket as soon as it is read, so an observer that
+// reads slowly falls behind in its socket buffer rather than holding up the room (the stream has
+// no backpressure of its own).
+void ServerP::followObservers()
+{
+    // The keys are taken first because handing a line over puts it on the wire, and a socket that
+    // fails there drops out of the table while this loop is running.
+    const QList<Socket *> sockets = observers.keys();
+    for (Socket *socket : sockets) {
+        const QHash<Socket *, Observer>::const_iterator found = observers.constFind(socket);
+        if (found == observers.constEnd())
+            continue;
+
+        // Copied out of the entry before anything is sent: a send that drops the socket erases the
+        // entry, and a reference into it would not survive that.
+        const QString playerName = found.value().playerName;
+        const QString observerName = found.value().observerName;
+        const QPointer<Socket> guardedSocket = found.value().socket;
+        const std::shared_ptr<TranscriptReaderP> reader = found.value().reader;
+        if (reader == nullptr)
+            continue;
+
+        if (!reader->readMore()) {
+            qWarning().noquote() << u"the view of "_s + playerName + u" for "_s + observerName + u" stops here: "_s + reader->errorString();
+            forgetObserver(socket);
+            if (guardedSocket != nullptr)
+                guardedSocket->disconnectFromHost();
+            continue;
+        }
+
+        RecordLine line;
+        while (reader->nextLine(line)) {
+            QMdmmCore::Packet packet;
+            if (!handedOverPacket(line, &packet))
+                continue;
+            // A previous send may have dropped this observer: with the entry gone, the rest of its
+            // lines have nowhere to go, and the reader goes with the entry.
+            if (!observers.contains(socket) || guardedSocket == nullptr)
+                break;
+            emit guardedSocket->sendPacket(packet);
+        }
+
+        if (!reader->errorString().isEmpty()) {
+            qWarning().noquote() << u"the view of "_s + playerName + u" for "_s + observerName + u" stops here: "_s + reader->errorString();
+            forgetObserver(socket);
+            if (guardedSocket != nullptr)
+                guardedSocket->disconnectFromHost();
+        }
+    }
+
+    if (observers.isEmpty() && observerFollow->isActive())
+        observerFollow->stop();
+}
+
+void ServerP::forgetObserver(Socket *socket)
+{
+    observers.remove(socket);
+    if (observers.isEmpty())
+        observerFollow->stop();
 }
 
 void ServerP::introduceSocket(Socket *socket) // NOLINT(readability-make-member-function-const)
@@ -620,7 +714,7 @@ void ServerP::logicRunnerGameOver()
                 closing.append(it.value().socket.data());
         }
         for (Socket *socket : std::as_const(closing)) {
-            observers.remove(socket);
+            forgetObserver(socket);
             if (socket != nullptr)
                 socket->disconnectFromHost();
         }

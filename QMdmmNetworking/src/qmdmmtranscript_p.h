@@ -5,6 +5,8 @@
 
 #include "qmdmmnetworkingglobal.h"
 
+#include <QMdmmPacket>
+
 #include <QByteArray>
 #include <QFile>
 #include <QList>
@@ -129,6 +131,13 @@ struct RecordLine
 // one as though the whole line were a packet would report the fault against the packet instead of
 // against the envelope it was written in.
 QMDMMNETWORKING_PRIVATE_EXPORT bool parseRecordLine(const QByteArray &line, RecordLine &parsed, QString &errorString);
+
+// Reads the packet a record line holds and says whether that line is one handed over as a seat's
+// view: a notification that came from an agent and left the recording end. An up-link line is the
+// peer's own packet, and a line that is not a notify is a request or a reply, which the room asked
+// and answered in its own time and which neither a catch-up nor an observer is handed. On false,
+// @p packet is left as it was.
+QMDMMNETWORKING_PRIVATE_EXPORT bool handedOverPacket(const RecordLine &recordLine, QMdmmCore::Packet *packet);
 
 // The reading side of the same file, held whole rather than streamed: a game's packets are a few
 // hundred kilobytes, and a reader that owns its lines cannot be left half-way through a file whose

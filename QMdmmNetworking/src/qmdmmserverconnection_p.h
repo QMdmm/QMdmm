@@ -51,6 +51,11 @@ public:
 
     void setSocket(Socket *_socket);
 
+    // The path of the record this connection writes, or an empty string before its first line has
+    // been produced. The name carries the instant the first line was written at, so a reader asks
+    // for it here rather than spelling a name of its own (see TranscriptWriterP::filePath()).
+    [[nodiscard]] QString recordFilePath() const;
+
     QPointer<Socket> socket;
     Agent *agent;
     QMdmmCore::LogicConfiguration conf;

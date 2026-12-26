@@ -3,6 +3,7 @@
 #include "qmdmmtranscript_p.h"
 
 #include <QMdmmCoreGlobal>
+#include <QMdmmPacket>
 
 #include <QDateTime>
 #include <QDir>
@@ -146,6 +147,21 @@ bool parseRecordLine(const QByteArray &line, RecordLine &parsed, QString &errorS
     parsed.packet = QJsonDocument(payload.toObject()).toJson(QJsonDocument::Compact);
     parsed.direction = way.toString() == u">"_s ? RecordDirection::Out : RecordDirection::In;
     parsed.milliseconds = static_cast<std::int64_t>(milliseconds);
+    return true;
+}
+
+bool handedOverPacket(const RecordLine &recordLine, QMdmmCore::Packet *packet)
+{
+    if (!recordLine.direction.has_value() || *recordLine.direction != RecordDirection::Out)
+        return false;
+
+    const QMdmmCore::Packet parsed = QMdmmCore::Packet::fromJson(recordLine.packet);
+    if (parsed.type() != QMdmmCore::Protocol::TypeNotify)
+        return false;
+    if ((parsed.notifyId() & QMdmmCore::Protocol::NotifyFromAgentMask) == 0)
+        return false;
+
+    *packet = parsed;
     return true;
 }
 

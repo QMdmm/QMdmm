@@ -21,12 +21,18 @@
 #include <QSet>
 #include <QTcpServer>
 #include <QTcpSocket>
+#include <QTimer>
 #include <QWebSocketServer>
+
+#include <memory>
 
 // NOLINTBEGIN(misc-non-private-member-variables-in-classes): This is private header
 
 namespace QMdmmNetworking {
 namespace p {
+
+// Named here and defined in qmdmmtranscript_p.h, included by the implementation.
+class TranscriptReaderP;
 
 class QMDMMNETWORKING_PRIVATE_EXPORT ServerP final : public QObject
 {
@@ -45,6 +51,8 @@ public:
     void signIn(Socket *socket, const QJsonValue &packetValue);
     void stateChange(Socket *socket, const QJsonValue &packetValue);
     void observe(Socket *socket, const QJsonValue &packetValue);
+    void followObservers();
+    void forgetObserver(Socket *socket);
 
     void introduceSocket(Socket *socket);
 
@@ -76,6 +84,10 @@ public: // NOLINT(readability-redundant-access-specifiers)
         QString playerName;
         QPointer<LogicRunner> runner;
         QPointer<ServerConnectionP> anchor;
+        // The growing reader of the anchor's record, opened at that record's first line when the
+        // observe is accepted. The view is what the record holds: followObservers() hands over the
+        // lines appended since the last read.
+        std::shared_ptr<TranscriptReaderP> reader;
     };
 
     // variables
@@ -91,6 +103,9 @@ public: // NOLINT(readability-redundant-access-specifiers)
     QWebSocketServer *w;
     QTcpServer *c;
     LogicRunner *current;
+    // Polls the observers' readers for lines the anchors' records appended since the last turn, and
+    // runs only while there is an observer to hand them to.
+    QTimer *observerFollow;
     // Observers keyed by the socket that asked, so one connection is one observer and an observe
     // on a socket already in the table replaces its view rather than adding an entry.
     QHash<Socket *, Observer> observers;
