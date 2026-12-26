@@ -24,5 +24,5 @@ QMdmmGui/test/tst_qmdmmguiapp.cpp	1	QJsonObject::insert picks its overload by th
 QMdmmNetworking/src/qmdmmclient_p.cpp	1	the stamp comes from QDateTime::currentMSecsSinceEpoch()
 QMdmmNetworking/src/qmdmmserver_p.cpp	3	casts into Qt's APIs, and the comment that explains them
 QMdmmNetworking/src/qmdmmtranscript_p.cpp	1	QFile::write() returns one of these to compare against
-QMdmmNetworking/test/tst_qmdmmnetworking.cpp	10	QJsonValue and Packet argument positions that must say which type they mean
+QMdmmNetworking/test/tst_qmdmmnetworking.cpp	12	QJsonValue and Packet argument positions that must say which type they mean
 QMdmmNetworking/test/tst_qmdmmtranscript.cpp	1	the comment that explains why the width differs between the two spellings on LP64

@@ -3761,6 +3761,18 @@ QList<UnusableFrame> unusableFrameCorpus()
         {"a-request-before-sign-in-is-ignored", asFrame(R"json({"type":1,"requestId":1,"notifyId":0,"value":null})json") + ping, false, QString(), 1},
     };
 }
+
+// The agents a Server builds for its seats are children of their LogicRunner. A Client parented
+// to the server in these cases carries agents of its own -- its self agent and one for each
+// player it has been told about -- so findChildren<Agent *>() on the server counts both sides
+// and moves while a client is still learning about a seat. Count only the server's own agents.
+qsizetype serverAgentCount(const Server &server)
+{
+    qsizetype count = 0;
+    for (const LogicRunner *runner : server.findChildren<LogicRunner *>())
+        count += runner->findChildren<Agent *>().size();
+    return count;
+}
 } // namespace
 
 void tst_QMdmmNetworking::server_turnsAwayUnusableFramesWithoutDisturbingTheRoom_data()
@@ -4782,7 +4794,7 @@ void tst_QMdmmNetworking::server_acceptsAnObserverOnlyForARunningGame()
     QTRY_COMPARE_WITH_TIMEOUT(server.status().value(u"games"_s).toInt(), 1, playerSitsDownWithinMs);
     QCOMPARE(server.status().value(u"players"_s).toInt(), 3);
 
-    const qsizetype agentsBefore = server.findChildren<Agent *>().size();
+    const qsizetype agentsBefore = serverAgentCount(server);
 
     QTcpSocket peer;
     peer.connectToHost(QHostAddress::LocalHost, 16401);
@@ -4823,7 +4835,7 @@ void tst_QMdmmNetworking::server_acceptsAnObserverOnlyForARunningGame()
     QCOMPARE(server.status().value(u"rooms"_s).toInt(), 1);
     QCOMPARE(server.status().value(u"games"_s).toInt(), 1);
     QCOMPARE(server.status().value(u"players"_s).toInt(), 3);
-    QCOMPARE(server.findChildren<Agent *>().size(), agentsBefore);
+    QCOMPARE(serverAgentCount(server), agentsBefore);
 }
 
 // The other side of the observe handshake: an observe refused because there is no game in progress
@@ -4866,7 +4878,7 @@ void tst_QMdmmNetworking::server_turnsAwayAnObserverWithoutARunningGame()
     QTRY_VERIFY_WITH_TIMEOUT(p1->room() != nullptr && p1->room()->player(p1->objectName()) != nullptr, playerSitsDownWithinMs);
     QCOMPARE(server.status().value(u"games"_s).toInt(), 0);
 
-    const qsizetype agentsBefore = server.findChildren<Agent *>().size();
+    const qsizetype agentsBefore = serverAgentCount(server);
 
     const auto refused = [&](const QByteArray &frame, const QString &reason) {
         const auto matchingErrors = [&]() {
@@ -4928,14 +4940,14 @@ void tst_QMdmmNetworking::server_turnsAwayAnObserverWithoutARunningGame()
     QCOMPARE(server.status().value(u"rooms"_s).toInt(), 1);
     QCOMPARE(server.status().value(u"games"_s).toInt(), 0);
     QCOMPARE(server.status().value(u"players"_s).toInt(), 1);
-    QCOMPARE(server.findChildren<Agent *>().size(), agentsBefore);
+    QCOMPARE(serverAgentCount(server), agentsBefore);
 
     // The second player fills the room: the game starts, and an observer of a seat in it is accepted.
     auto *p2 = new Client(ClientConfiguration(), &server);
     QVERIFY(p2->connectToHost(host, Data::StateOnlineBot));
     QTRY_VERIFY_WITH_TIMEOUT(p1->room() != nullptr && p1->room()->player(p2->objectName()) != nullptr, playerSitsDownWithinMs);
     QTRY_COMPARE_WITH_TIMEOUT(server.status().value(u"games"_s).toInt(), 1, playerSitsDownWithinMs);
-    const qsizetype agentsWithFullRoom = server.findChildren<Agent *>().size();
+    const qsizetype agentsWithFullRoom = serverAgentCount(server);
 
     QTcpSocket observer;
     observer.connectToHost(QHostAddress::LocalHost, 16402);
@@ -4967,7 +4979,7 @@ void tst_QMdmmNetworking::server_turnsAwayAnObserverWithoutARunningGame()
     observer.write(Packet(Protocol::NotifyPingServer, QJsonValue(qint64(1))).serialize().append('\n'));
     observer.flush();
     QTRY_COMPARE_WITH_TIMEOUT(pongs, 1, pongsArriveWithinMs);
-    QCOMPARE(server.findChildren<Agent *>().size(), agentsWithFullRoom);
+    QCOMPARE(serverAgentCount(server), agentsWithFullRoom);
     QCOMPARE(server.status().value(u"players"_s).toInt(), 2);
 
     // The game ends when the players disconnect: the observer's connection is closed with it, and
@@ -4977,14 +4989,14 @@ void tst_QMdmmNetworking::server_turnsAwayAnObserverWithoutARunningGame()
     QVERIFY2(QTest::qWaitFor([&observerDropped]() { return observerDropped; }, peerDroppedWithinMs), "the server kept an observer after its game ended");
     QTRY_COMPARE_WITH_TIMEOUT(server.status().value(u"rooms"_s).toInt(), 0, peerDroppedWithinMs);
 
-    const qsizetype agentsAfterGame = server.findChildren<Agent *>().size();
+    const qsizetype agentsAfterGame = serverAgentCount(server);
     {
         QJsonObject value;
         value.insert(u"observerName"_s, u"watcher"_s);
         value.insert(u"playerName"_s, p1->objectName());
         refused(Packet(Protocol::NotifyObserve, value).serialize().append('\n'), u"no game in progress"_s);
     }
-    QCOMPARE(server.findChildren<Agent *>().size(), agentsAfterGame);
+    QCOMPARE(serverAgentCount(server), agentsAfterGame);
     QCOMPARE(server.status().value(u"rooms"_s).toInt(), 0);
     QCOMPARE(server.status().value(u"players"_s).toInt(), 0);
 }
