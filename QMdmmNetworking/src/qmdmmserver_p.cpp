@@ -384,6 +384,17 @@ void ServerP::observe(Socket *socket, const QJsonValue &packetValue)
         // A peer that closes its connection ends its view there; the entry is not kept for a
         // socket nothing can go out on.
         connect(socket, &Socket::socketDisconnected, this, [this, socket] { forgetObserver(socket); });
+
+        // The silence deadline a signed-in connection carries (see ServerConnectionP): an observer
+        // has no connection object of its own to own that timer, so the server keeps the same one
+        // on the socket. Every packet the observer sends starts it over (see socketPacketReceived).
+        QTimer *silenceDeadline = new QTimer(socket);
+        silenceDeadline->setInterval(heartbeatSilenceTimeout * 1000);
+        silenceDeadline->setSingleShot(true);
+        silenceDeadline->setObjectName(u"observerSilenceDeadline"_s);
+        connect(silenceDeadline, &QTimer::timeout, socket,
+                [socket] { socket->setError({.code = Socket::ProtocolError, .errorString = u"the peer has sent nothing for %1 second(s)"_s.arg(heartbeatSilenceTimeout)}); });
+        silenceDeadline->start();
     }
 
     observers.insert(socket, Observer {.socket = socket, .observerName = observerName, .playerName = playerName, .runner = room, .anchor = anchor, .reader = std::move(reader)});
@@ -687,6 +698,14 @@ void ServerP::socketPacketReceived(const QMdmmCore::Packet &packet)
 
     if (socket == nullptr)
         return;
+
+    // An observer's silence deadline starts over with every packet it sends, as a signed-in
+    // connection's does (see ServerConnectionP): the deadline is about silence, not about a
+    // particular kind of traffic.
+    if (observers.contains(socket)) {
+        if (QTimer *deadline = socket->findChild<QTimer *>(u"observerSilenceDeadline"_s); deadline != nullptr)
+            deadline->start();
+    }
 
     if (packet.type() == QMdmmCore::Protocol::TypeNotify) {
         if ((packet.notifyId() & QMdmmCore::Protocol::NotifyToServerMask) != 0) {

@@ -178,11 +178,11 @@ and is watched by the silence deadline below instead.
 ## Silence and the heartbeat
 
 A client that holds a connection pings: `NotifyPingServer` every 30 seconds, answered with
-`NotifyPongServer`. The server watches each signed-in connection for that traffic, and for
-any other -- every packet a peer sends counts, so a client answering requests does not have
-to ping as well, and a client that pings does not have to be in a game. A connection whose
-peer sends nothing at all for 90 seconds -- three ping intervals, so one or two missed ones
-are a busy moment and three are a peer that is no longer there -- is dropped with a
+`NotifyPongServer`. The server watches each signed-in connection, and each observer connection,
+for that traffic, and for any other -- every packet a peer sends counts, so a client answering
+requests does not have to ping as well, and a client that pings does not have to be in a game. A
+connection whose peer sends nothing at all for 90 seconds -- three ping intervals, so one or two
+missed ones are a busy moment and three are a peer that is no longer there -- is dropped with a
 `Socket::ProtocolError`.
 
 This deadline is not the request timer and is not configured by `requestTimeout`: a server

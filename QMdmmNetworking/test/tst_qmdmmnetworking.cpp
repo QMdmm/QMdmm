@@ -464,6 +464,7 @@ private slots:
     void server_acceptsAnObserverOnlyForARunningGame();
     void server_turnsAwayAnObserverWithoutARunningGame();
     void server_observerFollowsTheSeatView();
+    void server_reapsAnObserverThatGoesSilent();
 };
 
 // A room that is not full has not started a game yet: a dropped socket removes the player
@@ -5188,6 +5189,126 @@ void tst_QMdmmNetworking::server_observerFollowsTheSeatView()
     });
     p1->agent()->speak(u"after the watcher left"_s);
     QTRY_COMPARE_WITH_TIMEOUT(heardAfterClose, u"after the watcher left"_s, spokenTextArrivesWithinMs);
+}
+
+// The observer connection carries the silence deadline a signed-in connection does: armed when the
+// observe is accepted, restarted by every packet the observer sends, and fired it drops the
+// connection with a protocol error naming the silence. The room is untouched.
+void tst_QMdmmNetworking::server_reapsAnObserverThatGoesSilent()
+{
+    // Waits: each covers one loopback handshake or one answer with the server in the same process;
+    // the case takes about 2.5 s here in full, most of that the fixed pause in the middle.
+    constexpr int playerSitsDownWithinMs = 5000;
+    constexpr int peerConnectsWithinMs = 5000;
+    constexpr int versionArrivesWithinMs = 5000;
+    constexpr int peerDroppedWithinMs = 10000;
+    constexpr int pongArrivesWithinMs = 5000;
+    constexpr int deadlineRestartsWithinMs = 5000;
+    // A few event loop turns to see that the accepted observe leaves the connection up before the
+    // deadline's state is read; the ping that follows proves it as well.
+    constexpr int stillConnectedCheckMs = 300;
+
+    LogicConfiguration conf = LogicConfiguration::defaults();
+
+    ServerConfiguration serverConf = ServerConfiguration::defaults();
+    serverConf.setPlayerNumPerRoom(2);
+    serverConf.setTcpPort(16404);
+    serverConf.setLocalEnabled(false);
+    serverConf.setWebsocketEnabled(false);
+    serverConf.setRequestTimeout(0);
+    serverConf.setSignInTimeout(60);
+
+    Server server(serverConf, conf);
+    QVERIFY(server.listen());
+
+    const QString host = u"qmdmm://localhost:16404"_s;
+
+    auto *p1 = new Client(ClientConfiguration(), &server);
+    auto *p2 = new Client(ClientConfiguration(), &server);
+    QVERIFY(p1->connectToHost(host, Data::StateOnline));
+    QTRY_VERIFY_WITH_TIMEOUT(p1->room() != nullptr && p1->room()->player(p1->objectName()) != nullptr, playerSitsDownWithinMs);
+    QVERIFY(p2->connectToHost(host, Data::StateOnlineBot));
+    QTRY_VERIFY_WITH_TIMEOUT(p1->room() != nullptr && p1->room()->player(p2->objectName()) != nullptr, playerSitsDownWithinMs);
+    QTRY_COMPARE_WITH_TIMEOUT(server.status().value(u"games"_s).toInt(), 1, playerSitsDownWithinMs);
+
+    // Declared before the socket for the same reason as the flag in the accepting case: destroying
+    // the socket emits disconnected, which runs the lambda that writes it.
+    bool observerDropped = false;
+    int pongs = 0;
+
+    QTcpSocket observer;
+    observer.connectToHost(QHostAddress::LocalHost, 16404);
+    QVERIFY(observer.waitForConnected(peerConnectsWithinMs));
+    QObject::connect(&observer, &QAbstractSocket::disconnected, &observer, [&observerDropped]() { observerDropped = true; });
+    QVERIFY2(QTest::qWaitFor([&observer]() { return observer.canReadLine(); }, versionArrivesWithinMs), "the server never introduced the observer's connection");
+
+    QObject::connect(&observer, &QAbstractSocket::readyRead, &observer, [&observer, &pongs]() {
+        while (observer.canReadLine()) {
+            const Packet packet = Packet::fromJson(observer.readLine());
+            if (packet.type() == Protocol::TypeNotify && packet.notifyId() == Protocol::NotifyPongServer)
+                ++pongs;
+        }
+    });
+
+    // Why the connection went away, recorded as it goes: the socket is gone once the connection
+    // lets go of it.
+    QString dropReason;
+    for (Socket *socket : server.findChildren<Socket *>()) {
+        connect(socket, &Socket::socketDisconnected, &server, [socket, &dropReason]() {
+            if (socket->error().has_value() && socket->error()->code == Socket::ProtocolError)
+                dropReason = socket->error()->errorString;
+        });
+    }
+
+    QJsonObject observeValue;
+    observeValue.insert(u"observerName"_s, u"silent watcher"_s);
+    observeValue.insert(u"playerName"_s, p1->objectName());
+    observer.write(Packet(Protocol::NotifyObserve, observeValue).serialize().append('\n'));
+    observer.flush();
+
+    QTest::qWait(stillConnectedCheckMs);
+    QVERIFY2(!observerDropped, "the server turned away an observe of a running game");
+
+    QTimer *deadline = nullptr;
+    const QList<QTimer *> timers = server.findChildren<QTimer *>();
+    for (QTimer *timer : timers) {
+        if (timer->objectName() == u"observerSilenceDeadline"_s)
+            deadline = timer;
+    }
+    QVERIFY2(deadline != nullptr, "the observer connection carries no silence deadline");
+
+    // The interval is pinned for the same reason as the signed-in connection's deadline: the client
+    // pings every 30 seconds, and this is three of those. Changing the constant is changing what
+    // this case says, and the failure should say so.
+    QCOMPARE(deadline->interval(), 90000);
+    QVERIFY(deadline->isSingleShot());
+    QVERIFY(deadline->isActive());
+
+    // Long enough that a deadline which is not restarted has visibly less than its interval left.
+    QTest::qWait(2000);
+    const std::int64_t leftBeforePing = deadline->remainingTime();
+    QVERIFY2(leftBeforePing > 80000 && leftBeforePing <= 88500, "the deadline did not start when the observe was accepted");
+
+    observer.write(Packet(Protocol::NotifyPingServer, QJsonValue(qint64(0))).serialize().append('\n'));
+    observer.flush();
+
+    // The ping is answered -- proof it arrived -- and the deadline is back near a whole interval,
+    // which is what the restart did.
+    QTRY_COMPARE_WITH_TIMEOUT(pongs, 1, pongArrivesWithinMs);
+    QTRY_VERIFY_WITH_TIMEOUT(deadline->remainingTime() > leftBeforePing + 1000, deadlineRestartsWithinMs);
+
+    // Fire the deadline instead of waiting out its interval: the observer is dropped with the
+    // silence as the reason, and the players are untouched.
+    deadline->setInterval(0);
+    deadline->start();
+    QVERIFY2(QTest::qWaitFor([&observerDropped]() { return observerDropped; }, peerDroppedWithinMs), "the server kept an observer that had stopped speaking");
+    QVERIFY2(dropReason.contains(u"sent nothing"_s), qPrintable(u"expected the recorded reason to say the observer had stopped speaking, got \"%1\""_s.arg(dropReason)));
+
+    QVERIFY(p1->isConnected());
+    QVERIFY(p2->isConnected());
+    QCOMPARE(server.status().value(u"rooms"_s).toInt(), 1);
+    QCOMPARE(server.status().value(u"games"_s).toInt(), 1);
+    QCOMPARE(server.status().value(u"players"_s).toInt(), 2);
 }
 
 // The settings a client is held to arrive as QMdmmCore::SessionConfiguration, while the server
