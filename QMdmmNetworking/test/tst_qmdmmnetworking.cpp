@@ -4796,12 +4796,18 @@ void tst_QMdmmNetworking::server_acceptsAnObserverOnlyForARunningGame()
 
     const qsizetype agentsBefore = serverAgentCount(server);
 
+    // The dropped flag and the pong count are written from lambdas whose context is the socket
+    // below: destroying the socket emits disconnected, which runs the lambda. Declared before the
+    // socket, they are destroyed after it, so the write from that emission lands in storage that
+    // is still alive; declared where they are used, they would already be gone (AddressSanitizer
+    // calls that stack-use-after-scope).
+    bool peerDropped = false;
+    int pongs = 0;
+
     QTcpSocket peer;
     peer.connectToHost(QHostAddress::LocalHost, 16401);
     QVERIFY(peer.waitForConnected(peerConnectsWithinMs));
 
-    bool peerDropped = false;
-    int pongs = 0;
     QObject::connect(&peer, &QAbstractSocket::disconnected, &peer, [&peerDropped]() { peerDropped = true; });
 
     // The version packet is the server accepting the connection -- and arming the deadline below.
@@ -4891,10 +4897,13 @@ void tst_QMdmmNetworking::server_turnsAwayAnObserverWithoutARunningGame()
         };
         const qsizetype before = matchingErrors();
 
+        // Declared before the socket for the same reason as the flag in the accepting case: the
+        // socket's destructor emits disconnected, which runs the lambda that writes it.
+        bool peerDropped = false;
+
         QTcpSocket peer;
         peer.connectToHost(QHostAddress::LocalHost, 16402);
         QVERIFY2(peer.waitForConnected(peerConnectsWithinMs), "the refused peer never connected");
-        bool peerDropped = false;
         QObject::connect(&peer, &QAbstractSocket::disconnected, &peer, [&peerDropped]() { peerDropped = true; });
         QVERIFY2(QTest::qWaitFor([&peer]() { return peer.canReadLine(); }, versionArrivesWithinMs), "the server never introduced the refused peer's connection");
 
@@ -4949,12 +4958,15 @@ void tst_QMdmmNetworking::server_turnsAwayAnObserverWithoutARunningGame()
     QTRY_COMPARE_WITH_TIMEOUT(server.status().value(u"games"_s).toInt(), 1, playerSitsDownWithinMs);
     const qsizetype agentsWithFullRoom = serverAgentCount(server);
 
+    // Declared before the socket for the same reason as the flag in the accepting case: the
+    // socket's destructor emits disconnected, which runs the lambda that writes it.
+    bool observerDropped = false;
+    int pongs = 0;
+
     QTcpSocket observer;
     observer.connectToHost(QHostAddress::LocalHost, 16402);
     QVERIFY(observer.waitForConnected(peerConnectsWithinMs));
 
-    bool observerDropped = false;
-    int pongs = 0;
     QObject::connect(&observer, &QAbstractSocket::disconnected, &observer, [&observerDropped]() { observerDropped = true; });
     QVERIFY2(QTest::qWaitFor([&observer]() { return observer.canReadLine(); }, versionArrivesWithinMs), "the server never introduced the observer's connection");
 
