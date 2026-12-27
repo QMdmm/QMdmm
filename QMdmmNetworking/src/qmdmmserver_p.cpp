@@ -45,9 +45,10 @@ bool parseAgentState(const QJsonValue &v, QMdmmCore::Data::AgentState *out)
     return true;
 }
 
-// How often the observers' records are read for lines appended since the last read. A new event is
-// to reach an observer within a second, and a poll this short leaves the event loop's own lateness
-// between a line being appended and going out.
+// How often the observers' records are read for lines appended since the last read. The timer
+// wakes this read once per interval and hands over the lines the records gained since the
+// previous wake; how soon after a line is appended it goes out is left to the timer and the event
+// loop.
 constexpr int observerFollowIntervalMs = 100;
 
 } // namespace
