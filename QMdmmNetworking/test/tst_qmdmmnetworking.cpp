@@ -465,6 +465,7 @@ private slots:
     void server_turnsAwayAnObserverWithoutARunningGame();
     void server_observerFollowsTheSeatView();
     void server_reapsAnObserverThatGoesSilent();
+    void server_observerGetsTheGameOverLineBeforeItsClose();
 };
 
 // A room that is not full has not started a game yet: a dropped socket removes the player
@@ -5309,6 +5310,197 @@ void tst_QMdmmNetworking::server_reapsAnObserverThatGoesSilent()
     QCOMPARE(server.status().value(u"rooms"_s).toInt(), 1);
     QCOMPARE(server.status().value(u"games"_s).toInt(), 1);
     QCOMPARE(server.status().value(u"players"_s).toInt(), 2);
+}
+
+// The observer's view reaches the end of the game it watches. The seat's record is closed when its
+// NotifyGameOver line goes in, and the observer's connection is closed with the game: the line was
+// appended after the last follow poll, so it reaches the observer only if the lines appended since
+// that poll are handed over before the close.
+void tst_QMdmmNetworking::server_observerGetsTheGameOverLineBeforeItsClose()
+{
+    // Waits: each covers one loopback handshake, one answer or one round played in this process.
+    // The bounds are several times what those cost locally; the round itself is dealt in a
+    // fraction of a second here.
+    constexpr int playerSitsDownWithinMs = 5000;
+    constexpr int peerConnectsWithinMs = 5000;
+    constexpr int versionArrivesWithinMs = 5000;
+    // The history is handed over on the first follow poll after the observe is accepted.
+    constexpr int historyArrivesWithinMs = 5000;
+    constexpr int gameOverArrivesWithinMs = 15000;
+    // The close belongs to the game over, so it follows the round rather than being waited out.
+    constexpr int peerDroppedWithinMs = 15000;
+
+    // The observer's close must not leave a warning from the follow behind.
+    QTest::failOnWarning(QRegularExpression(u"the view of .* stops here"_s));
+
+    // A game that is over after one round (the setup of server_keepsOneFilePerConnection): the
+    // one kill this round can produce leaves the killer with a single upgrade point to spend, and
+    // spending it leaves that player with nothing left to upgrade.
+    LogicConfiguration conf = LogicConfiguration::defaults();
+    conf.setInitialMaxHp(1);
+    conf.setMaximumMaxHp(1);
+    conf.setInitialKnifeDamage(1);
+    conf.setMaximumKnifeDamage(2);
+    conf.setInitialHorseDamage(1);
+    conf.setMaximumHorseDamage(1);
+    conf.setPunishHpModifier(0); // no self-punish for slashing, so the killer survives its own round
+
+    ServerConfiguration serverConf = ServerConfiguration::defaults();
+    serverConf.setPlayerNumPerRoom(2);
+    serverConf.setTcpPort(16405);
+    serverConf.setLocalEnabled(false);
+    serverConf.setWebsocketEnabled(false);
+    serverConf.setRequestTimeout(0);
+
+    Server server(serverConf, conf);
+    QVERIFY(server.listen());
+
+    const QString host = u"qmdmm://localhost:16405"_s;
+
+    auto *p1 = new Client(ClientConfiguration(), &server);
+    auto *p2 = new Client(ClientConfiguration(), &server);
+
+    // Answers are held until the observer has been accepted and its history handed over: the
+    // requests go out as soon as the room fills, and a round this short would otherwise be played
+    // out before anyone asked to watch it.
+    bool playing = false;
+    bool p1Picked = false;
+    bool p2Picked = false;
+
+    auto *p1Agent = p1->agent();
+    auto *p2Agent = p2->agent();
+
+    connect(p1Agent, &Agent::rockPaperScissorsRequested, &server, [&playing, &p1Picked, p1Agent]() {
+        if (playing)
+            p1Agent->rockPaperScissors(Data::Rock);
+        else
+            p1Picked = true;
+    });
+    connect(p2Agent, &Agent::rockPaperScissorsRequested, &server, [&playing, &p2Picked, p2Agent]() {
+        if (playing)
+            p2Agent->rockPaperScissors(Data::Scissors);
+        else
+            p2Picked = true;
+    });
+
+    // What the players answer once the game is theirs to play: each answers the requests that are
+    // not its move, and the two picks differ -- the same pick on both sides is a tie, and a round
+    // of ties is a round that never gets anywhere. p1 wins every rock-paper-scissors (Rock against
+    // Scissors), so it is the player who acts: buy a knife, walk to the village, walk to p2's
+    // place, slash it. p2 is left with one hit point and never moves.
+    const auto answerOrders = [&server](Agent *agent) {
+        connect(agent, &Agent::actionOrderRequested, &server, [agent](const QList<int> &remainedOrders, int, int selectionNum) {
+            QList<int> order;
+            for (int i = 0; i < selectionNum && i < remainedOrders.size(); ++i)
+                order << remainedOrders.at(i);
+            agent->actionOrder(order);
+        });
+    };
+    answerOrders(p1Agent);
+    answerOrders(p2Agent);
+
+    int step = 0;
+    connect(p1Agent, &Agent::actionRequested, &server, [p1, p2, &step](int) {
+        Agent *agent = p1->agent();
+        switch (++step) {
+        case 1:
+            agent->action(Data::BuyKnife, {}, 0);
+            break;
+        case 2:
+            agent->action(Data::Move, {}, Data::Village);
+            break;
+        case 3:
+            agent->action(Data::Move, {}, p1->room()->player(p2->objectName())->place());
+            break;
+        case 4:
+            agent->action(Data::Slash, p2->objectName(), 0);
+            break;
+        default:
+            agent->action(Data::DoNothing, {}, 0);
+            break;
+        }
+    });
+    connect(p2Agent, &Agent::actionRequested, &server, [p2Agent](int) { p2Agent->action(Data::DoNothing, {}, 0); });
+
+    // The upgrade point goes into the knife, which is the only stat this game leaves room in. The
+    // reply is what the room mirror says is feasible rather than an empty one: the server's
+    // fallback would have to spend the point somewhere, and there is nowhere left.
+    const auto answerUpgrades = [&server](Client *player) {
+        Agent *agent = player->agent();
+        connect(agent, &Agent::upgradeRequested, &server, [player, agent](int remainingTimes) {
+            QList<Data::UpgradeItem> items;
+            Room *room = player->room();
+            Player *me = room != nullptr ? room->player(player->objectName()) : nullptr;
+            const int knifeLeft = me != nullptr ? me->upgradeKnifeRemainingTimes() : 0;
+            for (int i = 0; i < remainingTimes && i < knifeLeft; ++i)
+                items << Data::UpgradeKnife;
+            agent->upgrade(items);
+        });
+    };
+    answerUpgrades(p1);
+    answerUpgrades(p2);
+
+    // Declared before the socket for the same reason as the flag in the accepting case: destroying
+    // the socket emits disconnected, which runs the lambda that writes it.
+    bool observerDropped = false;
+    bool p1Over = false;
+    bool p2Over = false;
+    QStringList winners;
+    QList<Packet> observed;
+
+    connect(p1Agent, &Agent::gameOverNotified, &server, [&p1Over, &winners](const QStringList &playerNames) {
+        p1Over = true;
+        winners = playerNames;
+    });
+    connect(p2Agent, &Agent::gameOverNotified, &server, [&p2Over](const QStringList &) { p2Over = true; });
+
+    QVERIFY(p1->connectToHost(host, Data::StateOnline));
+    QTRY_VERIFY_WITH_TIMEOUT(p1->room() != nullptr && p1->room()->player(p1->objectName()) != nullptr, playerSitsDownWithinMs);
+    QVERIFY(p2->connectToHost(host, Data::StateOnlineBot));
+    QTRY_VERIFY_WITH_TIMEOUT(p1->room() != nullptr && p1->room()->player(p2->objectName()) != nullptr, playerSitsDownWithinMs);
+    QTRY_COMPARE_WITH_TIMEOUT(server.status().value(u"games"_s).toInt(), 1, playerSitsDownWithinMs);
+
+    QTcpSocket observer;
+    observer.connectToHost(QHostAddress::LocalHost, 16405);
+    QVERIFY(observer.waitForConnected(peerConnectsWithinMs));
+    QObject::connect(&observer, &QAbstractSocket::disconnected, &observer, [&observerDropped]() { observerDropped = true; });
+    QVERIFY2(QTest::qWaitFor([&observer]() { return observer.canReadLine(); }, versionArrivesWithinMs), "the server never introduced the observer's connection");
+    QCOMPARE(Packet::fromJson(observer.readLine()).notifyId(), Protocol::NotifyVersion);
+
+    QObject::connect(&observer, &QAbstractSocket::readyRead, &observer, [&observer, &observed]() {
+        while (observer.canReadLine())
+            observed.append(Packet::fromJson(observer.readLine()));
+    });
+
+    QJsonObject observeValue;
+    observeValue.insert(u"observerName"_s, u"watcher"_s);
+    observeValue.insert(u"playerName"_s, p1->objectName());
+    observer.write(Packet(Protocol::NotifyObserve, observeValue).serialize().append('\n'));
+    observer.flush();
+
+    // The observer's view starts from the first line of the seat's record, the configuration the
+    // seat joined under: its arrival is what says the observe was accepted and is being followed.
+    QTRY_VERIFY_WITH_TIMEOUT(!observed.isEmpty(), historyArrivesWithinMs);
+    QCOMPARE(observed.first().type(), Protocol::TypeNotify);
+    QCOMPARE(observed.first().notifyId(), Protocol::NotifyConfiguration);
+
+    // The game plays out from here, the round ending on the line the seat's record is closed with.
+    playing = true;
+    if (p1Picked)
+        p1Agent->rockPaperScissors(Data::Rock);
+    if (p2Picked)
+        p2Agent->rockPaperScissors(Data::Scissors);
+
+    QVERIFY2(QTest::qWaitFor([&p1Over, &p2Over]() { return p1Over && p2Over; }, gameOverArrivesWithinMs), "the game never reached its end");
+    QVERIFY2(QTest::qWaitFor([&observerDropped]() { return observerDropped; }, peerDroppedWithinMs), "the server kept an observer after its game ended");
+
+    // The stream's last packet is the game's last line, with the winners the game was over with.
+    QVERIFY2(!observed.isEmpty(), "the observer was handed nothing");
+    const Packet last = observed.last();
+    QCOMPARE(last.type(), Protocol::TypeNotify);
+    QCOMPARE(last.notifyId(), Protocol::NotifyGameOver);
+    QCOMPARE(last.value().toArray(), QJsonArray::fromStringList(winners));
+    QVERIFY(winners.contains(p1->objectName()));
 }
 
 // The settings a client is held to arrive as QMdmmCore::SessionConfiguration, while the server

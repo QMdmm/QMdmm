@@ -158,7 +158,8 @@ agent; the server accepts it only while that seat's game is in progress and clos
 ends. What it is sent is that seat's view: the notifications from agents in the seat's record --
 the room's configuration the seat joined under, the players, and the events of the game -- from the
 start of that record onward, followed as the game appends to it. Notifications from the server,
-requests, replies and the seat's own up-link packets are not part of the view.
+requests, replies and the seat's own up-link packets are not part of the view. The record's last
+line is the game's `NotifyGameOver`, and it is handed over before the connection is closed.
 
 `agentState` in a sign-in is a self-declaration, not a privilege: when it is a whole number from
 0 to 255 -- the state is a flag set over a byte, so every such value is a legal combination -- the

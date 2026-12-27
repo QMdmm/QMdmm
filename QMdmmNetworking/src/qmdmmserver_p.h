@@ -52,6 +52,7 @@ public:
     void stateChange(Socket *socket, const QJsonValue &packetValue);
     void observe(Socket *socket, const QJsonValue &packetValue);
     void followObservers();
+    void followObserver(Socket *socket);
     void forgetObserver(Socket *socket);
 
     void introduceSocket(Socket *socket);

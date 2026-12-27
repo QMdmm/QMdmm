@@ -402,56 +402,63 @@ void ServerP::observe(Socket *socket, const QJsonValue &packetValue)
         observerFollow->start();
 }
 
-// Hands each observer the lines its anchor's record appended since the last turn. Called on the
-// follow timer; a line is put on the observer's socket as soon as it is read, so an observer that
-// reads slowly falls behind in its socket buffer rather than holding up the room (the stream has
-// no backpressure of its own).
+// Hands one observer the lines its anchor's record appended since that observer's last turn. A
+// line is put on the observer's socket as soon as it is read, so an observer that reads slowly
+// falls behind in its socket buffer rather than holding up the room (the stream has no
+// backpressure of its own). A reader that cannot go on -- the file unreadable, or a line no record
+// line can be made of -- warns, drops the entry and closes the connection.
+void ServerP::followObserver(Socket *socket)
+{
+    const QHash<Socket *, Observer>::const_iterator found = observers.constFind(socket);
+    if (found == observers.constEnd())
+        return;
+
+    // Copied out of the entry before anything is sent: a send that drops the socket erases the
+    // entry, and a reference into it would not survive that.
+    const QString playerName = found.value().playerName;
+    const QString observerName = found.value().observerName;
+    const QPointer<Socket> guardedSocket = found.value().socket;
+    const std::shared_ptr<TranscriptReaderP> reader = found.value().reader;
+    if (reader == nullptr)
+        return;
+
+    if (!reader->readMore()) {
+        qWarning().noquote() << u"the view of "_s + playerName + u" for "_s + observerName + u" stops here: "_s + reader->errorString();
+        forgetObserver(socket);
+        if (guardedSocket != nullptr)
+            guardedSocket->disconnectFromHost();
+        return;
+    }
+
+    RecordLine line;
+    while (reader->nextLine(line)) {
+        QMdmmCore::Packet packet;
+        if (!handedOverPacket(line, &packet))
+            continue;
+        // A previous send may have dropped this observer: with the entry gone, the rest of its
+        // lines have nowhere to go, and the reader goes with the entry.
+        if (!observers.contains(socket) || guardedSocket == nullptr)
+            break;
+        emit guardedSocket->sendPacket(packet);
+    }
+
+    if (!reader->errorString().isEmpty()) {
+        qWarning().noquote() << u"the view of "_s + playerName + u" for "_s + observerName + u" stops here: "_s + reader->errorString();
+        forgetObserver(socket);
+        if (guardedSocket != nullptr)
+            guardedSocket->disconnectFromHost();
+    }
+}
+
+// Hands every observer the lines its anchor's record appended since the last turn. Called on the
+// follow timer.
 void ServerP::followObservers()
 {
     // The keys are taken first because handing a line over puts it on the wire, and a socket that
     // fails there drops out of the table while this loop is running.
     const QList<Socket *> sockets = observers.keys();
-    for (Socket *socket : sockets) {
-        const QHash<Socket *, Observer>::const_iterator found = observers.constFind(socket);
-        if (found == observers.constEnd())
-            continue;
-
-        // Copied out of the entry before anything is sent: a send that drops the socket erases the
-        // entry, and a reference into it would not survive that.
-        const QString playerName = found.value().playerName;
-        const QString observerName = found.value().observerName;
-        const QPointer<Socket> guardedSocket = found.value().socket;
-        const std::shared_ptr<TranscriptReaderP> reader = found.value().reader;
-        if (reader == nullptr)
-            continue;
-
-        if (!reader->readMore()) {
-            qWarning().noquote() << u"the view of "_s + playerName + u" for "_s + observerName + u" stops here: "_s + reader->errorString();
-            forgetObserver(socket);
-            if (guardedSocket != nullptr)
-                guardedSocket->disconnectFromHost();
-            continue;
-        }
-
-        RecordLine line;
-        while (reader->nextLine(line)) {
-            QMdmmCore::Packet packet;
-            if (!handedOverPacket(line, &packet))
-                continue;
-            // A previous send may have dropped this observer: with the entry gone, the rest of its
-            // lines have nowhere to go, and the reader goes with the entry.
-            if (!observers.contains(socket) || guardedSocket == nullptr)
-                break;
-            emit guardedSocket->sendPacket(packet);
-        }
-
-        if (!reader->errorString().isEmpty()) {
-            qWarning().noquote() << u"the view of "_s + playerName + u" for "_s + observerName + u" stops here: "_s + reader->errorString();
-            forgetObserver(socket);
-            if (guardedSocket != nullptr)
-                guardedSocket->disconnectFromHost();
-        }
-    }
+    for (Socket *socket : sockets)
+        followObserver(socket);
 
     if (observers.isEmpty() && observerFollow->isActive())
         observerFollow->stop();
@@ -727,12 +734,18 @@ void ServerP::logicRunnerGameOver()
 
         // The game the observers of this room were watching is over, which is the end of their
         // stream: they are closed the ordinary way, no error recorded -- no packet was at fault.
+        // The record of each seat they follow was closed with its game over line (see
+        // ServerConnectionP::recordPacket), which the follow timer may not have reached yet. The
+        // lines appended since the last poll are handed over first: closed here in the same turn
+        // that line was written, the connection would never carry the end of the game.
         QList<Socket *> closing;
         for (QHash<Socket *, Observer>::const_iterator it = observers.constBegin(); it != observers.constEnd(); ++it) {
             if (it.value().runner == runner)
                 closing.append(it.value().socket.data());
         }
         for (Socket *socket : std::as_const(closing)) {
+            if (socket != nullptr)
+                followObserver(socket);
             forgetObserver(socket);
             if (socket != nullptr)
                 socket->disconnectFromHost();
