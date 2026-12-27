@@ -206,6 +206,14 @@ void ServerP::signIn(Socket *socket, const QJsonValue &packetValue)
             }
         }
 
+        // A connection that already observes keeps watching: the handshake is taken in place of a
+        // sign-in, not on top of it. An observer that could sign in afterwards would be a seat in
+        // one room while the end of the game it watched closed its connection.
+        if (observers.contains(socket)) {
+            socket->setError({.code = Socket::ProtocolError, .errorString = u"the connection is already an observer"_s});
+            return;
+        }
+
         // Reconnect path: a reconnecting player may live in ANY room, not just `current`. `current`
         // only tracks the room currently recruiting players; full rooms keep running in the
         // background and are deleted later on gameOver. So scan every LogicRunner child for the

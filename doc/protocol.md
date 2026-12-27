@@ -161,6 +161,11 @@ start of that record onward, followed as the game appends to it. Notifications f
 requests, replies and the seat's own up-link packets are not part of the view. The record's last
 line is the game's `NotifyGameOver`, and it is handed over before the connection is closed.
 
+A connection that has taken one role keeps it for as long as it stays open. A `NotifyObserve`
+from a connection that already carries a seat, and a `NotifySignIn` from a connection accepted as
+an observer, are each a protocol error that drops the connection: changing roles takes a new
+connection.
+
 `agentState` in a sign-in is a self-declaration, not a privilege: when it is a whole number from
 0 to 255 -- the state is a flag set over a byte, so every such value is a legal combination -- the
 server stores it as sent, and neither trusts nor enforces the flags that say the player is managed

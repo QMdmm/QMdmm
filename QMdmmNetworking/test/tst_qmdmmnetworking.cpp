@@ -466,6 +466,7 @@ private slots:
     void server_observerFollowsTheSeatView();
     void server_reapsAnObserverThatGoesSilent();
     void server_observerGetsTheGameOverLineBeforeItsClose();
+    void server_turnsAwayASignInFromAnObserver();
 };
 
 // A room that is not full has not started a game yet: a dropped socket removes the player
@@ -5501,6 +5502,121 @@ void tst_QMdmmNetworking::server_observerGetsTheGameOverLineBeforeItsClose()
     QCOMPARE(last.notifyId(), Protocol::NotifyGameOver);
     QCOMPARE(last.value().toArray(), QJsonArray::fromStringList(winners));
     QVERIFY(winners.contains(p1->objectName()));
+}
+
+// A connection that observes keeps that role: a sign-in from the observer's socket is turned away
+// the way an observe from a player's connection is, so the socket becomes no seat, nothing is built
+// for it, and the room it was watching can end without touching a game elsewhere.
+void tst_QMdmmNetworking::server_turnsAwayASignInFromAnObserver()
+{
+    // Waits: each covers one loopback handshake, one answer or one poll turn of the record follow,
+    // with the server in the same process; the bounds are several times what those cost locally.
+    constexpr int playerSitsDownWithinMs = 5000;
+    constexpr int peerConnectsWithinMs = 5000;
+    constexpr int versionArrivesWithinMs = 5000;
+    constexpr int historyArrivesWithinMs = 5000;
+    constexpr int peerDroppedWithinMs = 10000;
+    constexpr int roomGoneWithinMs = 10000;
+    // A few event loop turns after the refusal, to see that nothing was built for the refused
+    // sign-in.
+    constexpr int stillUntouchedCheckMs = 300;
+
+    LogicConfiguration conf = LogicConfiguration::defaults();
+
+    ServerConfiguration serverConf = ServerConfiguration::defaults();
+    serverConf.setPlayerNumPerRoom(2);
+    serverConf.setTcpPort(16406);
+    serverConf.setLocalEnabled(false);
+    serverConf.setWebsocketEnabled(false);
+    serverConf.setRequestTimeout(0);
+    serverConf.setSignInTimeout(60);
+
+    Server server(serverConf, conf);
+    QVERIFY(server.listen());
+
+    const QString host = u"qmdmm://localhost:16406"_s;
+
+    // Two rooms: p1 and p2 fill the first one and start its game; p3 sits alone in the second.
+    auto *p1 = new Client(ClientConfiguration(), &server);
+    auto *p2 = new Client(ClientConfiguration(), &server);
+    auto *p3 = new Client(ClientConfiguration(), &server);
+    QVERIFY(p1->connectToHost(host, Data::StateOnline));
+    QTRY_VERIFY_WITH_TIMEOUT(p1->room() != nullptr && p1->room()->player(p1->objectName()) != nullptr, playerSitsDownWithinMs);
+    QVERIFY(p2->connectToHost(host, Data::StateOnlineBot));
+    QTRY_VERIFY_WITH_TIMEOUT(p1->room() != nullptr && p1->room()->player(p2->objectName()) != nullptr, playerSitsDownWithinMs);
+    QTRY_COMPARE_WITH_TIMEOUT(server.status().value(u"games"_s).toInt(), 1, playerSitsDownWithinMs);
+    QVERIFY(p3->connectToHost(host, Data::StateOnlineBot));
+    QTRY_VERIFY_WITH_TIMEOUT(p3->room() != nullptr && p3->room()->player(p3->objectName()) != nullptr, playerSitsDownWithinMs);
+    QCOMPARE(server.status().value(u"rooms"_s).toInt(), 2);
+    QCOMPARE(server.status().value(u"games"_s).toInt(), 1);
+    QCOMPARE(server.status().value(u"players"_s).toInt(), 3);
+
+    const qsizetype agentsBefore = serverAgentCount(server);
+
+    // Declared before the socket for the same reason as the flag in the accepting case: the
+    // socket's destructor emits disconnected, which runs the lambda that writes it.
+    bool observerDropped = false;
+    QList<Packet> observed;
+
+    QTcpSocket observer;
+    observer.connectToHost(QHostAddress::LocalHost, 16406);
+    QVERIFY(observer.waitForConnected(peerConnectsWithinMs));
+    QObject::connect(&observer, &QAbstractSocket::disconnected, &observer, [&observerDropped]() { observerDropped = true; });
+    QVERIFY2(QTest::qWaitFor([&observer]() { return observer.canReadLine(); }, versionArrivesWithinMs), "the server never introduced the observer's connection");
+    QCOMPARE(Packet::fromJson(observer.readLine()).notifyId(), Protocol::NotifyVersion);
+
+    QObject::connect(&observer, &QAbstractSocket::readyRead, &observer, [&observer, &observed]() {
+        while (observer.canReadLine())
+            observed.append(Packet::fromJson(observer.readLine()));
+    });
+
+    QJsonObject observeValue;
+    observeValue.insert(u"observerName"_s, u"watcher"_s);
+    observeValue.insert(u"playerName"_s, p1->objectName());
+    observer.write(Packet(Protocol::NotifyObserve, observeValue).serialize().append('\n'));
+    observer.flush();
+
+    // The first line of the seat's record arriving says the observe was accepted.
+    QTRY_VERIFY_WITH_TIMEOUT(!observed.isEmpty(), historyArrivesWithinMs);
+    QCOMPARE(observed.first().type(), Protocol::TypeNotify);
+    QCOMPARE(observed.first().notifyId(), Protocol::NotifyConfiguration);
+
+    // Why the observer's connection went away, recorded as it goes: the socket is gone once the
+    // connection lets go of it.
+    QString dropReason;
+    for (Socket *socket : server.findChildren<Socket *>()) {
+        connect(socket, &Socket::socketDisconnected, &server, [socket, &dropReason]() {
+            if (socket->error().has_value() && socket->error()->code == Socket::ProtocolError)
+                dropReason = socket->error()->errorString;
+        });
+    }
+
+    // A valid sign-in from the observer's socket: the refusal lands before the sign-in builds
+    // anything -- no room, no seat, no agent.
+    QJsonObject signInValue;
+    signInValue.insert(u"playerName"_s, u"intruder"_s);
+    signInValue.insert(u"screenName"_s, u"Intruder"_s);
+    signInValue.insert(u"agentState"_s, static_cast<int>(Data::StateOnline));
+    observer.write(Packet(Protocol::NotifySignIn, signInValue).serialize().append('\n'));
+    observer.flush();
+
+    QVERIFY2(QTest::qWaitFor([&observerDropped]() { return observerDropped; }, peerDroppedWithinMs), "the server took a sign-in from an observer's connection");
+    QVERIFY2(dropReason.contains(u"already an observer"_s), qPrintable(u"expected the recorded reason to name the observer role, got \"%1\""_s.arg(dropReason)));
+
+    QTest::qWait(stillUntouchedCheckMs);
+    QCOMPARE(serverAgentCount(server), agentsBefore);
+    QCOMPARE(server.status().value(u"rooms"_s).toInt(), 2);
+    QCOMPARE(server.status().value(u"games"_s).toInt(), 1);
+    QCOMPARE(server.status().value(u"players"_s).toInt(), 3);
+
+    // The first room's game ends; the player in the second room is untouched by its close.
+    p1->disconnectFromHost();
+    p2->disconnectFromHost();
+    QTRY_COMPARE_WITH_TIMEOUT(server.status().value(u"rooms"_s).toInt(), 1, roomGoneWithinMs);
+    QTRY_COMPARE_WITH_TIMEOUT(server.status().value(u"players"_s).toInt(), 1, roomGoneWithinMs);
+    QCOMPARE(server.status().value(u"games"_s).toInt(), 0);
+    QVERIFY(p3->isConnected());
+    QCOMPARE(serverAgentCount(server), 1);
 }
 
 // The settings a client is held to arrive as QMdmmCore::SessionConfiguration, while the server
