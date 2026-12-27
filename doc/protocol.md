@@ -161,6 +161,10 @@ start of that record onward, followed as the game appends to it. Notifications f
 requests, replies and the seat's own up-link packets are not part of the view. The record's last
 line is the game's `NotifyGameOver`, and it is handed over before the connection is closed.
 
+The view has no backpressure: the server writes each line to the observer's connection as it reads
+it and does not wait for the peer to drain what was sent. An observer that reads slowly therefore
+falls behind in that connection's outgoing buffer, and the server places no bound on its size.
+
 A connection that has taken one role keeps it for as long as it stays open. A `NotifyObserve`
 from a connection that already carries a seat, and a `NotifySignIn` from a connection accepted as
 an observer, are each a protocol error that drops the connection: changing roles takes a new
