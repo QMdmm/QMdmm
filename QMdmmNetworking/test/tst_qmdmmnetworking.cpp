@@ -467,6 +467,7 @@ private slots:
     void server_reapsAnObserverThatGoesSilent();
     void server_observerGetsTheGameOverLineBeforeItsClose();
     void server_turnsAwayASignInFromAnObserver();
+    void server_reobserveReplacesTheObserversView();
 };
 
 // A room that is not full has not started a game yet: a dropped socket removes the player
@@ -5617,6 +5618,200 @@ void tst_QMdmmNetworking::server_turnsAwayASignInFromAnObserver()
     QCOMPARE(server.status().value(u"games"_s).toInt(), 0);
     QVERIFY(p3->isConnected());
     QCOMPARE(serverAgentCount(server), 1);
+}
+
+// A connection that is already observing keeps that role: a second observe from it is accepted,
+// and its view is replaced. The record of the seat it now names is handed over from that record's
+// first line again, the lines already sent for the former view are not sent a second time, and
+// the former seat's record is no longer followed.
+void tst_QMdmmNetworking::server_reobserveReplacesTheObserversView()
+{
+    // Waits: each covers one loopback handshake, one answer or one poll turn of the record follow,
+    // with the server in the same process; the bounds are several times what those cost locally.
+    // The case takes about 1.1 s here in full, half of it the pause that holds the poll turns.
+    constexpr int playerSitsDownWithinMs = 5000;
+    constexpr int peerConnectsWithinMs = 5000;
+    constexpr int versionArrivesWithinMs = 5000;
+    constexpr int historyArrivesWithinMs = 5000;
+    constexpr int newEventArrivesWithinMs = 5000;
+    // Letting several poll turns pass after a line is said in the room the observer has left, to
+    // hold that the view it left is no longer handed over.
+    constexpr int pollTurnsMs = 500;
+
+    // The observer's close must not leave a warning from the follow behind.
+    QTest::failOnWarning(QRegularExpression(u"the view of .* stops here"_s));
+
+    LogicConfiguration conf = LogicConfiguration::defaults();
+
+    ServerConfiguration serverConf = ServerConfiguration::defaults();
+    serverConf.setPlayerNumPerRoom(2);
+    serverConf.setTcpPort(16407);
+    serverConf.setLocalEnabled(false);
+    serverConf.setWebsocketEnabled(false);
+    serverConf.setRequestTimeout(0);
+    serverConf.setSignInTimeout(60);
+
+    Server server(serverConf, conf);
+    QVERIFY(server.listen());
+
+    const QString host = u"qmdmm://localhost:16407"_s;
+
+    // Two rooms, each full and playing: one to watch first, one to switch to.
+    auto *p1 = new Client(ClientConfiguration(), &server);
+    auto *p2 = new Client(ClientConfiguration(), &server);
+    auto *p3 = new Client(ClientConfiguration(), &server);
+    auto *p4 = new Client(ClientConfiguration(), &server);
+    QVERIFY(p1->connectToHost(host, Data::StateOnline));
+    QTRY_VERIFY_WITH_TIMEOUT(p1->room() != nullptr && p1->room()->player(p1->objectName()) != nullptr, playerSitsDownWithinMs);
+    QVERIFY(p2->connectToHost(host, Data::StateOnlineBot));
+    QTRY_VERIFY_WITH_TIMEOUT(p1->room() != nullptr && p1->room()->player(p2->objectName()) != nullptr, playerSitsDownWithinMs);
+    QTRY_COMPARE_WITH_TIMEOUT(server.status().value(u"games"_s).toInt(), 1, playerSitsDownWithinMs);
+    QVERIFY(p3->connectToHost(host, Data::StateOnline));
+    QTRY_VERIFY_WITH_TIMEOUT(p3->room() != nullptr && p3->room()->player(p3->objectName()) != nullptr, playerSitsDownWithinMs);
+    QVERIFY(p4->connectToHost(host, Data::StateOnlineBot));
+    QTRY_VERIFY_WITH_TIMEOUT(p3->room() != nullptr && p3->room()->player(p4->objectName()) != nullptr, playerSitsDownWithinMs);
+    QTRY_COMPARE_WITH_TIMEOUT(server.status().value(u"games"_s).toInt(), 2, playerSitsDownWithinMs);
+    QCOMPARE(server.status().value(u"rooms"_s).toInt(), 2);
+    QCOMPARE(server.status().value(u"players"_s).toInt(), 4);
+
+    const qsizetype agentsBefore = serverAgentCount(server);
+
+    // Something said in the first room before anyone watches it: the seat's record holds it, so
+    // the first view is handed it as part of the history.
+    QString heardInTheFirstRoom;
+    connect(p2->agent(), &Agent::speakNotified, &server, [&heardInTheFirstRoom](const QString &, const QString &content) {
+        if (content == u"in the first room"_s)
+            heardInTheFirstRoom = content;
+    });
+    p1->agent()->speak(u"in the first room"_s);
+    QTRY_COMPARE_WITH_TIMEOUT(heardInTheFirstRoom, u"in the first room"_s, newEventArrivesWithinMs);
+
+    // Declared before the socket for the same reason as the flag in the accepting case: the
+    // socket's destructor emits disconnected, which runs the lambda that writes it.
+    bool observerDropped = false;
+    QList<Packet> observed;
+
+    QTcpSocket observer;
+    observer.connectToHost(QHostAddress::LocalHost, 16407);
+    QVERIFY(observer.waitForConnected(peerConnectsWithinMs));
+    QObject::connect(&observer, &QAbstractSocket::disconnected, &observer, [&observerDropped]() { observerDropped = true; });
+    QVERIFY2(QTest::qWaitFor([&observer]() { return observer.canReadLine(); }, versionArrivesWithinMs), "the server never introduced the observer's connection");
+
+    // The introduction is its own line before the observe, read here so the list holds what the
+    // observe produces.
+    QCOMPARE(Packet::fromJson(observer.readLine()).notifyId(), Protocol::NotifyVersion);
+
+    QObject::connect(&observer, &QAbstractSocket::readyRead, &observer, [&observer, &observed]() {
+        while (observer.canReadLine())
+            observed.append(Packet::fromJson(observer.readLine()));
+    });
+
+    // The lines that say which view a stream belongs to: each view opens with the room's
+    // configuration line of the record it reads, and names the seats of the room it was recorded
+    // in.
+    auto configurationLines = [&observed]() {
+        int count = 0;
+        for (const Packet &packet : observed) {
+            if (packet.type() == Protocol::TypeNotify && packet.notifyId() == Protocol::NotifyConfiguration)
+                ++count;
+        }
+        return count;
+    };
+    auto configurationsAfter = [&observed](qsizetype from) {
+        int count = 0;
+        for (qsizetype i = from; i < observed.size(); ++i) {
+            const Packet &packet = observed.at(i);
+            if (packet.type() == Protocol::TypeNotify && packet.notifyId() == Protocol::NotifyConfiguration)
+                ++count;
+        }
+        return count;
+    };
+    auto addedCount = [&observed](const QString &name) {
+        int count = 0;
+        for (const Packet &packet : observed) {
+            if (packet.type() != Protocol::TypeNotify || packet.notifyId() != Protocol::NotifyPlayerAdded)
+                continue;
+            if (packet.value().toObject().value(u"playerName"_s).toString() == name)
+                ++count;
+        }
+        return count;
+    };
+    // The spoken content travels base64-encoded (see doc/protocol.md).
+    auto spokenCount = [&observed](const QString &content) {
+        int count = 0;
+        for (const Packet &packet : observed) {
+            if (packet.type() != Protocol::TypeNotify || packet.notifyId() != Protocol::NotifySpoken)
+                continue;
+            const QString carried = QString::fromUtf8(QByteArray::fromBase64(packet.value().toObject().value(u"content"_s).toString().toUtf8()));
+            if (carried == content)
+                ++count;
+        }
+        return count;
+    };
+
+    QJsonObject firstObserve;
+    firstObserve.insert(u"observerName"_s, u"watcher"_s);
+    firstObserve.insert(u"playerName"_s, p1->objectName());
+    observer.write(Packet(Protocol::NotifyObserve, firstObserve).serialize().append('\n'));
+    observer.flush();
+
+    // The first seat's record arrives from its start: its configuration line opens it, followed
+    // by the seats of that room and the speech said before the observer came.
+    QTRY_VERIFY_WITH_TIMEOUT(configurationLines() == 1 && spokenCount(u"in the first room"_s) == 1, historyArrivesWithinMs);
+    QCOMPARE(observed.first().type(), Protocol::TypeNotify);
+    QCOMPARE(observed.first().notifyId(), Protocol::NotifyConfiguration);
+    QCOMPARE(addedCount(p1->objectName()), 1);
+    QCOMPARE(addedCount(p2->objectName()), 1);
+
+    const qsizetype linesOfFirstView = observed.size();
+
+    // A second observe on the same connection: not refused, and it replaces the view.
+    QJsonObject secondObserve;
+    secondObserve.insert(u"observerName"_s, u"watcher"_s);
+    secondObserve.insert(u"playerName"_s, p3->objectName());
+    observer.write(Packet(Protocol::NotifyObserve, secondObserve).serialize().append('\n'));
+    observer.flush();
+
+    // The newly named seat's record is handed over from its first line again -- a second
+    // configuration line opens it -- and the seats of its room are named after it.
+    QTRY_VERIFY_WITH_TIMEOUT(configurationLines() == 2 && addedCount(p3->objectName()) == 1 && addedCount(p4->objectName()) == 1, historyArrivesWithinMs);
+    QVERIFY2(!observerDropped, "the server turned away a second observe from an observer connection");
+    QVERIFY2(configurationsAfter(linesOfFirstView) == 1, "the second view did not open with a configuration line of its own");
+
+    // The first view is not sent again: the seats of its room and the line it carried appear once.
+    QCOMPARE(addedCount(p1->objectName()), 1);
+    QCOMPARE(addedCount(p2->objectName()), 1);
+    QCOMPARE(spokenCount(u"in the first room"_s), 1);
+
+    // The former view is no longer followed: something said in the room the observer left does
+    // not reach it, while something said in the room it watches now does.
+    p1->agent()->speak(u"in the room the observer left"_s);
+    QTest::qWait(pollTurnsMs);
+    QCOMPARE(spokenCount(u"in the room the observer left"_s), 0);
+
+    p3->agent()->speak(u"in the room the observer watches"_s);
+    QTRY_VERIFY_WITH_TIMEOUT(spokenCount(u"in the room the observer watches"_s) == 1, newEventArrivesWithinMs);
+
+    // The entry was replaced, not added beside the old one: the socket carries one silence
+    // deadline, and no seat, agent or count moved for the second handshake.
+    int observerDeadlines = 0;
+    for (QTimer *timer : server.findChildren<QTimer *>()) {
+        if (timer->objectName() == u"observerSilenceDeadline"_s)
+            ++observerDeadlines;
+    }
+    QCOMPARE(observerDeadlines, 1);
+    QCOMPARE(serverAgentCount(server), agentsBefore);
+    QCOMPARE(server.status().value(u"rooms"_s).toInt(), 2);
+    QCOMPARE(server.status().value(u"games"_s).toInt(), 2);
+    QCOMPARE(server.status().value(u"players"_s).toInt(), 4);
+
+    observer.disconnectFromHost();
+    QTRY_VERIFY_WITH_TIMEOUT(observerDropped, newEventArrivesWithinMs);
+
+    // Both rooms are as they were before the observer came.
+    QCOMPARE(serverAgentCount(server), agentsBefore);
+    QCOMPARE(server.status().value(u"rooms"_s).toInt(), 2);
+    QCOMPARE(server.status().value(u"players"_s).toInt(), 4);
 }
 
 // The settings a client is held to arrive as QMdmmCore::SessionConfiguration, while the server

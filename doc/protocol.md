@@ -166,6 +166,12 @@ from a connection that already carries a seat, and a `NotifySignIn` from a conne
 an observer, are each a protocol error that drops the connection: changing roles takes a new
 connection.
 
+A second `NotifyObserve` from a connection that is already observing is accepted and replaces
+that connection's view: what is handed over from then on is the record of the seat it now names,
+starting again at that record's first line. Nothing already sent for the former view is taken
+back. A second observe naming no seat of a running game is refused as any observe is, and drops
+the connection.
+
 `agentState` in a sign-in is a self-declaration, not a privilege: when it is a whole number from
 0 to 255 -- the state is a flag set over a byte, so every such value is a legal combination -- the
 server stores it as sent, and neither trusts nor enforces the flags that say the player is managed
