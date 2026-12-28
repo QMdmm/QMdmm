@@ -17,18 +17,24 @@
 #   QProcess::waitForStarted(msecs)
 #   QProcess::waitForBytesWritten(msecs)
 #   QProcess::waitForFinished(msecs)
+#   TestCase.tryVerify(func, timeout[, message])                  (QML)
+#   TestCase.tryCompare(actual, property, expected, timeout[, message])
+#                                                                 (QML)
 #
-# In every one the bound is the last argument, so the call is a hit when that
-# last argument is a numeric literal -- 5000, 5000u, 5'000, 0x1388, -1 --
-# rather than a name. QTest::qWait and QTest::qSleep are deliberately not in
-# this family: they sleep for a fixed stretch instead of waiting for an event,
-# so there is nothing for their length to cover.
+# For the C++ calls the bound is the last argument, so the call is a hit when
+# that last argument is a numeric literal -- 5000, 5000u, 5'000, 0x1388, -1 --
+# rather than a name. For the QML calls the bound is the second argument of
+# tryVerify and the fourth of tryCompare: tryVerify may carry a message after
+# it, and tryCompare's third argument is the expected value, which can itself
+# be a number and is not a bound. QTest::qWait, QTest::qSleep and QML's wait()
+# are deliberately not in this family: they sleep for a fixed stretch instead
+# of waiting for an event, so there is nothing for their length to cover.
 #
-# The pathspec is the C++ sources and headers under QMdmm*/test/*, where the
-# test translation units and the helpers they share live. Production code
-# calls some of these functions too (QMdmmCtl/src/main.cpp and
-# QMdmmGui/src/gameclient.cpp do) and stays out of the pathspec on purpose:
-# the rule is the test one.
+# The pathspec is the C++ sources and headers and the QML tests under
+# QMdmm*/test/*, where the test translation units, the helpers they share and
+# the QML cases live. Production code calls some of these functions too
+# (QMdmmCtl/src/main.cpp and QMdmmGui/src/gameclient.cpp do) and stays out of
+# the pathspec on purpose: the rule is the test one.
 #
 # Comments and string literals are blanked out before the calls are looked
 # for, so a call named in prose is not a hit. The blanking keeps every newline
@@ -51,7 +57,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-PATHS = ("QMdmm*/test/*.cpp", "QMdmm*/test/*.h")
+PATHS = ("QMdmm*/test/*.cpp", "QMdmm*/test/*.h", "QMdmm*/test/*.qml")
 ALLOWLIST = ".github/wait-bound-allowlist.txt"
 
 FAMILIES = (
@@ -69,6 +75,16 @@ FAMILIES = (
 )
 
 CALL_RE = re.compile(r"\b(" + "|".join(FAMILIES) + r")\b\s*\(")
+
+# The QML TestCase waits, and which of their arguments is the timeout. The
+# bound is not the last argument here: tryVerify may carry a message after it,
+# and tryCompare's third argument is the expected value.
+QML_TIMEOUT_ARGUMENTS = {
+    "tryVerify": 1,
+    "tryCompare": 3,
+}
+
+QML_CALL_RE = re.compile(r"\b(" + "|".join(QML_TIMEOUT_ARGUMENTS) + r")\b\s*\(")
 
 # A numeric literal, with or without a sign, a base prefix, digit separators,
 # a fraction or exponent, and an integer or float suffix.
@@ -176,26 +192,52 @@ def split_arguments(inner):
     return args
 
 
+def call_arguments(clean, match):
+    """Return the call's argument text, or None when the call is unbalanced."""
+    open_paren = match.end() - 1
+    depth = 0
+    i = open_paren
+    while i < len(clean):
+        if clean[i] == "(":
+            depth += 1
+        elif clean[i] == ")":
+            depth -= 1
+            if depth == 0:
+                break
+        i += 1
+    if i >= len(clean):
+        return None
+    return split_arguments(clean[open_paren + 1:i])
+
+
 def find_bare_bounds(text):
     """Return (line, name, bound) for every call whose last argument is a literal."""
     clean = blank_comments_and_literals(text)
     hits = []
     for match in CALL_RE.finditer(clean):
-        open_paren = match.end() - 1
-        depth = 0
-        i = open_paren
-        while i < len(clean):
-            if clean[i] == "(":
-                depth += 1
-            elif clean[i] == ")":
-                depth -= 1
-                if depth == 0:
-                    break
-            i += 1
-        if i >= len(clean):
+        args = call_arguments(clean, match)
+        if args is None:
             # An unbalanced call is not read as one; nothing is guessed from it.
             continue
-        bound = split_arguments(clean[open_paren + 1:i])[-1].strip()
+        bound = args[-1].strip()
+        if NUMBER_RE.match(bound):
+            line = clean.count("\n", 0, match.start()) + 1
+            hits.append((line, match.group(1), bound))
+    return hits
+
+
+def find_bare_qml_bounds(text):
+    """Return (line, name, bound) for every QML wait whose timeout is a literal."""
+    clean = blank_comments_and_literals(text)
+    hits = []
+    for match in QML_CALL_RE.finditer(clean):
+        args = call_arguments(clean, match)
+        if args is None:
+            continue
+        index = QML_TIMEOUT_ARGUMENTS[match.group(1)]
+        if index >= len(args):
+            continue
+        bound = args[index].strip()
         if NUMBER_RE.match(bound):
             line = clean.count("\n", 0, match.start()) + 1
             hits.append((line, match.group(1), bound))
@@ -270,7 +312,10 @@ def main():
             print(f"::error::{name}: could not be read ({error})")
             return 2
         lines_by_file[name] = text.splitlines()
-        hits = find_bare_bounds(text)
+        if name.endswith(".qml"):
+            hits = find_bare_qml_bounds(text)
+        else:
+            hits = find_bare_bounds(text)
         if hits:
             found[name] = hits
 

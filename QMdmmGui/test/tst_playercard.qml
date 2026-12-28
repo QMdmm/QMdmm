@@ -20,10 +20,25 @@ import QtTest 1.2
 TestCase {
     id: testCase
 
+    // What a card is given to show a binding recomputed from the health the case just wrote, in
+    // milliseconds. The reading follows the health on the next turn of the event loop;
+    // test_aBindingOnAliveFollowsTheHealth and test_theCoverFollowsTheHealth read 0.001 and
+    // 0.018 s on a development tree. The runner prints no per-case time, just the suite line:
+    // the gui smoke suite read 49.82 s (ubuntu-latest MinSizeRel) to 296.91 s (windows-latest
+    // Debug) across the cells of run 52302510270. Fifteen seconds is far above a turn of the
+    // loop.
+    readonly property int bindingUpdateWithinMs: 15000
+
     // The card the switch case drives. GameScene binds its cards to the bridge's map, so this one
     // is bound the same way: the card reads whatever the server last broadcast rather than the
     // value it was born with, and the switch is what shows the difference.
     property var cardUnderTest: null
+
+    // What a local game the card case drives is given to reach the bridge's state map, in
+    // milliseconds. test_theSwitchDeclaresTheFlagToTheServer reads 1.554 s on a development
+    // tree; the runner prints no per-case time, and the gui smoke suite read 49.82 to 296.91 s
+    // across the cells of run 52302510270. Fifteen seconds is several times the local reading.
+    readonly property int localGameStartWithinMs: 15000
 
     function cleanup() {
         // The switch case drives the engine's own client (the `game` context property), shared
@@ -138,7 +153,7 @@ TestCase {
         player.hp = 0;
         tryVerify(function () {
             return !aliveProbe.alive;
-        }, 15000, "the binding recomputes once the health reaches zero");
+        }, bindingUpdateWithinMs, "the binding recomputes once the health reaches zero");
     }
 
     function test_eachStateBitIsSpelledOut() {
@@ -173,7 +188,7 @@ TestCase {
         player.hp = 0;
         tryVerify(function () {
             return hasVisibleText(card, "Out");
-        }, 15000, "the cover comes up once the health reaches zero");
+        }, bindingUpdateWithinMs, "the cover comes up once the health reaches zero");
     }
 
     function test_theManagedSwitchIsOnlyOnYourOwnOnlineCard() {
@@ -209,7 +224,7 @@ TestCase {
         game.startLocalGame("Tester");
         tryVerify(function () {
             return game.agentStates[game.localName] === 0x10;
-        }, 15000);
+        }, localGameStartWithinMs);
 
         cardUnderTest = makeCard(0x10, true, makeHost());
         verify(waitForRendering(cardUnderTest), "the card should reach the screen");

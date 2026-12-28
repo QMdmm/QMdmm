@@ -29,6 +29,13 @@ import QtTest 1.2
 TestCase {
     id: testCase
 
+    // What the strip is given to show a line or finish a layout, in milliseconds: the cases
+    // wait on the item tree after a bridge signal or an append. They read 0.020 to 0.119 s on a
+    // development tree. The runner prints no per-case time, just the suite line: the gui smoke
+    // suite read 49.82 s (ubuntu-latest MinSizeRel) to 296.91 s (windows-latest Debug) across
+    // the cells of run 52302510270. Five seconds is far above a turn of the event loop.
+    readonly property int stripUpdateWithinMs: 5000
+
     function cleanup() {
         // The bridge here is the engine's own client (the `game` context property),
         // shared with the other cases: drop whatever connection was attempted and leave
@@ -120,7 +127,7 @@ TestCase {
 
         tryVerify(function () {
             return hasText(root, "the server process did not start");
-        }, 5000);
+        }, stripUpdateWithinMs);
     }
 
     function test_theReasonForARefusedConnectionReachesTheStrip() {
@@ -134,7 +141,7 @@ TestCase {
 
         tryVerify(function () {
             return findErrorLine(root) !== null;
-        }, 5000);
+        }, stripUpdateWithinMs);
 
         // And it is the loss, not the give-up notice that also travels the channel.
         compare(findErrorLine(root).text, "The server could not be reached, or the connection to it was lost");
@@ -168,7 +175,7 @@ TestCase {
 
         tryVerify(function () {
             return hasText(root, "Connecting to server...");
-        }, 5000);
+        }, stripUpdateWithinMs);
 
         // On screen, not merely in the object tree.
         verify(findText(root, "Connecting to server...").visible);
@@ -187,7 +194,7 @@ TestCase {
         // than a reading of how slow the machine is.
         tryVerify(function () {
             return stripIsTallEnoughFor(strip, ["line 0", "line 1", "line 2"]);
-        }, 5000);
+        }, stripUpdateWithinMs);
         const boxWithThree = strip.height;
 
         for (let i = 3; i < 20; ++i)
@@ -195,7 +202,7 @@ TestCase {
 
         tryVerify(function () {
             return stripIsTallEnoughFor(strip, ["line 17", "line 18", "line 19"]);
-        }, 5000);
+        }, stripUpdateWithinMs);
 
         compare(strip.lines.length, 3);
         compare(strip.height, boxWithThree);

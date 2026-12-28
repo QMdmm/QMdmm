@@ -36,6 +36,22 @@ import QtTest 1.2
 TestCase {
     id: testCase
 
+    // What the local game the scene is attached to is given to fill its seats, in milliseconds:
+    // the cases wait for the bots to arrive through the bridge and show on the cards. They read
+    // 0.714 and 0.907 s on a development tree. The runner prints no per-case time, just the suite
+    // line: the gui smoke suite read 49.82 s (ubuntu-latest MinSizeRel) to 296.91 s
+    // (windows-latest Debug) across the cells of run 52302510270. Fifteen seconds is several
+    // times those local readings.
+    readonly property int localGameStartWithinMs: 15000
+
+    // What the page's countdown is given, in milliseconds, to move to its next state: a one
+    // second tick in test_theThrowCountsTheSecondsDown and the one second give-up in
+    // test_theThrowIsGivenUpWhenItsWaitIsOver. Those cases read 1.038 and 1.088 s on a
+    // development tree; the runner prints no per-case time, and the gui smoke suite read 49.82
+    // to 296.91 s across the cells of run 52302510270. 3 s is above one second of countdown
+    // plus the event loop turn that delivers it.
+    readonly property int countdownWithinMs: 3000
+
     // Every object of a name, in the order they were built: the order page's rows carry the same
     // name, and a case that presses one of them has to say which.
     function findAllByObjectName(root, name) {
@@ -244,7 +260,7 @@ TestCase {
         game.startLocalGame("Tester");
         tryVerify(function () {
             return hasText(scene, "Online, Bot");
-        }, 15000);
+        }, localGameStartWithinMs);
 
         game.disconnectAll();
 
@@ -264,7 +280,7 @@ TestCase {
         game.startLocalGame("Tester");
         tryVerify(function () {
             return hasText(scene, "Online, Bot") && hasText(scene, "Online") && !hasText(scene, "Offline");
-        }, 15000);
+        }, localGameStartWithinMs);
 
         verify(!hasText(scene, "Offline"), "no card may read offline while every entry is in the map");
 
@@ -441,7 +457,7 @@ TestCase {
 
         // Waiting for the reading rather than for a number of milliseconds: what the page has to do
         // is reach one less, and how soon the event loop lets it is the machine's business.
-        tryCompare(scene, "throwSecondsLeft", 2, 3000);
+        tryCompare(scene, "throwSecondsLeft", 2, countdownWithinMs);
         verify(hasText(scene, "2 s left"));
     }
 
@@ -519,7 +535,7 @@ TestCase {
         game.requestRockPaperScissors(["p1", "p2"], 0);
         verifyOnlyPageIsUp(scene, "rps");
 
-        tryCompare(scene, "activeRequest", "", 3000);
+        tryCompare(scene, "activeRequest", "", countdownWithinMs);
 
         compare(bridgeDriver.giveUpCount(), 1, "the page gives the throw up rather than leaving it open");
         compare(scene.throwSecondsLeft, 0, "and the countdown is at its end");

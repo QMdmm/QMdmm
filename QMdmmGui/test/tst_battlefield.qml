@@ -25,6 +25,14 @@ TestCase {
     // design's (the dock is 458 wide and keeps a margin of 17.2% of the width), and a case that
     // read them off the scene could not tell a field that follows the dock from one that does not.
     readonly property real fieldHeight: 1024
+
+    // What the field is given to show a moved seat, a recomputed binding, a badge or the
+    // quarter-second fall, in milliseconds. The cases using this bound read 0.003 to 0.483 s on
+    // a development tree, the longer readings being the fall animation. The runner prints no
+    // per-case time, just the suite line: the gui smoke suite read 49.82 s (ubuntu-latest
+    // MinSizeRel) to 296.91 s (windows-latest Debug) across the cells of run 52302510270. Five
+    // seconds is clear of a quarter-second animation and far above a turn of the event loop.
+    readonly property int fieldUpdateWithinMs: 5000
     readonly property real fieldWidth: 1820 - 458 - Math.round(1820 * 0.172)
 
     // The angle a node ended up at, degrees clockwise from the top of the field: the inverse of
@@ -187,7 +195,7 @@ TestCase {
         // the animation to be over rather than for a machine to be fast enough.
         tryVerify(function () {
             return Math.abs(token.rotation - 90) < 0.01;
-        }, 5000, "the stand-in tips over");
+        }, fieldUpdateWithinMs, "the stand-in tips over");
         verify(token.visible, "and stays on the field");
         near(centreOf(token).x, node.x, 0.000001, "on the node of the place it holds, across");
         near(centreOf(token).y, node.y, 0.000001, "and down");
@@ -218,7 +226,7 @@ TestCase {
         player.hp = 0;
         tryVerify(function () {
             return Math.abs(token.rotation - 90) < 0.01;
-        }, 5000, "the seat goes down");
+        }, fieldUpdateWithinMs, "the seat goes down");
 
         player.hp = player.maxHp;
         verify(!token.fallen, "health is a seat that is back in the match");
@@ -239,7 +247,7 @@ TestCase {
         verify(named !== null, "the second seat has a token");
         tryVerify(function () {
             return named.label === "Player Two";
-        }, 5000, "the token says what the seat is called on screen");
+        }, fieldUpdateWithinMs, "the token says what the seat is called on screen");
 
         compare(tokenOf(field, "Seat 3").label, "Seat 3", "a seat with no name of its own reads as the one the room gave it");
     }
@@ -261,7 +269,7 @@ TestCase {
         tryVerify(function () {
             const target = centreOf(nodeOfSeat(cityNodes(field), 1));
             return Math.abs(centreOf(token).x - target.x) < 0.000001 && Math.abs(centreOf(token).y - target.y) < 0.000001;
-        }, 5000, "the token is drawn on the city the seat moved to");
+        }, fieldUpdateWithinMs, "the token is drawn on the city the seat moved to");
         verify(Math.abs(centreOf(token).x - start.x) > 1, "and no longer on the one it left");
     }
 
@@ -278,7 +286,7 @@ TestCase {
         field.players = game.players;
         tryVerify(function () {
             return tokensOf(field).length === 4;
-        }, 5000, "the seats arrive on the field");
+        }, fieldUpdateWithinMs, "the seats arrive on the field");
         game.disconnectAll();
         wait(0);
         compare(logWatch.countContaining("TypeError"), 0, "no reading off a token asks a seat it does not hold");
@@ -384,14 +392,14 @@ TestCase {
         player.hasKnife = true;
         tryVerify(function () {
             return knife.visible;
-        }, 5000, "a knife on the seat is a badge on the token");
+        }, fieldUpdateWithinMs, "a knife on the seat is a badge on the token");
         verify(!horse.visible, "and the horse badge is not invented");
 
         player.hasKnife = false;
         player.hasHorse = true;
         tryVerify(function () {
             return horse.visible;
-        }, 5000, "a horse on the seat is a badge on the token");
+        }, fieldUpdateWithinMs, "a horse on the seat is a badge on the token");
         verify(!knife.visible, "and the knife badge goes with the knife");
     }
 
@@ -407,7 +415,7 @@ TestCase {
         player.hp = 0;
         tryVerify(function () {
             return Math.abs(token.rotation - 90) < 0.01;
-        }, 5000, "the seat goes down");
+        }, fieldUpdateWithinMs, "the seat goes down");
 
         player.hp = -5;
         verify(token.fallen, "and stays down");
@@ -426,17 +434,17 @@ TestCase {
         player.hp = player.maxHp;
         tryVerify(function () {
             return Math.abs(healthFractionOf(token) - 1) < 0.000001;
-        }, 5000, "a seat at full health fills the bar");
+        }, fieldUpdateWithinMs, "a seat at full health fills the bar");
 
         player.hp = Math.round(player.maxHp / 2);
         tryVerify(function () {
             return Math.abs(healthFractionOf(token) - 0.5) < 0.01;
-        }, 5000, "half the health is half the bar");
+        }, fieldUpdateWithinMs, "half the health is half the bar");
 
         player.hp = 1;
         tryVerify(function () {
             return String(findByObjectName(token, "tokenHealthFill").color) === "#e53935";
-        }, 5000, "a seat close to death reads red rather than green");
+        }, fieldUpdateWithinMs, "a seat close to death reads red rather than green");
     }
 
     function test_theRingTakesTheSameStepBetweenEveryPairOfSeats() {

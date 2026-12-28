@@ -13,6 +13,13 @@ import QMdmm.Gui 1.0
 TestCase {
     id: testCase
 
+    // What the bridge is given to report a failed connection, in milliseconds, before the first
+    // line is read: the refusal is immediate, and the case as a whole reads 15.726 s on a
+    // development tree, most of it the retry chain retriesGivenUpWithinMs covers. The runner
+    // prints no per-case time, just the suite line, which read 49.82 to 296.91 s across the
+    // cells of run 52302510270. Ten seconds is far above what the report costs.
+    readonly property int connectionLossReportedWithinMs: 10000
+
     // What the match is given to stay quiet before this side takes it that it will not be asked to
     // act, in milliseconds of silence: every throw it asks of this side restarts the clock, so what
     // this bounds is the gap between two asks rather than the wait as a whole. A round costs a
@@ -29,6 +36,14 @@ TestCase {
     readonly property int firstActionSilenceMs: 15000
     property var game: null
 
+    // What an event of a running local game is given to arrive, in milliseconds: the match
+    // starting, a seat arriving, a throw asked, a chat line coming back, an action result
+    // broadcast, the rules arriving. The cases using this bound read 0.678 to 3.619 s apiece on
+    // a development tree. The runner prints no per-case time, just the suite line: the gui smoke
+    // suite read 49.82 s (ubuntu-latest MinSizeRel) to 296.91 s (windows-latest Debug) across the
+    // cells of run 52302510270. Fifteen seconds is several times the slowest local case here.
+    readonly property int localGameEventWithinMs: 15000
+
     // How many matches one reply may take before this case calls its premise failed, rather than
     // the answer it got wrong. A match that has asked the throws throwAsksToWaitForAnOrder gives
     // it without offering a single order cannot offer one afterwards: the contest needs three
@@ -40,6 +55,13 @@ TestCase {
     // still ends rather than hangs. A cell that restarts reports how many matches it took, which
     // is where a reading would come from -- CI keeps none of its own.
     readonly property int matchesToWaitForAnOrder: 3
+
+    // What the bridge is given to reach "Disconnected" once its automatic reconnect chain has
+    // run out, in milliseconds. The backoff alone adds up to fifteen and a half seconds and the
+    // tries can take longer on a runner; the case reads 15.726 s on a development tree and the
+    // gui smoke suite read 49.82 to 296.91 s across the cells of run 52302510270. Thirty seconds
+    // is clear of the chain on either.
+    readonly property int retriesGivenUpWithinMs: 30000
 
     // What one match is given to offer this side an order, in the match's own unit: how many
     // times it asked for a throw. A round is contested in about a third of the cases (see
@@ -132,7 +154,7 @@ TestCase {
 
         tryVerify(function () {
             return joiner.players.length >= 1;
-        }, 15000);
+        }, localGameEventWithinMs);
     }
 
     function test_aBotThatIsGoneIsReported() {
@@ -153,10 +175,10 @@ TestCase {
         // the report below is about the bot rather than about a game that never started.
         tryVerify(function () {
             return game.players.length === 1;
-        }, 15000);
+        }, localGameEventWithinMs);
         tryVerify(function () {
             return reported(said, "bot stopped");
-        }, 15000);
+        }, localGameEventWithinMs);
     }
 
     function test_aBotThatPlayedItsMatchIsNotReportedAsGone() {
@@ -179,7 +201,7 @@ TestCase {
         // the silence below is about the bot rather than about a game that never started.
         tryVerify(function () {
             return game.players.length === 1;
-        }, 15000);
+        }, localGameEventWithinMs);
         // The stand-in leaves as soon as it is started, well before anyone else can arrive, so by
         // here it is long gone: the wait is what makes the silence an observation rather than a
         // snapshot taken before the exit could have been seen.
@@ -213,11 +235,11 @@ TestCase {
 
         game.playerCount = 2;
         game.startLocalGame("Tester");
-        tryCompare(game, "gameState", "playing", 15000);
+        tryCompare(game, "gameState", "playing", localGameEventWithinMs);
 
         // Hand over with the throw in flight, so the match is past the point where this side was
         // last asked for anything.
-        tryCompare(throwAsked, "count", 1, 15000);
+        tryCompare(throwAsked, "count", 1, localGameEventWithinMs);
         game.setManaged(true);
 
         tryVerify(function () {
@@ -226,7 +248,7 @@ TestCase {
                     return true;
             }
             return false;
-        }, 15000);
+        }, localGameEventWithinMs);
 
         compare(actionAsked.count, 0);
     }
@@ -247,7 +269,7 @@ TestCase {
         logWatch.watch();
         game.startLocalGame("Tester");
 
-        tryCompare(game, "gameState", "playing", 15000);
+        tryCompare(game, "gameState", "playing", localGameEventWithinMs);
         // The refused attempt lands long before the match starts, so by here it would have been
         // reported -- while the game the user is looking at is fine.
         compare(errors.count, 0);
@@ -273,7 +295,7 @@ TestCase {
         // The human's own arrival is what says the server program was found and the game came up.
         tryVerify(function () {
             return game.players.length === 1;
-        }, 15000);
+        }, localGameEventWithinMs);
         // ...and the seat stays empty the whole time a bot would have needed to take it: filling
         // the room is what a local game's bots do within half a second of being started, so the
         // wait is what makes "still empty" an observation rather than a snapshot taken early.
@@ -311,7 +333,7 @@ TestCase {
         host.startLocalGame("Host");
         tryVerify(function () {
             return host.players.length === 1;
-        }, 15000);
+        }, localGameEventWithinMs);
 
         var removed = createTemporaryObject(signalSpyComponent, testCase, {
                                                 target: host,
@@ -322,7 +344,7 @@ TestCase {
         joiner.connectOnline("QMdmm", "Joiner");
         tryVerify(function () {
             return host.players.length === 2;
-        }, 15000);
+        }, localGameEventWithinMs);
 
         // Read before the joiner is taken down: what it was called is not known to it any more
         // once its own bridge has been reset.
@@ -331,7 +353,7 @@ TestCase {
 
         tryVerify(function () {
             return host.players.length === 1;
-        }, 15000);
+        }, localGameEventWithinMs);
         compare(removed.count, 1);
         compare(removed.signalArguments[0][0], joinerName);
         verify(host.agentStates[joinerName] === undefined, "the state of a player who left has to go with it");
@@ -372,7 +394,7 @@ TestCase {
                                          });
         host.setProgramPaths("", "");
         host.startLocalGame("Host");
-        tryCompare(host, "gameState", "playing", 15000);
+        tryCompare(host, "gameState", "playing", localGameEventWithinMs);
 
         var second = createTemporaryObject(gameComponent, testCase, {
                                                playerCount: 2
@@ -386,7 +408,7 @@ TestCase {
 
         tryVerify(function () {
             return reported(said, "local server stopped");
-        }, 15000);
+        }, localGameEventWithinMs);
     }
 
     function test_aSpokenLineComesBackOnTheChatLog() {
@@ -401,13 +423,13 @@ TestCase {
                                          });
         game.playerCount = 2;
         game.startLocalGame("Tester");
-        tryCompare(game, "gameState", "playing", 15000);
+        tryCompare(game, "gameState", "playing", localGameEventWithinMs);
 
         var before = game.chatLog.length;
         game.speak("good luck");
         tryVerify(function () {
             return game.chatLog.length > before;
-        }, 15000);
+        }, localGameEventWithinMs);
 
         verify(said.count > 0, "the arriving line has to be announced");
         var line = game.chatLog[game.chatLog.length - 1];
@@ -442,7 +464,7 @@ TestCase {
 
         tryVerify(function () {
             return game.players.length === 3 && Object.keys(game.agentStates).length === 3;
-        }, 15000);
+        }, localGameEventWithinMs);
 
         compare(game.agentStates[game.localName], 0x10); // the human signs in as an online agent
         var names = Object.keys(game.agentStates);
@@ -496,7 +518,7 @@ TestCase {
                                               signalName: "playerAdded"
                                           });
         game.startLocalGame("Tester");
-        tryCompare(game, "gameState", "playing", 15000);
+        tryCompare(game, "gameState", "playing", localGameEventWithinMs);
 
         var sawBot = false;
         for (var i = 0; i < added.count; ++i) {
@@ -530,17 +552,17 @@ TestCase {
 
         game.playerCount = 2;
         game.startLocalGame("Tester");
-        tryCompare(game, "gameState", "playing", 15000);
+        tryCompare(game, "gameState", "playing", localGameEventWithinMs);
 
         // The server asks this side for a throw, and gets no reply from it.
-        tryCompare(throwAsked, "count", 1, 15000);
+        tryCompare(throwAsked, "count", 1, localGameEventWithinMs);
 
         var before = throwResolved.count;
         game.setManaged(true);
 
         tryVerify(function () {
             return throwResolved.count > before;
-        }, 15000);
+        }, localGameEventWithinMs);
     }
 
     function test_localGameFillsRoomAndStarts() {
@@ -558,7 +580,7 @@ TestCase {
         game.playerCount = 2;
         game.startLocalGame("Tester");
 
-        tryCompare(game, "gameState", "playing", 15000);
+        tryCompare(game, "gameState", "playing", localGameEventWithinMs);
         compare(game.players.length, 2);
         verify(game.isYou(game.localName));
 
@@ -586,7 +608,7 @@ TestCase {
 
         tryVerify(function () {
             return game.logicConfiguration.initialMaxHp === 10;
-        }, 15000);
+        }, localGameEventWithinMs);
 
         // A local game runs on LogicConfiguration::defaults().
         compare(game.logicConfiguration.maximumMaxHp, 20);
@@ -607,10 +629,10 @@ TestCase {
 
         game.playerCount = 2;
         game.startLocalGame("Tester");
-        tryCompare(game, "gameState", "playing", 15000);
+        tryCompare(game, "gameState", "playing", localGameEventWithinMs);
 
         // The server asks the human for a rock-paper-scissors pick.
-        tryCompare(rps, "count", 1, 15000);
+        tryCompare(rps, "count", 1, localGameEventWithinMs);
 
         // The auto-replying bot answers its own RPS request, so the human's reply
         // below completes the round and produces an rpsResult broadcast. Require the
@@ -629,7 +651,7 @@ TestCase {
 
         tryVerify(function () {
             return rpsResult.count > before;
-        }, 15000);
+        }, localGameEventWithinMs);
     }
 
     function test_theActionOrdersOfferedAreAnswered() {
@@ -688,7 +710,7 @@ TestCase {
                 ++played;
                 game.playerCount = 3;
                 game.startLocalGame("Tester");
-                tryCompare(game, "gameState", "playing", 15000);
+                tryCompare(game, "gameState", "playing", localGameEventWithinMs);
 
                 var throwsBefore = throwAsked.count;
                 var offersBefore = orderAsked.count;
@@ -785,7 +807,7 @@ TestCase {
                                                });
         game.playerCount = 2;
         game.startLocalGame("Tester");
-        tryCompare(game, "gameState", "playing", 15000);
+        tryCompare(game, "gameState", "playing", localGameEventWithinMs);
         // The match waits for this side's throw before anybody is asked to act, and a round of
         // throws that comes out level is thrown again -- so every throw asked of this side is
         // answered, not only the first, until the match asks for the action itself. Each of those
@@ -843,7 +865,7 @@ TestCase {
                     return true;
             }
             return false;
-        }, 15000);
+        }, localGameEventWithinMs);
     }
 
     function test_theBridgesOwnStateEnumIsRegistered() {
@@ -946,7 +968,7 @@ TestCase {
         game.startLocalGame("Tester");
         tryVerify(function () {
             return game.agentStates[game.localName] === 0x10;
-        }, 15000);
+        }, localGameEventWithinMs);
 
         game.setManaged(true);
         compare(game.agentStates[game.localName], 0x18, "the flip is on the map at once");
@@ -980,7 +1002,7 @@ TestCase {
 
         tryVerify(function () {
             return errors.count > 0;
-        }, 10000);
+        }, connectionLossReportedWithinMs);
         compare(errors.signalArguments[0][0], "The server could not be reached, or the connection to it was lost", "the bridge's own line for the loss comes first");
         // The screen's half of the loss is asserted above; this is the log's half, and it doubles as
         // the control for the case where a local game comes up -- a watch that caught nothing would
@@ -989,7 +1011,7 @@ TestCase {
 
         tryVerify(function () {
             return game.statusMessage === "Disconnected";
-        }, 30000);
+        }, retriesGivenUpWithinMs);
         compare(errors.signalArguments[errors.count - 1][0], "The connection to the server could not be restored");
     }
 
@@ -1033,7 +1055,7 @@ TestCase {
         // spend is a separate question, asked when the offer arrives.
         game.playerCount = 2;
         game.startLocalGame("Tester");
-        tryCompare(game, "gameState", "playing", 15000);
+        tryCompare(game, "gameState", "playing", localGameEventWithinMs);
 
         var options = game.getUpgradeOptions();
         var labels = options.map(function (o) {
