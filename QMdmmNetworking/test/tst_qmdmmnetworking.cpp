@@ -3910,6 +3910,8 @@ void tst_QMdmmNetworking::server_survivesTheCorpusInItsOwnProcess()
     // anything the local wait costs, except the stop bound at the end whose comment gives it its
     // own reason.
 
+    // The server executable's own process start, before its listener is read off the port.
+    constexpr int serverStartsWithinMs = 60000;
     // One probe's loopback connect attempt to the server executable.
     constexpr int probeConnectsWithinMs = 500;
     // One probe's wait for the version packet after that connect.
@@ -3941,7 +3943,7 @@ void tst_QMdmmNetworking::server_survivesTheCorpusInItsOwnProcess()
     // silent and has to stay connected.
     QProcess server;
     server.start(QString::fromLatin1(QMDMMSERVER_EXECUTABLE), {u"-t"_s, u"on"_s, u"-p"_s, QString::number(port), u"-l"_s, u"off"_s, u"-w"_s, u"off"_s, u"-o"_s, u"0"_s});
-    QVERIFY2(server.waitForStarted(60000), "the server executable did not start");
+    QVERIFY2(server.waitForStarted(serverStartsWithinMs), "the server executable did not start");
 
     // The executable says nothing when its listener is up -- a release build compiles the debug log
     // out, and it is not this case's subject anyway -- so readiness is read off the port. What says

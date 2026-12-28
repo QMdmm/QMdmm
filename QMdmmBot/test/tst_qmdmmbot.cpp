@@ -2186,12 +2186,20 @@ void tst_QMdmmBot::stopSignal_recordsTheStopAndExitsZero()
     QVERIFY(listener.listen(QHostAddress::LocalHost, 0));
     const std::uint16_t port = listener.serverPort();
 
+    // What the run is given to start, and then to dial the listener, in milliseconds. The start
+    // is the executable coming up; the dial is the connection the listener accepts once the
+    // run's stop handlers are in place. Readings: the case takes about 0.11 s here; the runner
+    // suite line is 1.57 s on windows-latest Release up to 29.93 s on ubuntu-26.04-arm Release
+    // (run 51404444314).
+    constexpr int stopSignalStartWithinMs = 60000;
+    constexpr int stopSignalDialWithinMs = 60000;
+
     QProcess process;
     process.start(QString::fromLatin1(QMDMMBOT_EXECUTABLE), {u"-l"_s, u"qmdmm://127.0.0.1:"_s + QString::number(port)});
-    if (!process.waitForStarted(60000))
+    if (!process.waitForStarted(stopSignalStartWithinMs))
         qFatal("the executable under test did not start");
 
-    if (!listener.waitForNewConnection(60000)) {
+    if (!listener.waitForNewConnection(stopSignalDialWithinMs)) {
         process.kill();
         process.waitForFinished();
         qFatal("the executable under test never dialled out");

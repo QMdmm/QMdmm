@@ -41,11 +41,17 @@ struct RunResult
 // ubuntu-26.04-arm Release up to 10.84 s on windows-latest Debug (run 51404444314).
 constexpr int ctlRunExitWithinMs = 60000;
 
+// What the ctl executable is given to start, in milliseconds. The wait covers the program
+// coming up before it reads its command line. The readings above apply: the runs take 0.015 s
+// to 0.13 s here, and the runner suite line is 5.30 s on ubuntu-26.04-arm Release up to 10.84 s
+// on windows-latest Debug (run 51404444314).
+constexpr int ctlStartWithinMs = 60000;
+
 RunResult runCtl(const QStringList &arguments)
 {
     QProcess process;
     process.start(QString::fromLatin1(QMDMMCTL_EXECUTABLE), arguments);
-    if (!process.waitForStarted(60000))
+    if (!process.waitForStarted(ctlStartWithinMs))
         qFatal("the executable under test did not start");
     if (!process.waitForFinished(ctlRunExitWithinMs))
         qFatal("the executable under test did not finish");
@@ -246,6 +252,14 @@ QByteArray answerWith(const QByteArray &body)
     return answerWithStatus("HTTP/1.0 200 OK", body);
 }
 
+// What the stand-in's socket is given to put its answer on the wire, in milliseconds, and what
+// it is given to finish closing afterwards. Both are loopback work on a connection the run
+// already opened; the cases that use the stand-in take 0.015 s to 0.13 s here, and the runner
+// suite line is 5.30 s on ubuntu-26.04-arm Release up to 10.84 s on windows-latest Debug (run
+// 51404444314).
+constexpr int answerWrittenWithinMs = 5000;
+constexpr int answerCloseWithinMs = 5000;
+
 // Answers, closes, and waits for the close to have happened.
 //
 // Both halves are carried out by this side's socket rather than by the program under test, and a
@@ -266,11 +280,11 @@ void answerAndClose(QTcpSocket *connection, const QByteArray &answer)
 
     connection->write(answer);
     connection->flush();
-    if (connection->bytesToWrite() > 0 && !connection->waitForBytesWritten(5000))
+    if (connection->bytesToWrite() > 0 && !connection->waitForBytesWritten(answerWrittenWithinMs))
         qFatal("the stand-in could not put its answer on the wire");
     connection->disconnectFromHost();
 
-    if (connection->state() != QAbstractSocket::UnconnectedState && !connection->waitForDisconnected(5000))
+    if (connection->state() != QAbstractSocket::UnconnectedState && !connection->waitForDisconnected(answerCloseWithinMs))
         qFatal("the stand-in could not close its side of the connection");
 }
 
@@ -279,7 +293,7 @@ void answerAndClose(QTcpSocket *connection, const QByteArray &answer)
 void startCtlAgainst(QProcess &process, std::uint16_t port)
 {
     process.start(QString::fromLatin1(QMDMMCTL_EXECUTABLE), {u"status"_s, u"--control-port"_s, QString::number(port)});
-    if (!process.waitForStarted(60000))
+    if (!process.waitForStarted(ctlStartWithinMs))
         qFatal("the executable under test did not start");
 }
 
@@ -631,9 +645,14 @@ void tst_QMdmmCtl::status_printsWhatTheControlPlaneServesByteForByte()
 
     // The three game transports are turned off: the smallest run that has a snapshot worth reading,
     // and one that opens nothing but the plane this case talks to.
+    // What the server under test is given to start, in milliseconds. The wait covers the program
+    // coming up; the case then asks the plane it serves. Readings: the case takes about 0.13 s
+    // here; the runner suite line is 5.30 s on ubuntu-26.04-arm Release up to 10.84 s on
+    // windows-latest Debug (run 51404444314).
+    constexpr int serverStartWithinMs = 60000;
     QProcess server;
     server.start(QString::fromLatin1(QMDMMSERVER_EXECUTABLE), {u"-t"_s, u"off"_s, u"-l"_s, u"off"_s, u"-w"_s, u"off"_s, u"--control-port"_s, QString::number(controlPort)});
-    if (!server.waitForStarted(60000))
+    if (!server.waitForStarted(serverStartWithinMs))
         qFatal("the server under test did not start");
 
     const auto stopServer [[maybe_unused]] = qScopeGuard([&server] { stopRun(server); });

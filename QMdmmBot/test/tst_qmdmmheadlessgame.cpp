@@ -248,6 +248,13 @@ QString botsThatDidNotEnd(const std::vector<std::unique_ptr<QProcess>> &bots, qs
 // take about 1.5 s to 6.2 s on this machine.
 constexpr int stopGraceWithinMs = 15000;
 
+// What a program under test is given to start, in milliseconds. A run here is a built
+// executable this case starts and then drives; the wait covers that executable coming up. The
+// cases take 0.04 s to 6.2 s here (see statusConnectWithinMs above); the runner suite line is
+// 8.01 s on macos-latest Debug up to 79.18 s on ubuntu-26.04-arm Release (run 51404444314), so
+// a minute covers that whole line.
+constexpr int programStartWithinMs = 60000;
+
 // The bots and the server a case starts, and what takes them down.
 //
 // They are separate processes and one left behind holds the port the next case wants, so a case
@@ -271,7 +278,7 @@ public:
     bool startServer(const QStringList &arguments, std::uint16_t controlPort)
     {
         m_server.start(QString::fromLatin1(QMDMMSERVER_EXECUTABLE), arguments);
-        if (!m_server.waitForStarted(60000))
+        if (!m_server.waitForStarted(programStartWithinMs))
             return false;
 
         return waitForStatus(controlPort, 60000, [](const Snapshot &) { return true; }).has_value();
@@ -289,7 +296,7 @@ public:
     {
         std::unique_ptr<QProcess> bot = std::make_unique<QProcess>();
         bot->start(QString::fromLatin1(QMDMMBOT_EXECUTABLE), {u"-l"_s, hostUrl(port), u"-n"_s, name});
-        if (!bot->waitForStarted(60000))
+        if (!bot->waitForStarted(programStartWithinMs))
             qFatal("a bot did not start");
         m_bots.push_back(std::move(bot));
     }
@@ -587,7 +594,7 @@ void tst_QMdmmHeadlessGame::headlessGame_printsTheConfigurationTheLegPassed()
     // configuration instead of serving it. -d prints and exits 0, so this run finishes on its own.
     QProcess server;
     server.start(QString::fromLatin1(QMDMMSERVER_EXECUTABLE), serverArguments(gamePort, controlPort) + QStringList {u"-d"_s});
-    if (!server.waitForStarted(60000))
+    if (!server.waitForStarted(programStartWithinMs))
         qFatal("the server did not start");
 
     // What the run is given to print the configuration and exit, in milliseconds. The run is

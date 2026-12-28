@@ -11,7 +11,11 @@
 #   QTRY_VERIFY2_WITH_TIMEOUT(expr, message, timeout)
 #   QTest::qWaitFor(predicate, timeout)
 #   QAbstractSocket::waitForConnected(msecs)
+#   QAbstractSocket::waitForDisconnected(msecs)
 #   QAbstractSocket::waitForReadyRead(msecs)
+#   QTcpServer::waitForNewConnection(msecs)
+#   QProcess::waitForStarted(msecs)
+#   QProcess::waitForBytesWritten(msecs)
 #   QProcess::waitForFinished(msecs)
 #
 # In every one the bound is the last argument, so the call is a hit when that
@@ -56,8 +60,12 @@ FAMILIES = (
     "QTRY_VERIFY2_WITH_TIMEOUT",
     "qWaitFor",
     "waitForConnected",
+    "waitForDisconnected",
     "waitForFinished",
+    "waitForBytesWritten",
     "waitForReadyRead",
+    "waitForStarted",
+    "waitForNewConnection",
 )
 
 CALL_RE = re.compile(r"\b(" + "|".join(FAMILIES) + r")\b\s*\(")

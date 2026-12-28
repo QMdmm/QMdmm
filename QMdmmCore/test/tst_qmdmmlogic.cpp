@@ -68,6 +68,14 @@ QHash<QString, QString> parseFingerprints(const QByteArray &output)
 // be observed. Ten seconds is far past anything that notice could cost.
 constexpr int killedChildReapWithinMs = 10000;
 
+// How long a child is given to start, in milliseconds. This covers the executable of this same
+// binary coming up in a process of its own, before it runs the suite bound by
+// FINGERPRINT_CHILD_TIMEOUT_MS. Readings: the case that spawns the children takes about
+// 2.4 s here in full; the runner suite line is 3.84 s on ubuntu-latest MinSizeRel up to 154.06 s
+// on windows-latest Debug (run 52156735225), so half a minute is well past anything the start
+// itself costs.
+constexpr int childStartsWithinMs = 30000;
+
 // Runs this binary once more, in a process of its own, with the fingerprints switched on.
 // `error` stays empty only when that child ran to completion with a zero exit status; the
 // map is what it printed, and an empty map means it printed nothing.
@@ -84,7 +92,7 @@ QHash<QString, QString> fingerprintsOfAnotherProcess(const QString &workingDirec
     // of its own rather than dropping a second copy over the one the harness reads.
     child.setWorkingDirectory(workingDirectory);
     child.start(QCoreApplication::applicationFilePath(), {});
-    if (!child.waitForStarted(30000)) {
+    if (!child.waitForStarted(childStartsWithinMs)) {
         *error = u"a fingerprint child did not start: %1"_s.arg(child.errorString());
         return {};
     }

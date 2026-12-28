@@ -153,6 +153,13 @@ private:
     QByteArray m_contents;
 };
 
+// What the server executable is given to start, in milliseconds. A case that starts the run
+// waits here for it to come up before it drives it; the wait covers that start. Readings: the
+// cases that start a run take 0.12 s to 5.2 s here; the runner suite line is 6.20 s on
+// ubuntu-latest Release up to 13.12 s on windows-latest Debug (run 51404444314), so a minute
+// covers that whole line.
+constexpr int serverStartWithinMs = 60000;
+
 // Runs the executable under test with @p arguments and collects what it printed.
 // @p environment replaces the process environment when a case has to steer where the
 // run reads and writes.
@@ -2070,7 +2077,7 @@ void tst_QMdmmServer::stopSignal_closesTheListenersAndExitsZero()
 
     QProcess process;
     process.start(QString::fromLatin1(QMDMMSERVER_EXECUTABLE), {u"-t"_s, u"on"_s, u"-p"_s, QString::number(port), u"-l"_s, u"off"_s, u"-w"_s, u"off"_s});
-    if (!process.waitForStarted(60000))
+    if (!process.waitForStarted(serverStartWithinMs))
         qFatal("the executable under test did not start");
 
     // An attempt that is refused means the run is not there yet, which is a wait rather than
@@ -2183,7 +2190,7 @@ void tst_QMdmmServer::onlyStatusOverGet_getsTheSnapshot()
 
     QProcess process;
     process.start(QString::fromLatin1(QMDMMSERVER_EXECUTABLE), {u"-t"_s, u"off"_s, u"-l"_s, u"off"_s, u"-w"_s, u"off"_s, u"--control-port"_s, QString::number(controlPort)});
-    if (!process.waitForStarted(60000))
+    if (!process.waitForStarted(serverStartWithinMs))
         qFatal("the executable under test did not start");
 
     const auto stopProcess [[maybe_unused]] = qScopeGuard([&process] { stopRun(process); });
@@ -2232,7 +2239,7 @@ void tst_QMdmmServer::controlConnectionThatSaysNothing_isClosed()
 
     QProcess process;
     process.start(QString::fromLatin1(QMDMMSERVER_EXECUTABLE), {u"-t"_s, u"off"_s, u"-l"_s, u"off"_s, u"-w"_s, u"off"_s, u"--control-port"_s, QString::number(controlPort)});
-    if (!process.waitForStarted(60000))
+    if (!process.waitForStarted(serverStartWithinMs))
         qFatal("the executable under test did not start");
 
     const auto stopProcess [[maybe_unused]] = qScopeGuard([&process] { stopRun(process); });
@@ -2259,8 +2266,14 @@ void tst_QMdmmServer::controlConnectionThatSaysNothing_isClosed()
     QCOMPARE(silent.state(), QAbstractSocket::ConnectedState);
 
     // Nothing is written from here on. The wait is well past the run's own deadline, so a
-    // connection still open at the end of it is one the run never let go of.
-    QVERIFY2(silent.waitForDisconnected(20000), "the control plane held a connection that never asked anything");
+    // connection still open at the end of it is one the run never let go of. What the silent
+    // peer is given to be let go of, in milliseconds: the run's silence deadline on the control
+    // plane is 5 s (controlRequestTimeout in qmdmmserver_p.cpp), so this sits well past the
+    // deadline it has to outlast. The case takes about 5.1 s here, most of it that deadline
+    // being watched; the runner suite line is 6.20 s on ubuntu-latest Release up to 13.12 s on
+    // windows-latest Debug (run 51404444314).
+    constexpr int silentPeerDisconnectWithinMs = 20000;
+    QVERIFY2(silent.waitForDisconnected(silentPeerDisconnectWithinMs), "the control plane held a connection that never asked anything");
     QVERIFY(silent.state() != QAbstractSocket::ConnectedState);
 
     // And nothing was said to the peer either: what closed the connection is the deadline, not an
@@ -2302,7 +2315,7 @@ void tst_QMdmmServer::controlPlaneIsOnlyReachableOnLoopback()
 
     QProcess process;
     process.start(QString::fromLatin1(QMDMMSERVER_EXECUTABLE), {u"-t"_s, u"off"_s, u"-l"_s, u"off"_s, u"-w"_s, u"off"_s, u"--control-port"_s, QString::number(controlPort)});
-    if (!process.waitForStarted(60000))
+    if (!process.waitForStarted(serverStartWithinMs))
         qFatal("the executable under test did not start");
 
     const auto stopProcess [[maybe_unused]] = qScopeGuard([&process] { stopRun(process); });
