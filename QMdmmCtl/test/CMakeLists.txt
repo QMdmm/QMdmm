@@ -54,7 +54,7 @@ target_compile_definitions(tst_qmdmmctl6 PRIVATE
 # log; the second -o keeps the plain reading on stdout as well. Same shape as the server's suite.
 add_test(NAME "QMdmmCtl - ctl cli - Qt6" COMMAND tst_qmdmmctl6 "-o" "-,txt" "-o" "tst_QMdmmCtlCli${Qt6_VERSION_MAJOR}.xml,junitxml")
 
-# Every case here is two short-lived processes and one socket exchange; the wait for the server to
-# reach its listener is the longest of them at 15 s. Sixty seconds is that bound with room for a
-# loaded runner; it is re-read from CI once this leg has run there.
-set_tests_properties("QMdmmCtl - ctl cli - Qt6" PROPERTIES TIMEOUT 60)
+# See the note in QMdmmCore/test/CMakeLists.txt for how the bound is chosen. The cases drive
+# short-lived processes and socket exchanges, and the waits they hold add up to 407 s, which
+# rounds up to 420 s; that sum is the bound below.
+set_tests_properties("QMdmmCtl - ctl cli - Qt6" PROPERTIES TIMEOUT 420)

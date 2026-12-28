@@ -115,4 +115,6 @@ add_test(NAME "QMdmmServer - server cli - Qt6" COMMAND tst_qmdmmserver6 "-o" "-,
 # See the note in QMdmmCore/test/CMakeLists.txt for how the bound is chosen. Across the cells
 # of run 48058348968 this case reads 6.20 s (ubuntu-latest MinSizeRel) to 12.90 s
 # (windows-latest Debug), and six times the slowest is 77.4 s, which rounds up to 120 s.
-set_tests_properties("QMdmmServer - server cli - Qt6" PROPERTIES TIMEOUT 120)
+# The suite also holds waits of its own, and they add up to 344 s, which rounds up to 360 s;
+# that sum is the larger, and it is the bound below.
+set_tests_properties("QMdmmServer - server cli - Qt6" PROPERTIES TIMEOUT 360)
