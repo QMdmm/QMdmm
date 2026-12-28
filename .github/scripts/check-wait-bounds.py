@@ -375,12 +375,18 @@ def main():
         print(f"::error::name the wait bound in its constant and put both readings in its comment")
         return 1
 
+    cpp_files = sum(1 for name in files if not name.endswith(".qml"))
+    qml_files = len(files) - cpp_files
     if total == 0:
-        print(f"wait bounds: no bare numeric wait bound in {len(files)} test file(s)")
+        print(
+            f"wait bounds: no bare numeric wait bound in {len(files)} test file(s) "
+            f"({cpp_files} C++ sources and headers, {qml_files} QML tests)"
+        )
     else:
         print(
             f"wait bounds: {total} bare numeric wait bound(s) in {len(found)} file(s), "
-            f"against {allowed_total} allowed place(s); {len(files)} test file(s) read"
+            f"against {allowed_total} allowed place(s); {len(files)} test file(s) read "
+            f"({cpp_files} C++ sources and headers, {qml_files} QML tests)"
         )
     return 0
 

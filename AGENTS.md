@@ -379,6 +379,13 @@ Read these before touching code:
   `QTimer` is a `Qt::CoarseTimer` unless told otherwise, and a coarse timer may
   wake up to 5% sooner than the interval it was given, so a delay it holds is
   not a floor; make it `Qt::PreciseTimer` before relying on one.
+- The gate over this section is `.github/scripts/check-wait-bounds.py`. It
+  reads the waits in the C++ test translation units and their headers
+  (`QTRY_*_WITH_TIMEOUT`, `QTest::qWaitFor`, and the `waitFor*` calls on
+  sockets, servers and processes) and the waits in the QML tests (`tryVerify`,
+  `tryCompare`). A fixed sleep is not a wait for an event and is outside the
+  family: `QTest::qWait`, `QTest::qSleep` and QML's `wait()` hold still for a
+  set stretch, so there is nothing for their length to cover.
 
 ### Counts in comments and documentation
 

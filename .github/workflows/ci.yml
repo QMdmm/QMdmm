@@ -58,8 +58,9 @@ jobs:
       # The step below is the gate half of AGENTS.md's "Timing constants in
       # tests" section: a wait for an event is bounded by a named constant
       # whose comment carries both readings, not by a bare number. It reads
-      # the test translation units and their headers as text, so it runs here
-      # for the same reason the fixed-width steps do -- no build is needed.
+      # the test translation units, their headers and the QML tests as text,
+      # so it runs here for the same reason the fixed-width steps do -- no
+      # build is needed.
       # .github/wait-bound-allowlist.txt names any place allowed to keep a
       # bare literal and how many lines each file may carry; the step reports
       # a file with more or fewer, and an empty list is valid.
