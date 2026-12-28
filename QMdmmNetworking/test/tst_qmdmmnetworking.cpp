@@ -468,6 +468,7 @@ private slots:
     void server_observerGetsTheGameOverLineBeforeItsClose();
     void server_turnsAwayASignInFromAnObserver();
     void server_reobserveReplacesTheObserversView();
+    void server_observerFollowsTheSeatAcrossAReconnect();
 };
 
 // A room that is not full has not started a game yet: a dropped socket removes the player
@@ -5812,6 +5813,212 @@ void tst_QMdmmNetworking::server_reobserveReplacesTheObserversView()
     QCOMPARE(serverAgentCount(server), agentsBefore);
     QCOMPARE(server.status().value(u"rooms"_s).toInt(), 2);
     QCOMPARE(server.status().value(u"players"_s).toInt(), 4);
+}
+
+// The observer's view is the seat's record, not the seat's connection: the anchor can drop out
+// of a full room and sign in again on a fresh connection while its seat is held for it, and the
+// record goes on from where it was. The view the observer holds is the same stream throughout
+// -- it does not start over, it keeps receiving the lines produced while the seat is away, and
+// it goes on with the lines said after the seat returns and with the snapshot the server sends
+// the returning seat, each line handed over once and none missing.
+void tst_QMdmmNetworking::server_observerFollowsTheSeatAcrossAReconnect()
+{
+    // Waits: each covers one loopback handshake, one answer or one poll turn of the record
+    // follow, with the server in the same process; the bounds are several times what those cost
+    // locally. The case takes about 1.1 s here in full, about half of it the pause that holds the
+    // poll turns.
+    constexpr int playerSitsDownWithinMs = 5000;
+    constexpr int spokenTextArrivesWithinMs = 5000;
+    constexpr int peerConnectsWithinMs = 5000;
+    constexpr int versionArrivesWithinMs = 5000;
+    constexpr int historyArrivesWithinMs = 5000;
+    constexpr int newEventArrivesWithinMs = 5000;
+    // The seat's drop as the other seat sees it: the server marks the agent offline.
+    constexpr int playerDropsWithinMs = 5000;
+    // The seat signing in again on a fresh connection.
+    constexpr int reconnectSucceedsWithinMs = 10000;
+    // Letting several poll turns pass after a line has been handed over, to hold that nothing is
+    // handed over a second time.
+    constexpr int pollTurnsMs = 500;
+
+    // The observer's close must not leave a warning from the follow behind.
+    QTest::failOnWarning(QRegularExpression(u"the view of .* stops here"_s));
+
+    LogicConfiguration conf = LogicConfiguration::defaults();
+    conf.setInitialMaxHp(7);
+
+    ServerConfiguration serverConf = ServerConfiguration::defaults();
+    serverConf.setPlayerNumPerRoom(2);
+    serverConf.setTcpPort(16408);
+    serverConf.setLocalEnabled(false);
+    serverConf.setWebsocketEnabled(false);
+    serverConf.setRequestTimeout(0);
+    serverConf.setSignInTimeout(60);
+
+    Server server(serverConf, conf);
+    QVERIFY(server.listen());
+
+    const QString host = u"qmdmm://localhost:16408"_s;
+
+    auto *p1 = new Client(ClientConfiguration(), &server);
+    auto *p2 = new Client(ClientConfiguration(), &server);
+    QVERIFY(p1->connectToHost(host, Data::StateOnline));
+    QTRY_VERIFY_WITH_TIMEOUT(p1->room() != nullptr && p1->room()->player(p1->objectName()) != nullptr, playerSitsDownWithinMs);
+    QVERIFY(p2->connectToHost(host, Data::StateOnlineBot));
+    QTRY_VERIFY_WITH_TIMEOUT(p1->room() != nullptr && p1->room()->player(p2->objectName()) != nullptr, playerSitsDownWithinMs);
+    QTRY_COMPARE_WITH_TIMEOUT(server.status().value(u"games"_s).toInt(), 1, playerSitsDownWithinMs);
+
+    // Something said before anyone watches: the seat's record holds it, so the observer is handed
+    // it as part of the history.
+    QString heardBefore;
+    connect(p2->agent(), &Agent::speakNotified, &server, [&heardBefore](const QString &, const QString &content) {
+        if (content == u"before the drop"_s)
+            heardBefore = content;
+    });
+    p1->agent()->speak(u"before the drop"_s);
+    QTRY_COMPARE_WITH_TIMEOUT(heardBefore, u"before the drop"_s, spokenTextArrivesWithinMs);
+
+    // Declared before the socket for the same reason as the flag in the accepting case: destroying
+    // the socket emits disconnected, which runs the lambda that writes it.
+    bool observerDropped = false;
+    QList<Packet> observed;
+
+    QTcpSocket observer;
+    observer.connectToHost(QHostAddress::LocalHost, 16408);
+    QVERIFY(observer.waitForConnected(peerConnectsWithinMs));
+    QObject::connect(&observer, &QAbstractSocket::disconnected, &observer, [&observerDropped]() { observerDropped = true; });
+    QVERIFY2(QTest::qWaitFor([&observer]() { return observer.canReadLine(); }, versionArrivesWithinMs), "the server never introduced the observer's connection");
+
+    // The introduction is its own line before the observe, read here so the list holds what the
+    // observe produces.
+    QCOMPARE(Packet::fromJson(observer.readLine()).notifyId(), Protocol::NotifyVersion);
+
+    QObject::connect(&observer, &QAbstractSocket::readyRead, &observer, [&observer, &observed]() {
+        while (observer.canReadLine())
+            observed.append(Packet::fromJson(observer.readLine()));
+    });
+
+    const auto configurationLines = [&observed]() {
+        int count = 0;
+        for (const Packet &packet : observed) {
+            if (packet.type() == Protocol::TypeNotify && packet.notifyId() == Protocol::NotifyConfiguration)
+                ++count;
+        }
+        return count;
+    };
+    const auto addedCount = [&observed](const QString &name) {
+        int count = 0;
+        for (const Packet &packet : observed) {
+            if (packet.type() != Protocol::TypeNotify || packet.notifyId() != Protocol::NotifyPlayerAdded)
+                continue;
+            if (packet.value().toObject().value(u"playerName"_s).toString() == name)
+                ++count;
+        }
+        return count;
+    };
+    // The spoken content travels base64-encoded (see doc/protocol.md).
+    const auto spokenCount = [&observed](const QString &content) {
+        int count = 0;
+        for (const Packet &packet : observed) {
+            if (packet.type() != Protocol::TypeNotify || packet.notifyId() != Protocol::NotifySpoken)
+                continue;
+            const QString carried = QString::fromUtf8(QByteArray::fromBase64(packet.value().toObject().value(u"content"_s).toString().toUtf8()));
+            if (carried == content)
+                ++count;
+        }
+        return count;
+    };
+
+    QJsonObject observeValue;
+    observeValue.insert(u"observerName"_s, u"watcher"_s);
+    observeValue.insert(u"playerName"_s, p1->objectName());
+    observer.write(Packet(Protocol::NotifyObserve, observeValue).serialize().append('\n'));
+    observer.flush();
+
+    // The view opens with the seat's configuration line and holds what was said before the
+    // observer came.
+    QTRY_VERIFY_WITH_TIMEOUT(spokenCount(u"before the drop"_s) == 1, historyArrivesWithinMs);
+    QVERIFY(!observed.isEmpty());
+    QCOMPARE(observed.first().type(), Protocol::TypeNotify);
+    QCOMPARE(observed.first().notifyId(), Protocol::NotifyConfiguration);
+
+    const QJsonObject statusBefore = server.status();
+    const qsizetype agentsBefore = serverAgentCount(server);
+
+    // Latch the seat going offline and coming back as the other seat sees it, so the speech below
+    // is made while the seat is really away and the reconnect wait ends on the return itself.
+    bool p1Offline = false;
+    bool p1BackOnline = false;
+    connect(p2->agent(), &Agent::agentStateChangeNotified, &server, [&p1Offline, &p1BackOnline, p1](const QString &playerName, const Data::AgentState &state) {
+        if (playerName != p1->objectName())
+            return;
+        if (!state.testFlag(Data::StateMaskOnline))
+            p1Offline = true;
+        else if (p1Offline)
+            p1BackOnline = true;
+    });
+
+    // The anchor's seat drops. The room is full, so its seat is held for it; the record belongs
+    // to the seat, not to the connection, and it goes on taking the lines produced for the seat.
+    p1->disconnectFromHost();
+    QTRY_VERIFY_WITH_TIMEOUT(p1Offline, playerDropsWithinMs);
+
+    p2->agent()->speak(u"while the seat was away"_s);
+    QTRY_VERIFY_WITH_TIMEOUT(spokenCount(u"while the seat was away"_s) == 1, newEventArrivesWithinMs);
+
+    // The seat signs in again on a fresh connection; the same record goes on with it.
+    QVERIFY(p1->connectToHost(host, Data::StateOnline));
+    QTRY_VERIFY_WITH_TIMEOUT(p1BackOnline, reconnectSucceedsWithinMs);
+
+    p1->agent()->speak(u"after the seat came back"_s);
+    QTRY_VERIFY_WITH_TIMEOUT(spokenCount(u"after the seat came back"_s) == 1, newEventArrivesWithinMs);
+
+    // Several poll turns later each line this case watches for has been handed over once: no line
+    // came twice across the reconnect and none is missing. The reconnected seat's snapshot is
+    // appended to the record by the server for the returning seat -- a fresh configuration line
+    // and the seats -- so the stream carries it beside the configuration line and the seats the
+    // history opened with; the snapshot is what the record gained on the return, not a second
+    // hand-over of the view the observer already had.
+    QTest::qWait(pollTurnsMs);
+    QCOMPARE(spokenCount(u"before the drop"_s), 1);
+    QCOMPARE(spokenCount(u"while the seat was away"_s), 1);
+    QCOMPARE(spokenCount(u"after the seat came back"_s), 1);
+    QCOMPARE(configurationLines(), 2);
+    QCOMPARE(addedCount(p1->objectName()), 2);
+    QCOMPARE(addedCount(p2->objectName()), 2);
+    QVERIFY2(!observerDropped, "the server closed the observer's connection across the anchor's reconnect");
+
+    // The snapshot lines sit between the speech made while the seat was away and the speech made
+    // after it came back: the record went on in order through the reconnect.
+    const auto indexOfSpoken = [&observed](const QString &content) {
+        for (qsizetype i = 0; i < observed.size(); ++i) {
+            const Packet &packet = observed.at(i);
+            if (packet.type() != Protocol::TypeNotify || packet.notifyId() != Protocol::NotifySpoken)
+                continue;
+            const QString carried = QString::fromUtf8(QByteArray::fromBase64(packet.value().toObject().value(u"content"_s).toString().toUtf8()));
+            if (carried == content)
+                return i;
+        }
+        return qsizetype(-1);
+    };
+    const auto lastConfigurationIndex = [&observed]() {
+        qsizetype last = -1;
+        for (qsizetype i = 0; i < observed.size(); ++i) {
+            const Packet &packet = observed.at(i);
+            if (packet.type() == Protocol::TypeNotify && packet.notifyId() == Protocol::NotifyConfiguration)
+                last = i;
+        }
+        return last;
+    };
+    QVERIFY(indexOfSpoken(u"while the seat was away"_s) < lastConfigurationIndex());
+    QVERIFY(lastConfigurationIndex() < indexOfSpoken(u"after the seat came back"_s));
+
+    // The reconnect rebuilt no room, seat or agent, and the observer is still not one of them.
+    QCOMPARE(serverAgentCount(server), agentsBefore);
+    QCOMPARE(server.status(), statusBefore);
+
+    observer.disconnectFromHost();
+    QTRY_VERIFY_WITH_TIMEOUT(observerDropped, newEventArrivesWithinMs);
 }
 
 // The settings a client is held to arrive as QMdmmCore::SessionConfiguration, while the server
