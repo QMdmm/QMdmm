@@ -13,7 +13,7 @@
 #   QAbstractSocket::waitForConnected(msecs)
 #   QAbstractSocket::waitForDisconnected(msecs)
 #   QAbstractSocket::waitForReadyRead(msecs)
-#   QTcpServer::waitForNewConnection(msecs)
+#   QTcpServer::waitForNewConnection(msec[, timedOut])
 #   QProcess::waitForStarted(msecs)
 #   QProcess::waitForBytesWritten(msecs)
 #   QProcess::waitForFinished(msecs)
@@ -21,9 +21,11 @@
 #   TestCase.tryCompare(actual, property, expected, timeout[, message])
 #                                                                 (QML)
 #
-# For the C++ calls the bound is the last argument, so the call is a hit when
-# that last argument is a numeric literal -- 5000, 5000u, 5'000, 0x1388, -1 --
-# rather than a name. For the QML calls the bound is the second argument of
+# For the C++ calls the bound is the last argument, except for
+# QTcpServer::waitForNewConnection, whose msec is the first argument and which
+# may take a bool *timedOut after it. The call is a hit when that argument is a
+# numeric literal -- 5000, 5000u, 5'000, 0x1388, -1 -- rather than a name. For
+# the QML calls the bound is the second argument of
 # tryVerify and the fourth of tryCompare: tryVerify may carry a message after
 # it, and tryCompare's third argument is the expected value, which can itself
 # be a number and is not a bound. QTest::qWait, QTest::qSleep and QML's wait()
@@ -75,6 +77,24 @@ FAMILIES = (
 )
 
 CALL_RE = re.compile(r"\b(" + "|".join(FAMILIES) + r")\b\s*\(")
+
+# The C++ calls, and which of their arguments is the bound. The bound is the
+# last argument except for QTcpServer::waitForNewConnection, where it is the
+# first and a bool *timedOut may stand after it: reading that call by its last
+# argument would miss 5000 in waitForNewConnection(5000, &timedOut).
+CPP_TIMEOUT_ARGUMENTS = {
+    "QTRY_VERIFY_WITH_TIMEOUT": -1,
+    "QTRY_COMPARE_WITH_TIMEOUT": -1,
+    "QTRY_VERIFY2_WITH_TIMEOUT": -1,
+    "qWaitFor": -1,
+    "waitForConnected": -1,
+    "waitForDisconnected": -1,
+    "waitForFinished": -1,
+    "waitForBytesWritten": -1,
+    "waitForReadyRead": -1,
+    "waitForStarted": -1,
+    "waitForNewConnection": 0,
+}
 
 # The QML TestCase waits, and which of their arguments is the timeout. The
 # bound is not the last argument here: tryVerify may carry a message after it,
@@ -211,7 +231,7 @@ def call_arguments(clean, match):
 
 
 def find_bare_bounds(text):
-    """Return (line, name, bound) for every call whose last argument is a literal."""
+    """Return (line, name, bound) for every call whose bound argument is a literal."""
     clean = blank_comments_and_literals(text)
     hits = []
     for match in CALL_RE.finditer(clean):
@@ -219,7 +239,10 @@ def find_bare_bounds(text):
         if args is None:
             # An unbalanced call is not read as one; nothing is guessed from it.
             continue
-        bound = args[-1].strip()
+        index = CPP_TIMEOUT_ARGUMENTS[match.group(1)]
+        if index >= len(args):
+            continue
+        bound = args[index].strip()
         if NUMBER_RE.match(bound):
             line = clean.count("\n", 0, match.start()) + 1
             hits.append((line, match.group(1), bound))
