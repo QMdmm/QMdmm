@@ -385,7 +385,10 @@ Read these before touching code:
   sockets, servers and processes) and the waits in the QML tests (`tryVerify`,
   `tryCompare`). A fixed sleep is not a wait for an event and is outside the
   family: `QTest::qWait`, `QTest::qSleep` and QML's `wait()` hold still for a
-  set stretch, so there is nothing for their length to cover.
+  set stretch, so there is nothing for their length to cover. The same gate
+  holds each suite's `TIMEOUT` in the `QMdmm*/test/CMakeLists.txt` files above
+  the sum of the waits its C++ test sources name, counted as the note in
+  `QMdmmCore/test/CMakeLists.txt` defines it.
 
 ### Counts in comments and documentation
 

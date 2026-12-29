@@ -115,6 +115,8 @@ add_test(NAME "QMdmmServer - server cli - Qt6" COMMAND tst_qmdmmserver6 "-o" "-,
 # See the note in QMdmmCore/test/CMakeLists.txt for how the bound is chosen. Across the cells
 # of run 48058348968 this case reads 6.20 s (ubuntu-latest MinSizeRel) to 12.90 s
 # (windows-latest Debug), and six times the slowest is 77.4 s, which rounds up to 120 s.
-# The suite also holds waits of its own, and they add up to 344 s, which rounds up to 360 s;
-# that sum is the larger, and it is the bound below.
-set_tests_properties("QMdmmServer - server cli - Qt6" PROPERTIES TIMEOUT 360)
+# The suite also holds waits of its own: the waits in runServer count once per call the cases
+# write for it, and the control-plane cases and their helpers add theirs. That sum is the
+# larger, and its whole-minute ceiling is the bound below; check-wait-bounds.py prints it
+# beside this bound.
+set_tests_properties("QMdmmServer - server cli - Qt6" PROPERTIES TIMEOUT 3420)

@@ -55,6 +55,7 @@ target_compile_definitions(tst_qmdmmctl6 PRIVATE
 add_test(NAME "QMdmmCtl - ctl cli - Qt6" COMMAND tst_qmdmmctl6 "-o" "-,txt" "-o" "tst_QMdmmCtlCli${Qt6_VERSION_MAJOR}.xml,junitxml")
 
 # See the note in QMdmmCore/test/CMakeLists.txt for how the bound is chosen. The cases drive
-# short-lived processes and socket exchanges, and the waits they hold add up to 407 s, which
-# rounds up to 420 s; that sum is the bound below.
-set_tests_properties("QMdmmCtl - ctl cli - Qt6" PROPERTIES TIMEOUT 420)
+# short-lived processes and socket exchanges, so the waits the suite runs are the larger: the
+# helpers are counted once per call the cases write for them, and that sum, rounded up to a
+# whole minute, is the bound below. check-wait-bounds.py prints the sum beside this bound.
+set_tests_properties("QMdmmCtl - ctl cli - Qt6" PROPERTIES TIMEOUT 1680)

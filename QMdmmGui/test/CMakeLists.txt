@@ -133,7 +133,8 @@ add_test(NAME "QMdmmGui - application - Qt6" COMMAND tst_qmdmmguiapp6 "-o" "-,tx
 # theWindow_playsARecordAtThePaceItWasWritten) and the runGui calls made by the usage-print
 # case (help_printsTheUsageAndExitsZero) and the probe-run case
 # (theStartup_reachesTheViewWithoutWarningsFromTheBindings), each bounded by the start and
-# exit timeouts runGui hands it. A wait that expires has to fail its case by name before the
+# exit timeouts runGui hands it and counted once per call, as the note in
+# QMdmmCore/test/CMakeLists.txt says. A wait that expires has to fail its case by name before the
 # suite's own bound kills ctest, so the bound is the sum of them rounded up to a whole
 # minute: 360 s. The waits that sum counts are the named waits of the C++ test translation
 # unit; a QML wait() is a fixed sleep rather than a wait for an event, and is not counted.

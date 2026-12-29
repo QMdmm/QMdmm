@@ -37,9 +37,16 @@ function(add_qmdmmcore_test TEST_SOURCE)
         # one-minute floor. A suite that holds waits of its own takes the larger of that and the
         # sum of the waits it holds, again rounded up to a whole minute: a wait that expires has
         # to fail its case by name before the suite's own bound kills ctest, so the bound sits
-        # above the slowest way the suite can spend its own waits. The slowest reading any case in
-        # this module has is 0.27 s, so they all take the floor -- and because the bound is set
-        # here rather than per case, a case added to the list below cannot quietly go without one.
+        # above the slowest way the suite can spend its own waits. The sum counts a wait written
+        # in a case once, and a wait written in a helper once for every call the suite writes for
+        # that helper, bounded by the timeout the call hands in or by the helper's default where
+        # the call leaves it out. A wait that names no bound of the suite's -- a call left on the
+        # library's default, or a bound a helper cuts from the deadline it was handed -- is not
+        # counted, and neither is a wait in a QML test. The .github/scripts/check-wait-bounds.py
+        # gate works that sum out per suite and turns red when it is over the suite's TIMEOUT.
+        # The slowest reading any case in this module has is 0.27 s, so they all take the floor --
+        # and because the bound is set here rather than per case, a case added to the list below
+        # cannot quietly go without one.
         set_tests_properties("QMdmmCore - ${TEST_SOURCE} - Qt6" PROPERTIES TIMEOUT 60)
     endif()
 endfunction()

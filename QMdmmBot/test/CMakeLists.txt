@@ -123,8 +123,10 @@ set_tests_properties("QMdmmBot - headless game - Qt6" PROPERTIES TIMEOUT 600)
 # See the note in QMdmmCore/test/CMakeLists.txt for how the bound is chosen. This case drives
 # whole games through the three styles, so its reading is the runners', not this machine's:
 # 34.59 s on ubuntu-26.04-arm, Release, the slowest of the twelve cells of run 38263304890 (the
-# two probe jobs aside), and that is the reading the bound was set from. Six times it is 207.5 s;
-# the bound below is 240 s, four whole minutes. The band has held since -- 32.80 s on the same
-# cell in run 41701155852. Here it reads 2.68 s on one run and 0.72 s on the next, which is how
-# little a local timing says about any of this.
-set_tests_properties("QMdmmBot - bot - Qt6" PROPERTIES TIMEOUT 240)
+# two probe jobs aside), and that is the reading the bound was set from. Six times it is 207.5 s.
+# The suite also holds waits of its own -- the waits in runBot count once per call the cases
+# write for it, and the stop-signal case holds its own -- and that sum is the larger:
+# its whole-minute ceiling is the bound below, which check-wait-bounds.py prints beside the sum.
+# The band has held since -- 32.80 s on the same cell in run 41701155852. Here it reads 2.68 s
+# on one run and 0.72 s on the next, which is how little a local timing says about any of this.
+set_tests_properties("QMdmmBot - bot - Qt6" PROPERTIES TIMEOUT 1020)
