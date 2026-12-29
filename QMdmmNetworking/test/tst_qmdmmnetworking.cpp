@@ -3340,6 +3340,13 @@ void tst_QMdmmNetworking::server_givesUpOnAPeerThatNeverEndsAPacket()
     serverConf.setRequestTimeout(0); // nothing but the framing bound may end this connection
     serverConf.setMaximumPacketSize(packetSizeBound);
 
+    // The dropped flag is written from a lambda whose context is the peer socket below: that socket
+    // is a child of the server, and destroying the server deletes the socket, which emits one last
+    // disconnected and runs the lambda. Declared before the server, the flag is destroyed after it,
+    // so that last write lands in storage that is still alive; declared where it is used, it would
+    // already be gone (AddressSanitizer calls that stack-use-after-scope).
+    bool dropped = false;
+
     Server server(serverConf, conf);
     QVERIFY(server.listen());
 
@@ -3369,7 +3376,6 @@ void tst_QMdmmNetworking::server_givesUpOnAPeerThatNeverEndsAPacket()
              "the server never answered a normal packet, so this connection was not usable to begin with");
 
     // The flood: far more than the bound, and not a single line ending anywhere in it.
-    bool dropped = false;
     QObject::connect(peer, &QAbstractSocket::disconnected, peer, [&dropped]() { dropped = true; });
 
     peer->write(QByteArray(packetSizeBound * 8, 'x'));
@@ -3430,6 +3436,13 @@ void tst_QMdmmNetworking::server_givesUpOnAnOversizedWebSocketMessage()
     Server server(serverConf, conf);
     QVERIFY(server.listen());
 
+    // The dropped flag is written from a lambda whose context is the peer socket below: destroying
+    // the socket emits disconnected, which runs the lambda. Declared before the socket, the flag is
+    // destroyed after it, so the write from that emission lands in storage that is still alive;
+    // declared where it is used, it would already be gone (AddressSanitizer calls that
+    // stack-use-after-scope).
+    bool dropped = false;
+
     QWebSocket peer;
 
     int pongs = 0;
@@ -3455,7 +3468,6 @@ void tst_QMdmmNetworking::server_givesUpOnAnOversizedWebSocketMessage()
     const QByteArray flood = QMdmmCore::Packet(Protocol::NotifyPingServer, padding).serialize();
     QVERIFY2(flood.size() > packetSizeBound, "the flood did not outgrow the bound, so this case would not test it");
 
-    bool dropped = false;
     QObject::connect(&peer, &QWebSocket::disconnected, &peer, [&dropped]() { dropped = true; });
 
     peer.sendBinaryMessage(flood);
@@ -4104,6 +4116,13 @@ void tst_QMdmmNetworking::server_turnsAwayAMalformedAgentStateDeclaration()
     serverConf.setWebsocketEnabled(false);
     serverConf.setRequestTimeout(0);
 
+    // The peerDropped flag is written from a lambda whose context is the peer socket below: that
+    // socket is a child of the server, and destroying the server deletes the socket, which emits
+    // one last disconnected and runs the lambda. Declared before the server, the flag is destroyed
+    // after it, so that last write lands in storage that is still alive; declared where it is used,
+    // it would already be gone (AddressSanitizer calls that stack-use-after-scope).
+    bool peerDropped = false;
+
     Server server(serverConf, conf);
     QVERIFY(server.listen());
 
@@ -4128,7 +4147,6 @@ void tst_QMdmmNetworking::server_turnsAwayAMalformedAgentStateDeclaration()
 
     QTRY_VERIFY_WITH_TIMEOUT(serverAgentNamed(u"declarer"_s) != nullptr, declarerSignsInWithinMs);
 
-    bool peerDropped = false;
     QObject::connect(peer, &QAbstractSocket::disconnected, peer, [&peerDropped]() { peerDropped = true; });
 
     // A signed-in socket goes away with its connection once it is dropped, so the recorded reason
@@ -4324,6 +4342,13 @@ void tst_QMdmmNetworking::server_signInDeadlineReapsAPeerThatNeverSignsIn()
     serverConf.setRequestTimeout(0); // not this case's timer: the bystander must not be dropped by it
     serverConf.setSignInTimeout(signInTimeout);
 
+    // The peerDropped flag is written from a lambda whose context is the peer socket below: that
+    // socket is a child of the server, and destroying the server deletes the socket, which emits
+    // one last disconnected and runs the lambda. Declared before the server, the flag is destroyed
+    // after it, so that last write lands in storage that is still alive; declared where it is used,
+    // it would already be gone (AddressSanitizer calls that stack-use-after-scope).
+    bool peerDropped = false;
+
     Server server(serverConf, conf);
     QVERIFY(server.listen());
 
@@ -4339,7 +4364,6 @@ void tst_QMdmmNetworking::server_signInDeadlineReapsAPeerThatNeverSignsIn()
     peer->connectToHost(QHostAddress::LocalHost, 16390);
     QVERIFY(peer->waitForConnected(peerConnectsWithinMs));
 
-    bool peerDropped = false;
     QObject::connect(peer, &QAbstractSocket::disconnected, peer, [&peerDropped]() { peerDropped = true; });
 
     // The version packet is what the server sends when it introduces a socket, so waiting for it is
@@ -4438,6 +4462,13 @@ void tst_QMdmmNetworking::server_reapsASignedInPeerThatGoesSilent()
     serverConf.setWebsocketEnabled(false);
     serverConf.setRequestTimeout(requestTimeout);
 
+    // The peerDropped flag is written from a lambda whose context is the peer socket below: that
+    // socket is a child of the server, and destroying the server deletes the socket, which emits
+    // one last disconnected and runs the lambda. Declared before the server, the flag is destroyed
+    // after it, so that last write lands in storage that is still alive; declared where it is used,
+    // it would already be gone (AddressSanitizer calls that stack-use-after-scope).
+    bool peerDropped = false;
+
     Server server(serverConf, conf);
     QVERIFY(server.listen());
 
@@ -4472,7 +4503,6 @@ void tst_QMdmmNetworking::server_reapsASignedInPeerThatGoesSilent()
     // sign-in, so two lines mean this peer is a player of that room.
     QVERIFY2(QTest::qWaitFor([&fromServer]() { return fromServer.count('\n') >= 2; }, peerSeatedWithinMs), "the server never seated the peer");
 
-    bool peerDropped = false;
     connect(peer, &QAbstractSocket::disconnected, peer, [&peerDropped]() { peerDropped = true; });
 
     // Why a connection went away, recorded as it goes: the socket is deleted once the connection lets
