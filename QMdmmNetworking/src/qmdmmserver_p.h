@@ -49,7 +49,6 @@ public:
     // callbacks
     void pingServer(Socket *socket, const QJsonValue &packetValue);
     void signIn(Socket *socket, const QJsonValue &packetValue);
-    void stateChange(Socket *socket, const QJsonValue &packetValue);
     void observe(Socket *socket, const QJsonValue &packetValue);
     void followObservers();
     void followObserver(Socket *socket);

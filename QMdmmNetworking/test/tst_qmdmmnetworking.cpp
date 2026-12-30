@@ -1186,12 +1186,12 @@ void tst_QMdmmNetworking::client_routesLogicConfigurationToSelfAgent()
 
 // The runtime managed toggle (D-021): the operation side flips the client's own agent with
 // Agent::setManaged, the client declares the state it holds on the wire, and the server -- which
-// owns the agent state -- applies the whole of it and reports the change to the room's other
-// players. A second player in the same room observes the declaration, which is what makes this a
-// synchronized flag rather than a client-local one. Withdrawing it is part of the contract too: the
-// managed state is a toggle, not a one-way grant. The declaring client is deliberately not among
-// those told: what it declared is a value it already holds, and handing it back would invite it to
-// declare that value again.
+// owns the agent state -- applies the whole of it and reports the change to every player in the
+// room, the declaring client among them. A second player in the same room observes the
+// declaration, which is what makes this a synchronized flag rather than a client-local one.
+// Withdrawing it is part of the contract too: the managed state is a toggle, not a one-way grant.
+// The declaring client is told as well: its own guard is what keeps it from taking the report as
+// news (covered separately by client_ignoresABroadcastAboutItsOwnAgent).
 void tst_QMdmmNetworking::client_declaresManagedStateToServer()
 {
     // The loopback waits in this case each cover a step with a server in the same process; the
@@ -1242,27 +1242,36 @@ void tst_QMdmmNetworking::client_declaresManagedStateToServer()
             p2SawManaged = true;
     });
 
-    // What the server does with the declaration: it reports the change to the room's other players
-    // and not back to the player that made it (see ClientP::sendAgentStateChanged), so a declaration
-    // cannot come back to its author as news and be declared again. The reading is taken where that
-    // reporting happens -- the server's own agent for p1 -- because a broadcast about itself would
-    // be disregarded on the client side anyway (covered separately by
+    // What the server does with the declaration: it reports the change to every seat in the room,
+    // the player that made it included (see LogicRunnerP::agentStateChanged), so every server-side
+    // agent is handed the report about p1 -- p1's own agent among them. The readings below are
+    // taken where that reporting happens, the server's own agents, because a broadcast about itself
+    // would be disregarded on the client side anyway (covered separately by
     // client_ignoresABroadcastAboutItsOwnAgent), and would therefore be invisible there. The parent
-    // test is what keeps this the server's agent rather than the client's own, which is a child of
-    // the Client above it.
-    Agent *p1OnTheServer = nullptr;
+    // test is what keeps these the server's agents rather than the clients' own, which are children
+    // of the Clients above them.
+    QList<Agent *> agentsOnTheServer;
     for (Agent *agent : server.findChildren<Agent *>()) {
-        if (agent->objectName() == p1->objectName() && qobject_cast<LogicRunner *>(agent->parent()) != nullptr)
+        if (qobject_cast<LogicRunner *>(agent->parent()) != nullptr)
+            agentsOnTheServer.append(agent);
+    }
+
+    Agent *p1OnTheServer = nullptr;
+    for (Agent *agent : agentsOnTheServer) {
+        if (agent->objectName() == p1->objectName())
             p1OnTheServer = agent;
     }
     QVERIFY(p1OnTheServer != nullptr);
     QVERIFY(p1OnTheServer != p1->agent());
 
-    int p1ToldAboutItself = 0;
-    connect(p1OnTheServer, &Agent::agentStateChangeNotified, &server, [&p1ToldAboutItself, p1](const QString &playerName, const Data::AgentState &) {
-        if (playerName == p1->objectName())
-            ++p1ToldAboutItself;
-    });
+    QHash<Agent *, int> toldAboutP1;
+    for (Agent *agent : agentsOnTheServer) {
+        toldAboutP1.insert(agent, 0);
+        connect(agent, &Agent::agentStateChangeNotified, &server, [&toldAboutP1, agent, p1](const QString &playerName, const Data::AgentState &) {
+            if (playerName == p1->objectName())
+                ++toldAboutP1[agent];
+        });
+    }
 
     // Declaring is not waiting: setManaged writes the flag into the agent's own state, so the client
     // already holds what it declares -- the event loop has not run between the flip and the reading
@@ -1285,19 +1294,24 @@ void tst_QMdmmNetworking::client_declaresManagedStateToServer()
             p2SawUnmanaged = true;
     });
 
-    // The withdrawal is read just as directly: no broadcast about this client is in flight for the
-    // local clear to race, so the value read here is the settled one.
+    // The withdrawal is read just as directly: the broadcast about this client that the server
+    // sends back is not applied on this side (the client ignores a report about its own agent), so
+    // the value read here is the local clear and no race can move it.
     p1->agent()->setManaged(false);
     QVERIFY(!p1->agent()->managed());
 
     QTRY_VERIFY_WITH_TIMEOUT(p2SawUnmanaged, withdrawalArrivesWithinMs);
 
-    // Both declarations have gone through by now. A settled pair leaves the count at nothing: the
-    // two broadcasts went to the room, and neither went back to the player that had declared its
-    // state.
+    // Both declarations have gone through by now. Every server-side agent -- p1's own included --
+    // was told about each one exactly once, and nothing followed: a repeated report would have
+    // shown up as a count past two.
     QTest::qWait(500);
-    QVERIFY2(p1ToldAboutItself == 0,
-             qPrintable(u"the server reported %1 state change(s) about p1 back to p1; a declaration does not come back to its author"_s.arg(p1ToldAboutItself)));
+    const int p1ToldAboutItself = toldAboutP1.value(p1OnTheServer);
+    QVERIFY2(p1ToldAboutItself == 2, qPrintable(u"the server told p1's own agent about p1 %1 time(s); the two declarations should reach it once each"_s.arg(p1ToldAboutItself)));
+    for (Agent *agent : agentsOnTheServer) {
+        QVERIFY2(toldAboutP1.value(agent) == 2,
+                 qPrintable(u"a server-side agent was told about p1 %1 time(s); the two declarations should reach every agent once each"_s.arg(toldAboutP1.value(agent))));
+    }
     QVERIFY2(!p1->agent()->managed(), qPrintable(u"p1's agent state is 0x%1 after the withdrawal was declared"_s.arg(static_cast<int>(p1->agent()->state()), 0, 16)));
 }
 
@@ -3768,7 +3782,7 @@ QList<UnusableFrame> unusableFrameCorpus()
         {"agent-state-just-past-the-byte", asFrame(R"json({"type":3,"requestId":0,"notifyId":16386,"value":{"playerName":"a","screenName":"A","agentState":256}})json"), true,
          u"agentState"_s, 0},
         {"observe-without-its-fields", asFrame(R"json({"type":3,"requestId":0,"notifyId":16387,"value":null})json"), true, QString(), 0},
-        {"managed-changed-before-sign-in", asFrame(R"json({"type":3,"requestId":0,"notifyId":16388,"value":null})json"), true, QString(), 0},
+        {"managed-changed-before-sign-in", asFrame(R"json({"type":3,"requestId":0,"notifyId":32770,"value":null})json"), true, QString(), 0},
 
         // Legal client-to-server traffic.
         {"one-ping", ping, false, QString(), 1},
@@ -3834,6 +3848,10 @@ void tst_QMdmmNetworking::server_turnsAwayUnusableFramesWithoutDisturbingTheRoom
     serverConf.setLocalEnabled(false);
     serverConf.setWebsocketEnabled(false);
     serverConf.setRequestTimeout(0); // the bystander stays silent and must stay connected
+    // The sign-in deadline is pushed past the wait a turned-away row gives its drop, so a row that
+    // passes does so because the dispatch layer turned the frame away and not because the deadline
+    // reaped the silent peer.
+    serverConf.setSignInTimeout(60);
 
     // These two are written from lambdas whose context is the socket below, and that socket is a
     // child of the server: destroying the server deletes the socket, which emits one last
@@ -3952,9 +3970,12 @@ void tst_QMdmmNetworking::server_survivesTheCorpusInItsOwnProcess()
     // Only the transport this case talks to is turned on: the executable's defaults would also bind
     // the local socket and the WebSocket port, which other cases and other runs have a claim on. The
     // operation timeout is off for the same reason it is off above -- the legitimate client is
-    // silent and has to stay connected.
+    // silent and has to stay connected. The sign-in deadline is pushed past the wait a turned-away
+    // row gives its drop, so a row that passes does so because the dispatch layer turned the frame
+    // away and not because the deadline reaped the silent peer.
     QProcess server;
-    server.start(QString::fromLatin1(QMDMMSERVER_EXECUTABLE), {u"-t"_s, u"on"_s, u"-p"_s, QString::number(port), u"-l"_s, u"off"_s, u"-w"_s, u"off"_s, u"-o"_s, u"0"_s});
+    server.start(QString::fromLatin1(QMDMMSERVER_EXECUTABLE),
+                 {u"-t"_s, u"on"_s, u"-p"_s, QString::number(port), u"-l"_s, u"off"_s, u"-w"_s, u"off"_s, u"-o"_s, u"0"_s, u"--sign-in-timeout"_s, u"60"_s});
     QVERIFY2(server.waitForStarted(serverStartsWithinMs), "the server executable did not start");
 
     // The executable says nothing when its listener is up -- a release build compiles the debug log
@@ -4240,6 +4261,16 @@ void tst_QMdmmNetworking::server_acceptsEveryWholeAgentState()
     QVERIFY(declarer != nullptr);
     QCOMPARE(static_cast<int>(declarer->state().toInt()), onlineBotTrust);
 
+    // Every declaration that changes declarer's state is reported to every seat in the room,
+    // declarer's own agent among them (see LogicRunnerP::agentStateChanged). Counting the reports
+    // this agent is handed is how the duplicate declaration below is shown not to produce a second
+    // one.
+    int reportsAboutDeclarer = 0;
+    connect(declarer, &Agent::agentStateChangeNotified, &server, [&reportsAboutDeclarer](const QString &playerName, const Data::AgentState &) {
+        if (playerName == u"declarer"_s)
+            ++reportsAboutDeclarer;
+    });
+
     // A declaration of StateOffline (0) is a declaration like any other.
     QJsonObject offlineDeclaration;
     offlineDeclaration.insert(u"agentState"_s, 0);
@@ -4248,6 +4279,11 @@ void tst_QMdmmNetworking::server_acceptsEveryWholeAgentState()
 
     QTRY_COMPARE_WITH_TIMEOUT(static_cast<int>(declarer->state().toInt()), 0, stateChangeArrivesWithinMs);
     QCOMPARE(peer->state(), QAbstractSocket::ConnectedState);
+
+    // The same value declared again changes nothing: the seat's state already holds it, so there is
+    // no change to report.
+    peer->write(Packet(Protocol::NotifyStateChange, offlineDeclaration).serialize().append('\n'));
+    peer->flush();
 
     // The top of the byte's range is a legal state too: 0xff fills every flag the byte carries,
     // and a guard that stopped short of the byte's maximum (> 32, or >= 255) would turn away a
@@ -4265,6 +4301,11 @@ void tst_QMdmmNetworking::server_acceptsEveryWholeAgentState()
     QTRY_VERIFY_WITH_TIMEOUT(serverAgentNamed(u"declarer"_s) != nullptr && static_cast<int>(serverAgentNamed(u"declarer"_s)->state().toInt()) == everyFlag,
                              stateChangeArrivesWithinMs);
     QCOMPARE(peer->state(), QAbstractSocket::ConnectedState);
+
+    // Two declarations changed the state -- the offline one and the every-flag one -- and the
+    // repeat of the offline value in between was not reported: one report per change, and asking
+    // for the value the seat already holds adds none.
+    QCOMPARE(reportsAboutDeclarer, 2);
 
     // And the same value is accepted as a sign-in state, not turned away for being zero.
     auto *offlinePeer = new QTcpSocket(&server);

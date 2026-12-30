@@ -63,10 +63,10 @@ enum NotifyId : std::uint16_t
     NotifyPingServer, // int64 epoch-ms timestamp
     NotifySignIn, // string playerName, string screenName, int(AgentState) agentState, int receivedNotifyCount
     NotifyObserve, // string observerName, string playerName
-    NotifyStateChange, // int (AgentState) agentState
 
     NotifyToAgentMask = 0x8000,
     NotifySpeak, // string
+    NotifyStateChange, // int (AgentState) agentState
 };
 
 enum PacketType : std::uint8_t

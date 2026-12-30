@@ -480,11 +480,12 @@ void ClientP::notifyAgentStateChanged(const QJsonValue &value)
     // with the server's agentStateChanged broadcast -- the GUI reads the state off the client's
     // signal now, not off this one.
     //
-    // A broadcast about this client's own agent is not applied: the server does not report a change
-    // back to the agent that made it (see LogicRunnerP::agentStateChanged), and the client's state
-    // already holds the value it declared. Applying it here would mean adopting a value this client
-    // itself put on the wire, which is exactly the loop the routing rule closes. Note that this is
-    // a property of where the change came from, not of when the two sockets happen to be read.
+    // A broadcast about this client's own agent is not applied: the server reports a change to
+    // every player in the room (see LogicRunnerP::agentStateChanged), the declaring client among
+    // them, while the client's state already holds the value it declared. Applying it here would
+    // mean adopting a value this client itself put on the wire, which is exactly the loop the
+    // routing rule closes. Note that this is a property of where the change came from, not of when
+    // the two sockets happen to be read.
     if (agent != selfAgent) {
         agent->setState(agentState);
         selfAgent->notifyAgentStateChange(playerName, agentState);
@@ -1020,11 +1021,11 @@ void ClientP::sendAgentStateChanged(QMdmmCore::Data::AgentState state)
     // state signal, which the operation side's own flips and the server's state snapshots both
     // reach; a snapshot carries a value the client's state already holds (it was just applied), so
     // the declaration it produces repeats a value the server has -- the server's own "only an
-    // actual change" guard settles it there. Nothing oscillates, and not because of when the
-    // sockets are read: the server reports a change to the room's other players rather than back to
-    // the player that made it (see LogicRunnerP::agentStateChanged), so a declaration cannot come
-    // back to its author as news and be declared again. The player is identified by the socket,
-    // hence no name in the payload.
+    // actual change" guard settles it there. Nothing oscillates: the server reports the change to
+    // every player in the room (see LogicRunnerP::agentStateChanged), the declaring client among
+    // them, and the client still ignores the broadcast about its own agent (see
+    // notifyAgentStateChanged), so a declaration cannot come back to its author as news and be
+    // declared again. The player is identified by the socket, hence no name in the payload.
     if (socket != nullptr) {
         QJsonObject ob;
         ob.insert(u"agentState"_s, static_cast<int>(state.toInt()));

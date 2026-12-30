@@ -168,9 +168,9 @@ Agent *LogicRunner::reconnectAgent(Agent *agent)
 
     // Resend the state snapshot to the reconnected client so it can rebuild its room: the logic
     // configuration, then every player (identity + current state). The client treats a duplicate
-    // notifyPlayerAdd as benign (ClientP::notifyPlayerAdded), and the change above does not reach
-    // the reconnected client at all -- it is the agent whose state it was -- so this snapshot is
-    // what tells the returning player where it and everyone else stands.
+    // notifyPlayerAdd as benign (ClientP::notifyPlayerAdded), and the change above carries only
+    // the returning player's own state -- never the roster or anyone else's state -- so this
+    // snapshot is what tells the returning player where it and everyone else stands.
     agent->notifyConfiguration();
 
     for (Agent *a : std::as_const(d->agents))

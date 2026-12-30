@@ -136,8 +136,8 @@ runs for the players in a room, or at a client.
 | `NotifyPingServer` | client to server | `int64` -- an epoch-milliseconds timestamp |
 | `NotifySignIn` | client to server | `{"playerName": string, "screenName": string, "agentState": int, "receivedNotifyCount": int}` |
 | `NotifyObserve` | client to server | `{"observerName": string, "playerName": string}` -- handshake for an observer, not a seat: accepted only while a game that seats `playerName` is in progress; a payload that is not an object, a missing or non-string field, a game not started, an ended game, or a connection already a player's is a protocol error that drops the connection |
-| `NotifyStateChange` | client to server | `{"agentState": int}`, the state the client declares for its own player. The player is identified by the connection, so no name travels. A payload that is not an object, or whose `agentState` is not a whole number from 0 to 255, is a protocol error, as is this notify from a connection that has not signed in |
 | `NotifySpeak` | client to agent | `string`, base64-encoded UTF-8 content -- keeps a frame on one line whatever was said |
+| `NotifyStateChange` | client to agent | `{"agentState": int}`, the state the client declares for its own player. The player is identified by the connection, so no name travels. A payload that is not an object, or whose `agentState` is not a whole number from 0 to 255, is a protocol error, as is this notify from a connection that has not signed in |
 
 <!-- protocol-ids: end -->
 

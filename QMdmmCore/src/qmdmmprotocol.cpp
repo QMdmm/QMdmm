@@ -286,28 +286,6 @@ namespace v0 {
  */
 
 /**
- * @var Protocol::NotifyId Protocol::NotifyStateChange
- * @brief A notify to server of the player declaring its own agent state
- *
- * Wire format: @c {"agentState": int}.
- *
- * The player is identified by the socket, so no name is carried. Like the @c agentState a sign-in
- * carries (see @c NotifySignIn) this is a self-declaration: the server takes the state as the
- * player's own and applies it in full -- the @c StateMaskTrust flag among the rest, not on its own.
- * It is the runtime counterpart of that sign-in field, for a client whose UI flips whether it
- * manages its player while the connection is up.
- *
- * The change is reported to the room's other players and not back to the one that declared it, so
- * the declaring client is never handed its own declaration as news: what it declared is a value it
- * already holds, and reporting it back would invite it to declare that value again.
- *
- * A payload that is not an object, or whose @c agentState is not a whole number from 0 to 255, is
- * a protocol error: the server raises @c Socket::ProtocolError and drops the connection rather
- * than ignoring the notify. The same happens on a socket that has not signed in -- there is no
- * player whose state could be applied.
- */
-
-/**
  * @var Protocol::NotifyId Protocol::NotifyToAgentMask
  * @brief A mask of notify to agent
  */
@@ -317,6 +295,28 @@ namespace v0 {
  * @brief A notify to agent of speaking
  *
  * Wire format: @c string (base64-encoded UTF-8 content).
+ */
+
+/**
+ * @var Protocol::NotifyId Protocol::NotifyStateChange
+ * @brief A notify to agent of the player declaring its own agent state
+ *
+ * Wire format: @c {"agentState": int}.
+ *
+ * The player is identified by the socket, so no name is carried. Like the @c agentState a sign-in
+ * carries (see @c NotifySignIn) this is a self-declaration: the server takes the state as the
+ * player's own and applies it in full -- the @c StateMaskTrust flag among the rest, not on its own.
+ * It is the runtime counterpart of that sign-in field, for a client whose UI flips whether it
+ * manages its player while the connection is up.
+ *
+ * The change is reported to every player in the room, the one that declared it among them. A
+ * declaration that carries the value the player's state already holds is not reported again: the
+ * server reports only a change.
+ *
+ * A payload that is not an object, or whose @c agentState is not a whole number from 0 to 255, is
+ * a protocol error: the server raises @c Socket::ProtocolError and drops the connection rather
+ * than ignoring the notify. The same happens on a socket that has not signed in -- there is no
+ * player whose state could be applied.
  */
 
 /**

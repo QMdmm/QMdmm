@@ -11,15 +11,33 @@
 #include <QRandomGenerator>
 #include <QTimer>
 
+#include <cmath>
+#include <cstdint>
+#include <limits>
+
 using namespace Qt::StringLiterals;
 
 namespace QMdmmNetworking {
 namespace p {
 
+bool parseAgentState(const QJsonValue &v, QMdmmCore::Data::AgentState *out)
+{
+    if (!v.isDouble())
+        return false;
+
+    const double d = v.toDouble();
+    if (d != std::floor(d) || d < 0.0 || d > static_cast<double>(std::numeric_limits<std::uint8_t>::max()))
+        return false;
+
+    *out = QMdmmCore::Data::AgentState(static_cast<QMdmmCore::Data::AgentStateEnum>(static_cast<std::uint8_t>(d)));
+    return true;
+}
+
 const QHash<QMdmmCore::Protocol::NotifyId, void (ServerConnectionP::*)(const QJsonValue &)> &ServerConnectionP::notifyCallbacks()
 {
     static const QHash<QMdmmCore::Protocol::NotifyId, void (ServerConnectionP::*)(const QJsonValue &)> callbacks {
         std::make_pair(QMdmmCore::Protocol::NotifySpeak, &ServerConnectionP::receiveSpeak),
+        std::make_pair(QMdmmCore::Protocol::NotifyStateChange, &ServerConnectionP::receiveStateChange),
     };
     return callbacks;
 }
@@ -880,6 +898,30 @@ void ServerConnectionP::receiveSpeak(const QJsonValue &value)
     // The value is the Base64-encoded content sent by Client::notifySpeak. The server forwards it
     // verbatim (it does not decode); the receiving client decodes it in ClientP::notifySpoken.
     agent->speak(value.toString());
+}
+
+// NOLINTNEXTLINE(readability-make-member-function-const)
+void ServerConnectionP::receiveStateChange(const QJsonValue &value)
+{
+    // The runtime counterpart of the state a sign-in carries: the player's own client declares the
+    // state it holds for itself while the connection is up, and the whole of it is applied here --
+    // the Trust flag among the rest, not on its own. The connection's agent is the seat this socket
+    // signed in as, so the declaration is applied to it directly. The value is read the way a
+    // sign-in reads it: a whole number from 0 to 255, with a value the field cannot hold turned
+    // away with a reason that names the field. A payload that is not an object is a protocol error
+    // with no message of its own.
+    if (!value.isObject()) {
+        socket->setError({.code = Socket::ProtocolError, .errorString = {}});
+        return;
+    }
+
+    QMdmmCore::Data::AgentState agentState = QMdmmCore::Data::StateOffline;
+    if (!parseAgentState(value.toObject().value(u"agentState"_s), &agentState)) {
+        socket->setError({.code = Socket::ProtocolError, .errorString = u"agentState is not a whole number from 0 to 255"_s});
+        return;
+    }
+
+    agent->setState(agentState);
 }
 } // namespace p
 } // namespace QMdmmNetworking

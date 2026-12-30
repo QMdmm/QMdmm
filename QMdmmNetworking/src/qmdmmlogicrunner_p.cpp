@@ -69,10 +69,10 @@ void LogicRunnerP::agentStateChanged(const QMdmmCore::Data::AgentState &state)
     if (changedAgent == nullptr)
         return;
 
-    for (Agent *agent : std::as_const(agents)) {
-        if (agent != changedAgent)
-            agent->notifyAgentStateChange(changedAgent->objectName(), state);
-    }
+    // The report goes to every seat in the room, the seat whose state changed included: a
+    // declaration is no exception to how the room learns of a change.
+    for (Agent *agent : std::as_const(agents))
+        agent->notifyAgentStateChange(changedAgent->objectName(), state);
 }
 
 void LogicRunnerP::agentSpoken(const QString &content)

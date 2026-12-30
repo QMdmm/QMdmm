@@ -27,24 +27,6 @@ namespace p {
 
 namespace {
 
-// Reads an agentState a peer declares, in a sign-in or in a state change. The type is a flag set
-// over std::uint8_t, so every whole number from 0 to 255 is a legal value -- 0x19 is Online with
-// Bot and Trust together -- and only the width and wholeness of the number are checked, never the
-// named members. toInt() answers 0 for a value it cannot read, which is StateOffline, so a
-// fraction, a negative or a number past the byte is turned away instead of becoming a state.
-bool parseAgentState(const QJsonValue &v, QMdmmCore::Data::AgentState *out)
-{
-    if (!v.isDouble())
-        return false;
-
-    const double d = v.toDouble();
-    if (d != std::floor(d) || d < 0.0 || d > static_cast<double>(std::numeric_limits<std::uint8_t>::max()))
-        return false;
-
-    *out = QMdmmCore::Data::AgentState(static_cast<QMdmmCore::Data::AgentStateEnum>(static_cast<std::uint8_t>(d)));
-    return true;
-}
-
 // How often the observers' records are read for lines appended since the last read. The timer
 // wakes this read once per interval and hands over the lines the records gained since the
 // previous wake; how soon after a line is appended it goes out is left to the timer and the event
@@ -58,7 +40,6 @@ const QHash<QMdmmCore::Protocol::NotifyId, void (ServerP::*)(Socket *, const QJs
     static const QHash<QMdmmCore::Protocol::NotifyId, void (ServerP::*)(Socket *, const QJsonValue &)> callbacks {
         std::make_pair(QMdmmCore::Protocol::NotifyPingServer, &ServerP::pingServer),
         std::make_pair(QMdmmCore::Protocol::NotifySignIn, &ServerP::signIn),
-        std::make_pair(QMdmmCore::Protocol::NotifyStateChange, &ServerP::stateChange),
         std::make_pair(QMdmmCore::Protocol::NotifyObserve, &ServerP::observe),
     };
     return callbacks;
@@ -279,34 +260,6 @@ void ServerP::signIn(Socket *socket, const QJsonValue &packetValue)
 
     socket->setError({.code = Socket::ProtocolError, .errorString = {}});
     // NOLINTEND(cppcoreguidelines-avoid-do-while,cppcoreguidelines-macro-usage)
-}
-
-void ServerP::stateChange(Socket *socket, const QJsonValue &packetValue)
-{
-    // The runtime counterpart of the state a sign-in carries: the player's own client declares the
-    // state it holds for itself while the connection is up, and the whole of it is applied here --
-    // the Trust flag among the rest, not on its own. The socket identifies the player, so a
-    // socket-bound agent's wire plumbing is what gets looked up (the connection is a child of its
-    // agent, D-018); a socket that has not signed in has neither a connection nor an agent to
-    // update. The value is read the way a sign-in reads it: a whole number from 0 to 255, with a
-    // value the field cannot hold turned away with a reason that names the field.
-    if (packetValue.isObject()) {
-        QMdmmCore::Data::AgentState agentState = QMdmmCore::Data::StateOffline;
-        if (!parseAgentState(packetValue.toObject().value(u"agentState"_s), &agentState)) {
-            socket->setError({.code = Socket::ProtocolError, .errorString = u"agentState is not a whole number from 0 to 255"_s});
-            return;
-        }
-
-        for (p::ServerConnectionP *connection : findChildren<p::ServerConnectionP *>()) {
-            if (connection->socket != socket)
-                continue;
-
-            connection->agent->setState(agentState);
-            return;
-        }
-    }
-
-    socket->setError({.code = Socket::ProtocolError, .errorString = {}});
 }
 
 void ServerP::observe(Socket *socket, const QJsonValue &packetValue)
@@ -730,6 +683,23 @@ void ServerP::socketPacketReceived(const QMdmmCore::Packet &packet)
             if (call != nullptr)
                 (this->*call)(socket, packet.value());
             else
+                socket->setError({.code = Socket::ProtocolError, .errorString = {}});
+        }
+
+        // A state declaration is handled by the ServerConnectionP of the seat that signed in, where
+        // the agent it applies to lives. A socket that has not signed in has no such connection for
+        // the connection's own dispatch to reach, so the declaration has nobody to go to and is
+        // refused here: the same ProtocolError with no message of its own that any other unusable
+        // notify gets. A NotifySpeak from a socket that has not signed in is left as it was.
+        if (packet.notifyId() == QMdmmCore::Protocol::NotifyStateChange) {
+            bool hasConnection = false;
+            for (p::ServerConnectionP *connection : findChildren<p::ServerConnectionP *>()) {
+                if (connection->socket == socket) {
+                    hasConnection = true;
+                    break;
+                }
+            }
+            if (!hasConnection)
                 socket->setError({.code = Socket::ProtocolError, .errorString = {}});
         }
     }

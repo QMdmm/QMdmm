@@ -23,6 +23,15 @@ class TranscriptWriterP;
 // Named here and defined in qmdmmtranscript_p.h, which only the implementation includes.
 enum class RecordDirection : std::uint8_t;
 
+// Reads an agentState a peer declares, in a sign-in or in a state change. The type is a flag set
+// over std::uint8_t, so every whole number from 0 to 255 is a legal value -- 0x19 is Online with
+// Bot and Trust together -- and only the width and wholeness of the number are checked, never the
+// named members. toInt() answers 0 for a value it cannot read, which is StateOffline, so a
+// fraction, a negative or a number past the byte is turned away instead of becoming a state.
+// Declared here because both readers sit on this side of the wire: the sign-in on ServerP and the
+// state declaration on ServerConnectionP, and the rule is one rule.
+bool parseAgentState(const QJsonValue &v, QMdmmCore::Data::AgentState *out);
+
 // How long a signed-in peer -- or an observer, which has no ServerConnectionP of its own -- may
 // stay silent before the server gives up on it. A client sends NotifyPingServer every 30 seconds
 // for as long as it holds a connection (ClientP's heartbeat, heartbeatInterval in
@@ -134,6 +143,11 @@ public:
     // player speech: hand the wire value to the Agent (which then forwards it as the spoken
     // signal). The wire only strips the value; the controller logic lives on Agent.
     void receiveSpeak(const QJsonValue &value);
+
+    // the player's own state declaration: read the value the way a sign-in reads its agentState
+    // and apply it to this connection's agent in full; a value that does not read drops the
+    // connection with a reason naming the field.
+    void receiveStateChange(const QJsonValue &value);
 
 signals:
     void sendPacket(QMdmmCore::Packet packet);

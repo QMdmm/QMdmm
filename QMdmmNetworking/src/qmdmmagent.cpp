@@ -124,10 +124,10 @@ bool Agent::managed() const
  *
  * The runtime counterpart of the @c StateMaskTrust bit a sign-in carries: on the client's own agent
  * this is what the client reports to the server, which owns the state and applies it in full, this
- * flag among the rest. What the server then reports is the change, to the room's other players
- * rather than back to the client that declared it (see @c Protocol::NotifyStateChange). Declaring
- * the value the state already has is a no-op -- @c setState only signals an actual change -- so it
- * puts nothing on the wire.
+ * flag among the rest. What the server then reports is the change, to every player in the room --
+ * the declaring client among them -- and a client ignores the broadcast about its own agent (see
+ * @c Protocol::NotifyStateChange). Declaring the value the state already has is a no-op -- @c
+ * setState only signals an actual change -- so it puts nothing on the wire.
  */
 void Agent::setManaged(bool managed)
 {
