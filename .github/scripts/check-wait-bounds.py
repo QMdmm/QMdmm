@@ -64,8 +64,8 @@
 # (add_executable, target_sources, add_test, set_tests_properties,
 # string(MAKE_C_IDENTIFIER) and the helper functions the module files wrap them
 # in), so a suite declared the same way is picked up without editing this
-# script. Each suite is printed beside its sum, and a suite whose sum is the
-# larger, one that names no TIMEOUT, a wait whose bound is neither a named
+# script. Each suite is printed beside its sum, and a suite whose sum reaches
+# its TIMEOUT, one that names no TIMEOUT, a wait whose bound is neither a named
 # constant nor a parameter nor a local cut from a deadline, or a test source
 # holding waits that belongs to no suite turns the gate red.
 #
@@ -932,10 +932,10 @@ def check_suite_bounds(root):
             continue
         timeout = int(timeout)
         print(f"  {name}: waits {format_seconds(total)} s vs TIMEOUT {timeout} s")
-        if total > timeout * 1000.0:
+        if total >= timeout * 1000.0:
             print(
                 f"::error::{name}: the waits its sources name add up to {format_seconds(total)} s, "
-                f"over its TIMEOUT of {timeout} s"
+                f"reaching or passing its TIMEOUT of {timeout} s"
             )
             bad = True
 

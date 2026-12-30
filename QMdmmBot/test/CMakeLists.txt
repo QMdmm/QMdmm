@@ -129,4 +129,4 @@ set_tests_properties("QMdmmBot - headless game - Qt6" PROPERTIES TIMEOUT 600)
 # its whole-minute ceiling is the bound below, which check-wait-bounds.py prints beside the sum.
 # The band has held since -- 32.80 s on the same cell in run 41701155852. Here it reads 2.68 s
 # on one run and 0.72 s on the next, which is how little a local timing says about any of this.
-set_tests_properties("QMdmmBot - bot - Qt6" PROPERTIES TIMEOUT 1020)
+set_tests_properties("QMdmmBot - bot - Qt6" PROPERTIES TIMEOUT 1080)
