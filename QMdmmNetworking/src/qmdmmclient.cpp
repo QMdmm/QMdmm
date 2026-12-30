@@ -506,12 +506,12 @@ QString Client::viewOfRecord(const QString &filePath)
  * @param playerName the player whose state changed; this client's own name for itself
  * @param agentState the new state
  *
- * Every player in the room is covered, this client's own agent included, and so is every source of
- * the change: the agent state broadcast the server owns and sends, and the operation side's own
- * declaration as it is made (see @c Agent::setManaged) -- the latter arrives here at once rather
- * than at the next broadcast, which is what lets the operation side show what it has just asked
- * for. Distinct from @c Agent::agentStateChangeNotified, the mirror agents' own notify, which is
- * not relayed out of this module.
+ * Every player in the room is covered, this client's own agent included, and the source of the
+ * change is the agent state report the server owns and sends (see
+ * @c Protocol::NotifyAgentStateChanged): the declaration the operation side makes (see
+ * @c Agent::setManaged) travels to the server first, so the state moves -- and arrives here -- when
+ * that report comes back. Distinct from @c Agent::agentStateChangeNotified, the mirror agents' own
+ * notify, which is not relayed out of this module.
  */
 
 #ifndef DOXYGEN

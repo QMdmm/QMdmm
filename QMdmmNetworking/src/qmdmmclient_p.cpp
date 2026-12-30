@@ -177,7 +177,7 @@ void ClientP::initSelfAgent()
 
     // Wire the client's own agent's reply / speech signals to the encode-and-send slots below. The
     // operation side drives the Agent's bare-verb methods (rockPaperScissors / actionOrder / action
-    // / upgrade) and speak / setManaged, which forward as the replyXxx / spoken / stateChanged
+    // / upgrade) and speak / setManaged, which forward as the replyXxx / spoken / stateDeclared
     // signals; this client turns them back into wire packets. Mirrors the server side, where
     // ServerConnectionP wires the Agent's xxxRequested / xxxNotified signals.
     connect(self, &Agent::replyRockPaperScissors, this, &ClientP::sendRockPaperScissorsReply);
@@ -186,14 +186,13 @@ void ClientP::initSelfAgent()
     connect(self, &Agent::replyUpgrade, this, &ClientP::sendUpgradeReply);
     connect(self, &Agent::spoken, this, &ClientP::sendSpeak);
     connect(self, &Agent::requestGivenUp, this, &ClientP::sendRequestGivenUp);
-    connect(self, &Agent::stateChanged, this, &ClientP::sendAgentStateChanged);
+    connect(self, &Agent::stateDeclared, this, &ClientP::sendAgentStateChanged);
 
-    // The same signal is what carries the state out to the operation side, which reads every
-    // agent's state through the client's one signal rather than through a mirror's own notify (see
-    // Client::agentStateChanged). The two connections are independent: the one above tells the
-    // server, this one tells the operation side -- so a state the server sent is reported out here
-    // as well, and a declaration the operation side has just made is seen at once instead of at
-    // the next broadcast. The agent is a child of this object, so the capture cannot outlive it.
+    // The same agent's state signal carries the state the server reported to the operation side,
+    // which reads every agent's state through the client's one signal rather than through a
+    // mirror's own notify (see Client::agentStateChanged). A declaration the operation side makes
+    // travels on stateDeclared above and changes nothing here until the server reports it back on
+    // stateChanged. The agent is a child of this object, so the capture cannot outlive it.
     connect(self, &Agent::stateChanged, this,
             [this, self](const QMdmmCore::Data::AgentState &agentState) { emit q->agentStateChanged(self->objectName(), agentState, Client::QPrivateSignal()); });
 }
@@ -473,23 +472,20 @@ void ClientP::notifyAgentStateChanged(const QJsonValue &value)
         return;
     QMdmmCore::Data::AgentState agentState = QMdmmCore::Data::AgentState(static_cast<QMdmmCore::Data::AgentState::Int>(vagentState.toInt()));
 
-    // Update the mirror agent's state (the "data" half): the update emits stateChanged, and that is
-    // what the operation side observes, through the client's own signal (see
-    // Client::agentStateChanged). The route to selfAgent below is kept for symmetry with how
-    // notifyPlayerAdd / notifyPlayerRemove / notifyAction / notifySpeak route to selfAgent, and
-    // with the server's agentStateChanged broadcast -- the GUI reads the state off the client's
+    // Update the agent's state from the report (the "data" half), whether it is a mirror or this
+    // client's own agent: the update emits stateChanged, and that is what the operation side
+    // observes, through the client's own signal (see Client::agentStateChanged). The route to
+    // selfAgent below is kept for symmetry with how notifyPlayerAdd / notifyPlayerRemove /
+    // notifyAction / notifySpeak route to selfAgent -- the GUI reads the state off the client's
     // signal now, not off this one.
     //
-    // A broadcast about this client's own agent is not applied: the server reports a change to
-    // every player in the room (see LogicRunnerP::agentStateChanged), the declaring client among
-    // them, while the client's state already holds the value it declared. Applying it here would
-    // mean adopting a value this client itself put on the wire, which is exactly the loop the
-    // routing rule closes. Note that this is a property of where the change came from, not of when
-    // the two sockets happen to be read.
-    if (agent != selfAgent) {
-        agent->setState(agentState);
-        selfAgent->notifyAgentStateChange(playerName, agentState);
-    }
+    // The server reports a change to every player in the room, the declaring client among them
+    // (see LogicRunnerP::agentStateChanged), and this client takes its own report the same way it
+    // takes any other player's: the server owns the state, so this is what makes the client's own
+    // agent a mirror of the server rather than of what it last asked for. Applying the report does
+    // not declare it back -- declarations travel on Agent::setManaged, not on stateChanged.
+    agent->setState(agentState);
+    selfAgent->notifyAgentStateChange(playerName, agentState);
     onRet_.dismiss();
 }
 
@@ -1016,16 +1012,12 @@ void ClientP::sendRequestGivenUp()
 // NOLINTNEXTLINE(readability-make-member-function-const)
 void ClientP::sendAgentStateChanged(QMdmmCore::Data::AgentState state)
 {
-    // Declare this player's state to the server, which owns the agent state: the client's own view
-    // of itself goes out as it stands, and the server applies it in full. Driven by the agent's
-    // state signal, which the operation side's own flips and the server's state snapshots both
-    // reach; a snapshot carries a value the client's state already holds (it was just applied), so
-    // the declaration it produces repeats a value the server has -- the server's own "only an
-    // actual change" guard settles it there. Nothing oscillates: the server reports the change to
-    // every player in the room (see LogicRunnerP::agentStateChanged), the declaring client among
-    // them, and the client still ignores the broadcast about its own agent (see
-    // notifyAgentStateChanged), so a declaration cannot come back to its author as news and be
-    // declared again. The player is identified by the socket, hence no name in the payload.
+    // Declare this player's state to the server, which owns the agent state: the operation side's
+    // declaration (see Agent::setManaged) carries the state it asks for, and the client puts that
+    // on the wire. A state the server reports back is applied through Agent::setState and reaches
+    // stateChanged, which reports out to the operation side and does not come back here -- so
+    // taking the server's own report cannot turn into a second declaration. The player is
+    // identified by the socket, hence no name in the payload.
     if (socket != nullptr) {
         QJsonObject ob;
         ob.insert(u"agentState"_s, static_cast<int>(state.toInt()));

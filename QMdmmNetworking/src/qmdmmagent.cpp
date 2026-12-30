@@ -95,6 +95,9 @@ QMdmmCore::Data::AgentState Agent::state() const
 /**
  * @brief setter of property @c state
  * @param state @c state
+ *
+ * The state the server reports is applied here, on a client's own agent as much as on a mirror:
+ * the change signals @c stateChanged, which is how the operation side learns of it.
  */
 void Agent::setState(const QMdmmCore::Data::AgentState &state)
 {
@@ -109,9 +112,11 @@ void Agent::setState(const QMdmmCore::Data::AgentState &state)
  * @return @c true when the @c StateMaskTrust flag is set
  *
  * The bit is only declared, carried and reported here -- this class changes nothing about what it
- * does because of it. A client that manages its player gives up on that player's requests from its
- * own side (@c giveUpRequest), which leaves the server to reply with the same default a timeout
- * gets. See @c setManaged and @c StateMaskTrust.
+ * does because of it. On a client's own agent this returns the value the server last reported: a
+ * declaration made through @c setManaged travels to the server and comes back as that report. A
+ * client that manages its player gives up on that player's requests from its own side
+ * (@c giveUpRequest), which leaves the server to reply with the same default a timeout gets. See
+ * @c setManaged and @c StateMaskTrust.
  */
 bool Agent::managed() const
 {
@@ -123,17 +128,19 @@ bool Agent::managed() const
  * @param managed @c true to declare the player managed, @c false to withdraw the declaration
  *
  * The runtime counterpart of the @c StateMaskTrust bit a sign-in carries: on the client's own agent
- * this is what the client reports to the server, which owns the state and applies it in full, this
- * flag among the rest. What the server then reports is the change, to every player in the room --
- * the declaring client among them -- and a client ignores the broadcast about its own agent (see
- * @c Protocol::NotifyStateChange). Declaring the value the state already has is a no-op -- @c
- * setState only signals an actual change -- so it puts nothing on the wire.
+ * this is what the client asks for, and the server owns the state and applies it in full, this
+ * flag among the rest. The declaration only goes out: the agent's own state is not changed here,
+ * and @c managed / @c state take the declared value when the server reports it -- the change is
+ * reported to every player in the room, the declaring client among them (see
+ * @c Protocol::NotifyStateChange). Declaring the value the state already has is a no-op, so it
+ * puts nothing on the wire.
  */
 void Agent::setManaged(bool managed)
 {
     QMdmmCore::Data::AgentState state = d->state;
     state.setFlag(QMdmmCore::Data::StateMaskTrust, managed);
-    setState(state);
+    if (state != d->state)
+        emit stateDeclared(state, QPrivateSignal());
 }
 
 // Controller interface -- notifications (logic side -> operation side).
@@ -375,6 +382,15 @@ void Agent::speak(const QString &content)
  * @fn Agent::stateChanged(QMdmmCore::Data::AgentState state, QPrivateSignal)
  * @brief notify signal for property @c state
  * @param state the new state
+ */
+
+/**
+ * @fn Agent::stateDeclared(QMdmmCore::Data::AgentState state, QPrivateSignal)
+ * @brief emitted when the managed flag is declared through @c setManaged
+ * @param state the state asked for, with the declared flag
+ *
+ * The agent's own @c state is not changed by the declaration: it follows the report the server
+ * sends, which arrives on @c stateChanged.
  */
 
 /**

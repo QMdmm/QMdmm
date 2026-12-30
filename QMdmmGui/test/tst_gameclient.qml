@@ -479,7 +479,7 @@ TestCase {
         // A state that changes later (the managed toggle, a drop, a reconnect) rides on the same
         // map through the client's state-change notification, but this case only watches the
         // states players arrive with -- a drop and a reconnect are the wire's to stage. The
-        // notification half has its own case, test_theManagedFlagIsOnTheMapAsSoonAsItIsFlipped
+        // notification half has its own case, test_theManagedFlagReachesTheMapWithTheReport
         // (the managed flag), so taking that connect out turns the suite red.
     }
 
@@ -958,12 +958,12 @@ TestCase {
         compare(bridgeSocketName, serverDefaultSocketName, "the socket a local game runs on has to be the one its server listens on");
     }
 
-    function test_theManagedFlagIsOnTheMapAsSoonAsItIsFlipped() {
-        // The one piece of an agent's state the client sets rather than only reads. The map the
-        // player cards read follows the client's own report of the state, so the flip is on it at
-        // once -- there is no round trip in between, which is what the immediate reading below is
-        // for. The server still owns the state: the value it broadcasts back reaches the same map,
-        // and one it disagrees with would overwrite this.
+    function test_theManagedFlagReachesTheMapWithTheReport() {
+        // The client's own agent is a mirror of the server's state like any other: setManaged only
+        // declares the flag, and the map the player cards read follows the server's report, so the
+        // flip reaches the map when the report comes back -- there is a round trip in between,
+        // which is what the waits below are for. The server owns the state: a value it settles
+        // differently would overwrite this just the same.
         game.playerCount = 2;
         game.startLocalGame("Tester");
         tryVerify(function () {
@@ -971,10 +971,14 @@ TestCase {
         }, localGameEventWithinMs);
 
         game.setManaged(true);
-        compare(game.agentStates[game.localName], 0x18, "the flip is on the map at once");
+        tryVerify(function () {
+            return game.agentStates[game.localName] === 0x18;
+        }, localGameEventWithinMs, "the flip is on the map once the server reports it");
 
         game.setManaged(false);
-        compare(game.agentStates[game.localName], 0x10, "and off it the same way");
+        tryVerify(function () {
+            return game.agentStates[game.localName] === 0x10;
+        }, localGameEventWithinMs, "and off it the same way");
 
         game.disconnectAll();
     }

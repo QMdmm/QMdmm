@@ -31,8 +31,8 @@ endfunction()
 # Across the cells of run 50291959441 the networked-gameplay suite reads 48.40 s
 # (windows-latest Debug) to 65.03 s (macos-latest MinSizeRel), so six times the slowest is
 # 390.18 s, which rounds up to 420 s. The suite also holds waits of its own, and they add up
-# to 1724.5 s, which rounds up to 1740 s; that sum is the larger, and it is the bound below.
-add_qmdmmnetworking_test(tst_qmdmmnetworking.cpp 1740)
+# to 1774.5 s, which rounds up to 1800 s; that sum is the larger, and it is the bound below.
+add_qmdmmnetworking_test(tst_qmdmmnetworking.cpp 1800)
 # The transcript unit lives in src/ and is private to the module, so this suite compiles it beside
 # the case rather than linking against an export it would not have -- the same way the case below
 # does. The cases read the records the games below write and hold them against what went over the

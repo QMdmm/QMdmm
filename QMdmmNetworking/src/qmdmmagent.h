@@ -49,16 +49,17 @@ public:
     void setState(const QMdmmCore::Data::AgentState &state);
 
     // The managed flag (StateMaskTrust) is read out of `state` rather than being a property of its
-    // own: it has no NOTIFY of its own to give, and it moves as part of the state on both sides --
-    // set here the moment the operation side declares it, and set from the wire again when the
-    // server's own state arrives (see setManaged) -- so it cannot be described by a plain change
-    // signal.
+    // own: it has no NOTIFY of its own to give, and it travels as part of the state -- declared by
+    // the operation side through setManaged, and applied here only when the server's own report of
+    // the state arrives (see setManaged) -- so it cannot be described by a plain change signal.
     //
-    // Its readers are spread out and not all through this accessor: the client that gives up on its
-    // player's requests reads the flag here, while the card that draws it tests the state mask it
-    // was handed instead. What the flag means is settled by all of them together, so a change to it
-    // has to be checked against every reader -- the one added later is exactly what reading this
-    // declaration will not turn up.
+    // The flag this reads is the value the server last reported. setManaged sends a declaration
+    // without touching `state`, so an operation side that has to act on its own declaration before
+    // the report lands keeps that declared value itself. The readers are spread out and not all
+    // through this accessor, and the state mask is what the card that draws the flag tests; what
+    // the flag means is settled by all of them together, so a change to it has to be checked
+    // against every reader -- the one added later is exactly what reading this declaration will
+    // not turn up.
     [[nodiscard]] bool managed() const;
     void setManaged(bool managed);
 
@@ -92,11 +93,14 @@ public:
 
 signals:
     void screenNameChanged(const QString &, QPrivateSignal);
-    // The one signal the managed flag travels on, in both directions: the operation side declares
-    // it by flipping the flag in the state (see setManaged), and the server's own view of it
-    // arrives the same way. The wire declaration is built from this signal's state, so there is no
-    // separate managed-changed signal to keep in step with it.
+    // The state the server reported, applied through setState: this is what the operation side
+    // reads (see Client::agentStateChanged).
     void stateChanged(QMdmmCore::Data::AgentState, QPrivateSignal);
+    // A declaration the operation side made through setManaged: carries the state it asked for,
+    // while the agent's own state stays as the server last reported it until the report arrives on
+    // stateChanged. This is what the client puts on the wire as NotifyStateChange; applying the
+    // server's report never comes back here, so it cannot turn into a second declaration.
+    void stateDeclared(QMdmmCore::Data::AgentState, QPrivateSignal);
 
     void configurationNotified(QPrivateSignal);
     void agentStateChangeNotified(const QString &playerName, const QMdmmCore::Data::AgentState &agentState, QPrivateSignal);

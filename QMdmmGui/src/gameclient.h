@@ -261,6 +261,12 @@ private:
 
     QHash<QString, QString> m_screenNames;
     QHash<QString, QMdmmCore::Data::AgentState> m_agentStates;
+    // Whether the human's own player is managed as this side last declared it: the agent's own
+    // state is the server's report and only moves when that report comes back, while requests
+    // arriving in between have to be given up on once the player has been handed over (see
+    // requestIsForTheHuman). Follows both the declaration (setManaged) and the server's report
+    // (Client::agentStateChanged).
+    bool m_managedDeclared;
 };
 
 #endif // QMDMMGUI_GAMECLIENT_H_

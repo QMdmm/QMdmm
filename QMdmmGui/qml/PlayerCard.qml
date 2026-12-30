@@ -17,8 +17,9 @@ Item {
     // that player is online, since the declaration a click makes needs a connection to travel on.
     readonly property bool canManage: you && (agentState & stateOnline) !== 0
     property string displayName
-    // The managed flag is the one bit of the state that is set from this side rather than only
-    // read, and the switch beside the state line is where it is set. See game.setManaged.
+    // The managed flag is the one bit of the state the human declares from this side rather than
+    // only reads, and the switch beside the state line is where it is declared. See
+    // game.setManaged.
     readonly property bool managed: (agentState & stateManaged) !== 0
     property var player
     readonly property int stateBot: game.stateMaskBot
@@ -130,10 +131,11 @@ Item {
             verticalAlignment: Text.AlignVCenter
         }
 
-        // Handing the player over: the fill shows the flag, and the click asks for the opposite of
+        // Handing the player over: the fill shows the flag, and the click declares the opposite of
         // what is on show. The card redraws from the state the bridge reports, which follows the
-        // click at once -- and the server, which owns the state, writes it again with what it
-        // applied: a value it disagrees with would be what the card redraws from instead.
+        // server's report of the click: the declaration goes out first and the server, which owns
+        // the state, answers with what it applied -- a value it disagrees with is what the card
+        // redraws from instead.
         Rectangle {
             border.color: card.managed ? "#7c4" : "#888"
             border.width: 1

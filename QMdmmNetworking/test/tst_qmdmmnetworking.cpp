@@ -396,7 +396,7 @@ private slots:
     void client_reportsAgentStatesThroughOneSignal();
     void client_routesLogicConfigurationToSelfAgent();
     void client_declaresManagedStateToServer();
-    void client_ignoresABroadcastAboutItsOwnAgent();
+    void client_appliesABroadcastAboutItsOwnAgent();
     void server_disconnectsOnAbnormalPacket();
     void server_disconnectsOnOutOfRangeReply();
     void server_disconnectsOnOversizedActionOrderReply();
@@ -610,9 +610,9 @@ void tst_QMdmmNetworking::signIn_reconnectsPlayerInNonCurrentRoom()
 //
 // The declaring client is the second half of that guard. The flag is declared while the connection
 // is up, so the drop has to withdraw it: p1 goes in managed, drops, and comes back, and it must not
-// re-declare the stale Trust it still held locally. A client-side echo of the stale flag would
-// re-grant Trust on the server -- the same outcome the server-side regression above produces, which
-// is why both halves are latched here.
+// re-declare the stale Trust its agent mirrored from the earlier report. A client-side echo of the
+// stale flag would re-grant Trust on the server -- the same outcome the server-side regression
+// above produces, which is why both halves are latched here.
 void tst_QMdmmNetworking::reconnectDoesNotAutoTrust()
 {
     // The loopback waits in this case each cover a step with a server in the same process; the
@@ -625,7 +625,7 @@ void tst_QMdmmNetworking::reconnectDoesNotAutoTrust()
     constexpr int p1SignsInWithinMs = 5000;
     // p2's loopback connect, filling the room.
     constexpr int p2JoinsTheRoomWithinMs = 5000;
-    // p1's managed declaration reaching p2.
+    // p1's managed declaration reaching p2 and p1's own agent.
     constexpr int managedDeclarationArrivesWithinMs = 5000;
     // The dropped client reconnecting on its own after the abort.
     constexpr int reconnectSucceedsWithinMs = 10000;
@@ -665,6 +665,9 @@ void tst_QMdmmNetworking::reconnectDoesNotAutoTrust()
     });
     p1->agent()->setManaged(true);
     QTRY_VERIFY_WITH_TIMEOUT(p2SawManaged, managedDeclarationArrivesWithinMs);
+    // The declaring client's own agent is a mirror of the server's report too, so the flag lands
+    // here only once that report comes back -- and it has to land before the drop below.
+    QTRY_VERIFY_WITH_TIMEOUT(p1->agent()->managed(), managedDeclarationArrivesWithinMs);
 
     // p2 observes p1's state broadcasts. The drop reports p1 offline (Online cleared); only the
     // reconnect broadcasts p1 online again, and it must do so with Trust still clear. If the old
@@ -702,9 +705,10 @@ void tst_QMdmmNetworking::reconnectDoesNotAutoTrust()
     QTRY_VERIFY_WITH_TIMEOUT(p1OnlineNotTrusted, onlineWithoutTrustArrivesWithinMs);
 
     // The declaring client itself takes the server's word on the way back in: the snapshot the
-    // reconnect resends clears the flag it still held, and it is the snapshot -- not the client's
-    // own memory -- that settles it. Asserting the local flag after the broadcast above also pins
-    // the order: the state the client holds is the one the server reported.
+    // reconnect resends clears the flag its agent mirrored from the earlier report, and it is the
+    // snapshot -- not the client's own memory -- that settles it, without the client declaring the
+    // cleared state back. Asserting the local flag after the broadcast above also pins the order:
+    // the state the client holds is the one the server reported.
     QTRY_VERIFY_WITH_TIMEOUT(!p1->agent()->managed(), managedFlagClearsWithinMs);
     QVERIFY(!p1TrustedAfterDrop);
 }
@@ -1024,11 +1028,11 @@ void tst_QMdmmNetworking::client_routesAgentStateChangeToSelfAgent()
 }
 
 // The one channel the operation side reads agent states on: Client::agentStateChanged reports every
-// agent this client knows about, and both sources of a change reach it -- the agent state broadcast
-// the server owns and sends (another player's declaration included), and a change made on this side,
-// which is reported as it is made rather than at the next broadcast. A mirror is followed only from
-// the moment it is registered: the state it is registered with is playerAddNotified's to carry, and
-// the registration itself is not a change of state.
+// agent this client knows about, and the source of a change is the agent state report the server
+// owns and sends -- another player's declaration included, and this client's own declaration
+// coming back to it. A mirror is followed only from the moment it is registered: the state it is
+// registered with is playerAddNotified's to carry, and the registration itself is not a change of
+// state.
 void tst_QMdmmNetworking::client_reportsAgentStatesThroughOneSignal()
 {
     // The loopback waits in this case each cover a step with a server in the same process; the
@@ -1045,6 +1049,8 @@ void tst_QMdmmNetworking::client_reportsAgentStatesThroughOneSignal()
     constexpr int p2AddedWithinMs = 5000;
     // p2's sign-in confirm landing back at p2 and being reported on its own signal.
     constexpr int p2OwnReportsWithinMs = 5000;
+    // p1's managed declaration coming back from the server as a change of p1's own state.
+    constexpr int ownDeclarationReportedWithinMs = 5000;
     // p2's managed declaration reaching p1 as a change of p2's state.
     constexpr int declaredStateReportedWithinMs = 5000;
 
@@ -1098,10 +1104,9 @@ void tst_QMdmmNetworking::client_reportsAgentStatesThroughOneSignal()
     // p2's own sign-in confirm has to have landed before it declares anything, and that is a
     // separate wait from the one above: what a client declares is the state it holds for itself,
     // which is the one it was born with until the server's word arrives. A confirm that lands
-    // afterwards puts the state it carries back -- the client applies it and declares the result --
-    // so a declaration made before it is undone instead of announced. Waiting here is what puts the
-    // two declarations in the order the operation side has them in a real game, where the flag is
-    // flipped from a room that is already up.
+    // afterwards puts the state it carries back, replacing what the agent mirrors. Waiting here is
+    // what puts the two declarations in the order the operation side has them in a real game, where
+    // the flag is flipped from a room that is already up.
     int p2sOwnReports = 0;
     connect(p2, &Client::agentStateChanged, &server, [&p2sOwnReports, p2](const QString &playerName, const Data::AgentState &) {
         if (playerName == p2->objectName())
@@ -1116,11 +1121,13 @@ void tst_QMdmmNetworking::client_reportsAgentStatesThroughOneSignal()
     // arming the report only after the registration is what keeps it from being announced twice.
     QCOMPARE(reported.value(p2->objectName()), 0);
 
-    // Declaring is not waiting: our own flag is reported as it is made, so the event loop has not
-    // run between the flip and the reading below, and what is read cannot be the server's echo.
+    // Declaring goes to the server first: setManaged only puts the declaration on the wire, so
+    // what is reported here is the server's report of p1's own state coming back to it, not
+    // something made before the event loop runs.
     const int beforeFlip = reported.value(p1->objectName());
     p1->agent()->setManaged(true);
-    QCOMPARE(reported.value(p1->objectName()), beforeFlip + 1);
+    QVERIFY(!p1->agent()->managed());
+    QTRY_COMPARE_WITH_TIMEOUT(reported.value(p1->objectName()), beforeFlip + 1, ownDeclarationReportedWithinMs);
     QCOMPARE(reportedUntrusted.value(p1->objectName()), 1);
 
     // The other half is the server's own word: p2 declares, the server applies the flag and
@@ -1190,8 +1197,9 @@ void tst_QMdmmNetworking::client_routesLogicConfigurationToSelfAgent()
 // room, the declaring client among them. A second player in the same room observes the
 // declaration, which is what makes this a synchronized flag rather than a client-local one.
 // Withdrawing it is part of the contract too: the managed state is a toggle, not a one-way grant.
-// The declaring client is told as well: its own guard is what keeps it from taking the report as
-// news (covered separately by client_ignoresABroadcastAboutItsOwnAgent).
+// The declaring client's own agent is a mirror too: the declaration goes out only, and the flag
+// lands on p1's agent when the server's report comes back (covered separately by
+// client_appliesABroadcastAboutItsOwnAgent).
 void tst_QMdmmNetworking::client_declaresManagedStateToServer()
 {
     // The loopback waits in this case each cover a step with a server in the same process; the
@@ -1205,9 +1213,9 @@ void tst_QMdmmNetworking::client_declaresManagedStateToServer()
     constexpr int p1SignsInWithinMs = 5000;
     // p2's loopback connect and its seat in the room with p1.
     constexpr int p2JoinsTheRoomWithinMs = 5000;
-    // p1's managed declaration reaching p2.
+    // p1's managed declaration reaching p2 and p1's own agent.
     constexpr int managedDeclarationArrivesWithinMs = 5000;
-    // p1's withdrawal reaching p2.
+    // p1's withdrawal reaching p2 and p1's own agent.
     constexpr int withdrawalArrivesWithinMs = 5000;
 
     LogicConfiguration conf = LogicConfiguration::defaults();
@@ -1242,14 +1250,25 @@ void tst_QMdmmNetworking::client_declaresManagedStateToServer()
             p2SawManaged = true;
     });
 
+    // What each client's operation side is handed on the one signal it reads agent states on: a
+    // declaration reaches every client in the room once, the declaring client included.
+    int p1ReportsOfP1 = 0;
+    int p2ReportsOfP1 = 0;
+    connect(p1, &Client::agentStateChanged, &server, [&p1ReportsOfP1, p1](const QString &playerName, const Data::AgentState &) {
+        if (playerName == p1->objectName())
+            ++p1ReportsOfP1;
+    });
+    connect(p2, &Client::agentStateChanged, &server, [&p2ReportsOfP1, p1](const QString &playerName, const Data::AgentState &) {
+        if (playerName == p1->objectName())
+            ++p2ReportsOfP1;
+    });
+
     // What the server does with the declaration: it reports the change to every seat in the room,
     // the player that made it included (see LogicRunnerP::agentStateChanged), so every server-side
     // agent is handed the report about p1 -- p1's own agent among them. The readings below are
-    // taken where that reporting happens, the server's own agents, because a broadcast about itself
-    // would be disregarded on the client side anyway (covered separately by
-    // client_ignoresABroadcastAboutItsOwnAgent), and would therefore be invisible there. The parent
-    // test is what keeps these the server's agents rather than the clients' own, which are children
-    // of the Clients above them.
+    // taken where that reporting happens, the server's own agents: the parent test is what keeps
+    // these the server's agents rather than the clients' own, which are children of the Clients
+    // above them.
     QList<Agent *> agentsOnTheServer;
     for (Agent *agent : server.findChildren<Agent *>()) {
         if (qobject_cast<LogicRunner *>(agent->parent()) != nullptr)
@@ -1273,13 +1292,16 @@ void tst_QMdmmNetworking::client_declaresManagedStateToServer()
         });
     }
 
-    // Declaring is not waiting: setManaged writes the flag into the agent's own state, so the client
-    // already holds what it declares -- the event loop has not run between the flip and the reading
-    // below, and this is not a value an echo has carried back.
+    // Declaring is not waiting: setManaged puts the declaration on the wire and leaves the agent's
+    // own state alone, so the client still holds the state the server last reported here. The flag
+    // lands on p1's own agent when the server's report comes back.
     p1->agent()->setManaged(true);
-    QVERIFY(p1->agent()->managed());
+    QVERIFY(!p1->agent()->managed());
 
+    QTRY_VERIFY_WITH_TIMEOUT(p1->agent()->managed(), managedDeclarationArrivesWithinMs);
     QTRY_VERIFY_WITH_TIMEOUT(p2SawManaged, managedDeclarationArrivesWithinMs);
+    QTRY_COMPARE_WITH_TIMEOUT(p1ReportsOfP1, 1, managedDeclarationArrivesWithinMs);
+    QTRY_COMPARE_WITH_TIMEOUT(p2ReportsOfP1, 1, managedDeclarationArrivesWithinMs);
 
     // The flag is the only thing that moved: the player is still online, and p2's own state is not
     // touched -- a declaration is about the declaring player only.
@@ -1294,13 +1316,15 @@ void tst_QMdmmNetworking::client_declaresManagedStateToServer()
             p2SawUnmanaged = true;
     });
 
-    // The withdrawal is read just as directly: the broadcast about this client that the server
-    // sends back is not applied on this side (the client ignores a report about its own agent), so
-    // the value read here is the local clear and no race can move it.
+    // The withdrawal is declared the same way: the flag stays as the server last reported it until
+    // the report of the withdrawal comes back.
     p1->agent()->setManaged(false);
-    QVERIFY(!p1->agent()->managed());
+    QVERIFY(p1->agent()->managed());
 
+    QTRY_VERIFY_WITH_TIMEOUT(!p1->agent()->managed(), withdrawalArrivesWithinMs);
     QTRY_VERIFY_WITH_TIMEOUT(p2SawUnmanaged, withdrawalArrivesWithinMs);
+    QTRY_COMPARE_WITH_TIMEOUT(p1ReportsOfP1, 2, withdrawalArrivesWithinMs);
+    QTRY_COMPARE_WITH_TIMEOUT(p2ReportsOfP1, 2, withdrawalArrivesWithinMs);
 
     // Both declarations have gone through by now. Every server-side agent -- p1's own included --
     // was told about each one exactly once, and nothing followed: a repeated report would have
@@ -1312,24 +1336,29 @@ void tst_QMdmmNetworking::client_declaresManagedStateToServer()
         QVERIFY2(toldAboutP1.value(agent) == 2,
                  qPrintable(u"a server-side agent was told about p1 %1 time(s); the two declarations should reach every agent once each"_s.arg(toldAboutP1.value(agent))));
     }
+    QVERIFY2(p1ReportsOfP1 == 2, qPrintable(u"p1's operation side was handed p1's state %1 time(s); the two declarations should reach it once each"_s.arg(p1ReportsOfP1)));
+    QVERIFY2(p2ReportsOfP1 == 2, qPrintable(u"p2's operation side was handed p1's state %1 time(s); the two declarations should reach it once each"_s.arg(p2ReportsOfP1)));
     QVERIFY2(!p1->agent()->managed(), qPrintable(u"p1's agent state is 0x%1 after the withdrawal was declared"_s.arg(static_cast<int>(p1->agent()->state()), 0, 16)));
 }
 
-// A broadcast about this client's own agent is not applied: the state it holds for itself is the
-// one it declared, so taking the server's word for it would turn a broadcast into a declaration of
-// its own -- the value would go back on the wire it had just come off, and the two sides would hand
-// it back and forth. The server does not report a change to the player that made it (see
-// client_declaresManagedStateToServer), so the case is driven over a bare peer that speaks the
-// handshake and then sends just such a broadcast: what the client does with it is the reading.
-void tst_QMdmmNetworking::client_ignoresABroadcastAboutItsOwnAgent()
+// A broadcast about this client's own agent is applied like any other: the agent is a mirror of
+// the server's state, so the report moves its state and reaches the operation side on
+// Client::agentStateChanged. Applying the report is not a declaration of its own -- the client
+// writes nothing back at the peer, so the value cannot go back and forth on the wire. The case is
+// driven over a bare peer that speaks the handshake and then sends just such a broadcast: what the
+// client does with it is the reading.
+void tst_QMdmmNetworking::client_appliesABroadcastAboutItsOwnAgent()
 {
-    // The loopback wait in this case covers the client's connect and the peer's version broadcast,
-    // with the peer in the same process; the whole case takes about 0.4 s here in full (most of
-    // that the fixed wait after the broadcast). A runner publishes one line for the whole suite and
-    // no per-case time -- in run 50876917976 that line reads 49.40 s (windows-latest Release) to
-    // 56.08 s (macos-latest Release) -- so the bound is an estimate, several times anything the
+    // The loopback waits in this case each cover a step with a peer in the same process: the
+    // client's connect and the peer's version broadcast, then the broadcast about this client's own
+    // agent being applied and reported. The whole case takes about 0.4 s here in full (most of that
+    // the fixed wait after the broadcast). A runner publishes one line for the whole suite and no
+    // per-case time -- in run 50876917976 that line reads 49.40 s (windows-latest Release) to
+    // 56.08 s (macos-latest Release) -- so the bounds are estimates, several times anything the
     // local wait costs.
     constexpr int versionBroadcastArrivesWithinMs = 5000;
+    // The broadcast about this client's own agent landing on its agent and on the operation side.
+    constexpr int ownStateReportAppliedWithinMs = 5000;
 
     QTcpServer rawServer;
     QVERIFY(rawServer.listen(QHostAddress::Any, 16389));
@@ -1373,19 +1402,27 @@ void tst_QMdmmNetworking::client_ignoresABroadcastAboutItsOwnAgent()
     QCOMPARE(declarationsIn(received), 0);
 
     // A broadcast about ourselves, carrying the flag as set. The peer is the server here and the
-    // name is the one this client signed in with, so what arrives is exactly the message the client
-    // would have to disregard.
+    // name is the one this client signed in with, so what arrives is the report the client would
+    // get about its own state.
+    QVERIFY2(!p1->agent()->managed(), qPrintable(u"our own agent state is 0x%1 before any broadcast about ourselves"_s.arg(static_cast<int>(p1->agent()->state()), 0, 16)));
     QJsonObject ob;
     ob.insert(u"playerName"_s, p1->objectName());
     ob.insert(u"agentState"_s, static_cast<int>(Data::StateOnlineTrust));
     peer->write(Packet(Protocol::NotifyAgentStateChanged, ob).serialize().append('\n'));
     peer->flush();
 
-    // Nothing happens on either side of it: the flag is not taken, it is not reported to the
-    // operation side, and it is not declared back at the peer.
+    // The report is applied like any other: the agent's state moves to what the server reported and
+    // the operation side is told about it.
+    QTRY_VERIFY_WITH_TIMEOUT(p1->agent()->managed(), ownStateReportAppliedWithinMs);
+    QTRY_COMPARE_WITH_TIMEOUT(reported, 1, ownStateReportAppliedWithinMs);
+
+    // Nothing goes back on the wire: applying a report is not a declaration, so the peer sees no
+    // NotifyStateChange, the report is not repeated, and the connection stays up. Declaring the
+    // value the state already holds is a no-op in the same way. The fixed wait is there for a
+    // declaration that would come late; the counts after it are the reading.
+    p1->agent()->setManaged(true);
     QTest::qWait(300);
-    QVERIFY2(!p1->agent()->managed(), qPrintable(u"our own agent state is 0x%1 after a broadcast about ourselves"_s.arg(static_cast<int>(p1->agent()->state()), 0, 16)));
-    QCOMPARE(reported, 0);
+    QCOMPARE(reported, 1);
     QCOMPARE(declarationsIn(received), 0);
     QVERIFY(p1->isConnected());
 }

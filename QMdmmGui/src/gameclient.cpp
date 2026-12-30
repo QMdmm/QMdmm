@@ -87,6 +87,7 @@ QMdmmGameClient::QMdmmGameClient(QObject *parent)
     , m_recordOpen(false)
     , m_recordPaused(false)
     , m_recordSpeed(1)
+    , m_managedDeclared(false)
 {
 }
 
@@ -124,6 +125,7 @@ void QMdmmGameClient::reset()
     m_localScreen.clear();
     m_screenNames.clear();
     m_agentStates.clear();
+    m_managedDeclared = false;
     m_chat.clear();
     m_logicConfiguration.clear();
 
@@ -544,13 +546,16 @@ void QMdmmGameClient::wireClient(QMdmmNetworking::Client *client)
     });
 
     // The state map the player cards read follows one channel for every player, this one included:
-    // the state the server reports (a drop, a reconnect, the flag it applied) and the state this
-    // side moves itself (see setManaged) both arrive here, the latter as it is made rather than at
-    // the next broadcast. The other writers are the room signals that report a player appearing or
-    // leaving -- playerAddNotified and playerRemoveNotified above -- and they carry the same values
-    // at those moments.
+    // the state the server reports (a drop, a reconnect, the flag it applied). A declaration made
+    // here (see setManaged) reaches this map through that report as well, and the shadow this
+    // side keeps of its own declaration is settled from it too: the server owns the state, so a
+    // flag it turns back off ends up off here. The other writers are the room signals that report
+    // a player appearing or leaving -- playerAddNotified and playerRemoveNotified above -- and
+    // they carry the same values at those moments.
     connect(client, &QMdmmNetworking::Client::agentStateChanged, this, [this](const QString &playerName, const QMdmmCore::Data::AgentState &agentState) {
         m_agentStates.insert(playerName, agentState);
+        if (playerName == m_localName)
+            m_managedDeclared = agentState.testFlag(QMdmmCore::Data::StateMaskTrust);
         emit agentStatesChanged();
     });
 }
@@ -797,11 +802,12 @@ bool QMdmmGameClient::requestIsForTheHuman()
     // the logic replaces with its own fallback (D-036) -- every point spent, knife damage first.
     // Entrusting a player hands the choices over; it does not park the player for the round.
     //
-    // Taken from the agent's own flag rather than waiting for the server's broadcast of it: the
-    // declaration is what the player asked for, and a request that arrives before the broadcast
-    // comes back is just as much one to give up on. See setManaged for the request that is
-    // already in flight when the flag goes on.
-    if (m_human != nullptr && m_human->agent()->managed()) {
+    // Taken from what this side last declared rather than from the agent's own flag: the agent is
+    // a mirror of the server's state, so it only moves when the server's report comes back, and a
+    // request that arrives between the declaration and that report is just as much one to give up
+    // on. The shadow follows the server's report as well, so a state the server settles differently
+    // wins. See setManaged for the request that is already in flight when the flag goes on.
+    if (m_human != nullptr && m_managedDeclared) {
         m_human->agent()->giveUpRequest();
         return false;
     }
@@ -869,17 +875,17 @@ void QMdmmGameClient::giveUpRequest()
 
 void QMdmmGameClient::setManaged(bool managed)
 {
-    // Flipped first and declared with it: the agent's own flag goes on right away (see
-    // Agent::setManaged), so the requests that follow are answered for without waiting for the
-    // server to say the same thing back -- which is exactly what requestIsForTheHuman reads. The map
-    // the player cards read moves with the same flip (see the client's state signal), so what the
-    // card shows is what this side has just asked for. The server owns the state all the same: it
-    // applies the flag and broadcasts its own view, and that broadcast reaches the same map, which
-    // is how a flag the server turns back off ends up off here too. Nothing to flip while there is
-    // no client.
+    // Declared, not flipped here: the agent asks the server for the flag and its own state stays
+    // the server's last report until the report of this change comes back (see
+    // Agent::setManaged). The shadow this side keeps moves with the declaration, so requests that
+    // arrive before that report are answered for as managed ones (see requestIsForTheHuman), and
+    // the server settles it either way: the report reaches the same shadow and map, which is how a
+    // flag the server turns back off ends up off here too. Nothing to declare while there is no
+    // client.
     if (m_human == nullptr)
         return;
 
+    m_managedDeclared = managed;
     m_human->agent()->setManaged(managed);
 
     // Handing the player over takes in the request that is already in flight, not only the ones
