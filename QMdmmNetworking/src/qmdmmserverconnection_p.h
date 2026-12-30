@@ -191,9 +191,10 @@ public slots: // NOLINT(readability-redundant-access-specifiers)
 
 private:
     // Where a packet this connection produces leaves it: written to the record, then put on the
-    // wire. Both halves happen here because the record is of what this connection produced, and a
-    // packet the connection merely puts on the wire a second time has not been produced again --
-    // which is why the catch-up below does not come through here (see replayMissedNotifies).
+    // wire when a socket is bound. The record write and the wire send happen here because the
+    // record is of what this connection produced, and a packet the connection merely puts on the
+    // wire again has not been produced again -- which is why the catch-up below does not come
+    // through here (see replayMissedNotifies). With no socket bound, only the record half happens.
     void emitPacket(const QMdmmCore::Packet &packet);
 
     // Adds one packet to this player's record of the game: everything this connection produces and

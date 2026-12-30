@@ -824,7 +824,15 @@ void ServerConnectionP::sendSpeakNotified(const QString &playerName, const QStri
 void ServerConnectionP::emitPacket(const QMdmmCore::Packet &packet)
 {
     recordPacket(packet, RecordDirection::Out);
-    emit sendPacket(packet);
+
+    // Recording is the whole of what a packet produced with no socket bound does here; putting it
+    // on the wire is for a connection that still has one. The broadcast that tells every seat its
+    // state changed is what reaches this with no socket: a seat whose socket just went away is
+    // still a seat of the room, and its own disconnect is reported to it like to the others. The
+    // socket it held is on its way out (and during a teardown is already inside its destructor),
+    // so sending there would write into a socket no longer open at best.
+    if (socket != nullptr)
+        emit sendPacket(packet);
 }
 
 void ServerConnectionP::recordPacket(const QMdmmCore::Packet &packet, RecordDirection direction)
