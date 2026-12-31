@@ -23,6 +23,13 @@ class QMdmmGameClient : public QObject
 
     Q_PROPERTY(QVariantList players READ players NOTIFY playersChanged)
     Q_PROPERTY(QString gameState READ gameState NOTIFY gameStateChanged)
+    // Where the connection to a server stands right now: "connecting" while a connection is being
+    // made or retried, "connected" once the handshake is through and this side has signed in, and
+    // "disconnected" when nothing is connected and nothing is being retried. Unlike statusMessage,
+    // which the strip keeps as a history of what was said, this is the current state alone -- a
+    // page that shows it replaces the old value rather than adding a line to it. The state page in
+    // the drawer reads it.
+    Q_PROPERTY(QString connectionState READ connectionState NOTIFY connectionStateChanged)
     Q_PROPERTY(QString localName READ localName NOTIFY localNameChanged)
     Q_PROPERTY(QVariantList chatLog READ chatLog NOTIFY chatLogChanged)
     Q_PROPERTY(QVariantMap agentStates READ agentStates NOTIFY agentStatesChanged)
@@ -51,11 +58,25 @@ public:
     };
     Q_ENUM(GameState)
 
+    // The connection states behind connectionState(). Connected is reached only on the client's
+    // socketReconnectSucceeded -- the handshake has completed and this side has signed in -- not
+    // when the socket connects or when the sign-in packet leaves; a drop that the client is
+    // retrying moves back to Connecting, and Disconnected is where a bridge with no connection and
+    // no retries left stands.
+    enum class ConnectionState : std::uint8_t
+    {
+        Disconnected,
+        Connecting,
+        Connected,
+    };
+    Q_ENUM(ConnectionState)
+
     explicit QMdmmGameClient(QObject *parent = nullptr);
     ~QMdmmGameClient() override;
 
     [[nodiscard]] QVariantList players() const;
     [[nodiscard]] QString gameState() const;
+    [[nodiscard]] QString connectionState() const;
     [[nodiscard]] QString localName() const;
     [[nodiscard]] QVariantList chatLog() const;
     [[nodiscard]] QVariantMap agentStates() const;
@@ -181,6 +202,7 @@ public:
 signals:
     void playersChanged();
     void gameStateChanged();
+    void connectionStateChanged();
     void localNameChanged();
     void chatLogChanged();
     void agentStatesChanged();
@@ -227,6 +249,7 @@ private:
     // seat failing.
     void watchChildProcess(QProcess *process, const QString &failure, bool leavesAfterItsMatch = false);
     void setGameState(GameState s);
+    void setConnectionState(ConnectionState s);
     void setStatusMessage(const QString &msg);
     void setLogicConfiguration(const QMdmmCore::LogicConfiguration &conf);
     [[nodiscard]] bool requestIsForTheHuman();
@@ -247,6 +270,7 @@ private:
     QString m_localName;
     QString m_localScreen;
     GameState m_state;
+    ConnectionState m_connectionState;
     QVariantList m_chat;
     QVariantMap m_logicConfiguration;
     QString m_status;

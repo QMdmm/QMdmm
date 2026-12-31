@@ -466,6 +466,7 @@ Item {
         anchors.right: parent.right
         anchors.top: topbar.bottom
         chatLines: game.chatLog
+        connectionState: game.connectionState
         localName: game.localName
         logLines: scene.matchLog
         objectName: "sideDrawers"

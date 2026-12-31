@@ -912,6 +912,39 @@ TestCase {
         compare(sent[1], 0, "and the row left at pass, as the 0 the core reads");
     }
 
+    // The state page reads the connection's current state, one line that the next state replaces:
+    // a local game is connecting while its server comes up and connected once the handshake is
+    // through, with no "Connecting..." left on the page, and leaving the game reads disconnected.
+    function test_theStatePageShowsTheCurrentConnectionState() {
+        const win = createTemporaryObject(windowComponent, testCase);
+        verify(win !== null, "the host window should be created");
+
+        const scene = makeScene(win.contentItem);
+        const stateTab = findDrawerTab(scene, "state");
+        verify(stateTab !== null, "the strip should carry the state tab");
+        verify(waitForRendering(stateTab), "the state tab should reach the screen");
+        mouseClick(stateTab);
+        verifyOnlyDrawerIsUp(scene, "state");
+        const page = findByObjectName(scene, "statePage");
+        verify(page !== null, "the state page should be in the scene");
+
+        game.playerCount = 2;
+        game.startLocalGame("Tester");
+        tryVerify(function () {
+            return hasText(page, "Connecting...");
+        }, localGameStartWithinMs);
+        tryCompare(game, "connectionState", "connected", localGameStartWithinMs);
+        tryVerify(function () {
+            return hasText(page, "Connected");
+        }, localGameStartWithinMs);
+        verify(!hasText(page, "Connecting..."), "the state the connection left behind does not stay on the page");
+
+        game.disconnectAll();
+        tryVerify(function () {
+            return hasText(page, "Disconnected");
+        }, drawerSlideWithinMs);
+    }
+
     // Nothing on the strip pages: the page belongs to the request. A press is what a player would
     // try first, so it is what the case does -- on a page the open request did not bring up.
     function test_theStripCannotPage() {

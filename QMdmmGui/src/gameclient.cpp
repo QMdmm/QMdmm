@@ -83,6 +83,7 @@ QMdmmGameClient::QMdmmGameClient(QObject *parent)
     , m_childrenAreStopping(false)
     , m_room(nullptr)
     , m_state(GameState::Start)
+    , m_connectionState(ConnectionState::Disconnected)
     , m_playerCount(3)
     , m_recordOpen(false)
     , m_recordPaused(false)
@@ -128,6 +129,11 @@ void QMdmmGameClient::reset()
     m_managedDeclared = false;
     m_chat.clear();
     m_logicConfiguration.clear();
+
+    // Nothing is connected once the client is gone, and nothing is being retried either: whoever
+    // asked for it is about to say what comes next (startLocalGame / connectOnline move it to
+    // Connecting, disconnectAll leaves it here).
+    setConnectionState(ConnectionState::Disconnected);
 
     emit agentStatesChanged();
     emit chatLogChanged();
@@ -216,6 +222,19 @@ QString QMdmmGameClient::gameState() const
         return u"gameover"_s;
     }
     return u"start"_s;
+}
+
+QString QMdmmGameClient::connectionState() const
+{
+    switch (m_connectionState) {
+    case ConnectionState::Disconnected:
+        return u"disconnected"_s;
+    case ConnectionState::Connecting:
+        return u"connecting"_s;
+    case ConnectionState::Connected:
+        return u"connected"_s;
+    }
+    return u"disconnected"_s;
 }
 
 QString QMdmmGameClient::localName() const
@@ -357,6 +376,14 @@ void QMdmmGameClient::setGameState(GameState s)
         return;
     m_state = s;
     emit gameStateChanged();
+}
+
+void QMdmmGameClient::setConnectionState(ConnectionState s)
+{
+    if (s == m_connectionState)
+        return;
+    m_connectionState = s;
+    emit connectionStateChanged();
 }
 
 void QMdmmGameClient::setStatusMessage(const QString &msg)
@@ -534,6 +561,10 @@ void QMdmmGameClient::wireClient(QMdmmNetworking::Client *client)
     // reported: on the strip by this bridge's own watch of that process, and in the log by the
     // give-up notice, which is where retries having run out is written.
     connect(client, &QMdmmNetworking::Client::socketConnectionLost, this, [this](const QString &errorString) {
+        // The client is retrying on its own from here, so the connection is being made again rather
+        // than gone -- a local game's drop included, which is why this is read before the guard
+        // below decides whether the drop is also said on the screen.
+        setConnectionState(ConnectionState::Connecting);
         if (m_serverProcess != nullptr)
             return;
         qWarning("the connection to the server was lost: %s", qUtf8Printable(errorString));
@@ -546,8 +577,15 @@ void QMdmmGameClient::wireClient(QMdmmNetworking::Client *client)
     connect(client, &QMdmmNetworking::Client::socketErrorDisconnected, this, [this](const QString &errorString) {
         qWarning("the retries ran out: %s", qUtf8Printable(errorString));
         setStatusMessage(tr("Disconnected"));
+        setConnectionState(ConnectionState::Disconnected);
         emit errorOccurred(tr("The connection to the server could not be restored"));
     });
+    // The handshake is through and this side has signed in -- on a first connection exactly as on
+    // one the client retried its way back to (see Client::socketReconnectSucceeded). It is the only
+    // notice that says the connection is really up: the socket connecting and the sign-in packet
+    // leaving are both earlier than the server having answered, and gameState moves to Lobby before
+    // any of that has started.
+    connect(client, &QMdmmNetworking::Client::socketReconnectSucceeded, this, [this]() { setConnectionState(ConnectionState::Connected); });
 
     // The state map the player cards read follows one channel for every player, this one included:
     // the state the server reports (a drop, a reconnect, the flag it applied). A declaration made
@@ -634,6 +672,7 @@ void QMdmmGameClient::startLocalGame(const QString &playerName)
 
     emit localNameChanged();
     setGameState(GameState::Lobby);
+    setConnectionState(ConnectionState::Connecting);
     setStatusMessage(tr("Connected to local server, waiting for other players..."));
 
     // Filling a seat can fail on its own, and that failure is the last word on the strip: it is
@@ -663,6 +702,7 @@ void QMdmmGameClient::connectOnline(const QString &host, const QString &playerNa
 
     emit localNameChanged();
     setGameState(GameState::Lobby);
+    setConnectionState(ConnectionState::Connecting);
     setStatusMessage(tr("Connecting to server..."));
 }
 

@@ -491,7 +491,13 @@ QString Client::viewOfRecord(const QString &filePath)
 
 /**
  * @fn Client::socketReconnectSucceeded(QPrivateSignal)
- * @brief emitted when the client re-establishes the connection and re-signed in after a disconnect
+ * @brief emitted each time the client completes its handshake and signs in -- on a first
+ * connection as well as on every reconnection after a drop
+ *
+ * The name is the one the signal was added under, when only a reconnection emitted it. The
+ * handshake is the same on both paths, so the notice is too: it is the point at which the client
+ * has signed in and the connection is really up, and the upper layer reads the connection's
+ * current state off here rather than off the socket connecting or the sign-in packet going out.
  */
 
 /**

@@ -214,6 +214,11 @@ int main(int argc, char **argv)
         }
     });
     QObject::connect(human, &Client::socketReconnectSucceeded, &app, [&]() {
+        // The signal also fires on the first sign-in (see Client::socketReconnectSucceeded), and
+        // that one comes before the connection is dropped below: only the emission after the drop
+        // is the reconnection this smoke is here to see.
+        if (!reconnectStarted)
+            return;
         reconnected = true;
         qDebug() << "smoke: human reconnected";
     });

@@ -387,6 +387,7 @@ private slots:
     void signIn_disconnectInNotFullRoom_removesPlayer();
     void signIn_reconnectsPlayerInNonCurrentRoom();
     void reconnectDoesNotAutoTrust();
+    void client_reportsEveryHandshakeAsASignedInConnection();
     void addAgent_registersLocalAgent();
     void client_exposesSelfAgent();
     void localAgent_asyncReplyContract();
@@ -711,6 +712,59 @@ void tst_QMdmmNetworking::reconnectDoesNotAutoTrust()
     // the state the client holds is the one the server reported.
     QTRY_VERIFY_WITH_TIMEOUT(!p1->agent()->managed(), managedFlagClearsWithinMs);
     QVERIFY(!p1TrustedAfterDrop);
+}
+
+// The signal the reconnection was added for fires on every completed handshake, the first one
+// included: socketReconnectSucceeded is what tells the upper layer the client has signed in and
+// the connection is really up, and a first connection signs in the same way a reconnection does.
+// The counter below is read three times: once right after connectToHost() returned, where the
+// first sign-in has to have produced one emission -- the gate that used to hold the emission to
+// reconnectInProgress turned this reading into zero -- and once after the socket was aborted, where
+// the client's own retry chain brings a second one.
+void tst_QMdmmNetworking::client_reportsEveryHandshakeAsASignedInConnection()
+{
+    // The loopback waits in this case each cover a step with a server in the same process; the
+    // whole case takes about 0.7 s here in full, so each wait below costs a fraction of that. A
+    // runner publishes one line for the whole suite and no per-case time -- in run 50876917976 that
+    // line reads 49.40 s (windows-latest Release) to 56.08 s (macos-latest Release) -- so the
+    // bounds below are estimates, several times anything the local wait costs.
+
+    // The first handshake completing on p1's loopback connection.
+    constexpr int firstSignInWithinMs = 5000;
+    // p1's seat showing in the room the first sign-in joined.
+    constexpr int joinsTheRoomWithinMs = 5000;
+    // The dropped client reconnecting on its own and signing in again.
+    constexpr int reconnectSucceedsWithinMs = 10000;
+
+    LogicConfiguration conf = LogicConfiguration::defaults();
+
+    ServerConfiguration serverConf = ServerConfiguration::defaults();
+    serverConf.setPlayerNumPerRoom(2);
+    serverConf.setTcpPort(16409);
+    serverConf.setLocalEnabled(false);
+    serverConf.setWebsocketEnabled(false);
+    serverConf.setRequestTimeout(60);
+
+    Server server(serverConf, conf);
+    QVERIFY(server.listen());
+
+    const QString host = u"qmdmm://localhost:16409"_s;
+
+    auto *p1 = new Client(ClientConfiguration(), &server);
+    int signedIn = 0;
+    connect(p1, &Client::socketReconnectSucceeded, p1, [&signedIn]() { ++signedIn; });
+
+    QVERIFY(p1->connectToHost(host, Data::StateOnline));
+    QTRY_VERIFY_WITH_TIMEOUT(signedIn == 1, firstSignInWithinMs);
+    QTRY_VERIFY_WITH_TIMEOUT(p1->room() != nullptr && p1->room()->player(p1->objectName()) != nullptr, joinsTheRoomWithinMs);
+    QCOMPARE(signedIn, 1);
+
+    QTcpSocket *p1Sock = p1->findChild<QTcpSocket *>();
+    QVERIFY(p1Sock != nullptr);
+    p1Sock->abort();
+
+    QTRY_VERIFY_WITH_TIMEOUT(signedIn == 2, reconnectSucceedsWithinMs);
+    QCOMPARE(signedIn, 2);
 }
 
 // addAgent with a locally-owned agent (no ServerConnectionP child) registers a socket-less

@@ -401,13 +401,16 @@ void ClientP::notifyVersion(const QJsonValue &value)
     signInOb.insert(u"receivedNotifyCount"_s, receivedNotifyCount);
     emit socket->sendPacket(QMdmmCore::Packet(QMdmmCore::Protocol::NotifySignIn, signInOb));
 
-    // The connection is back and we re-signed in. Stop the retry loop and tell
-    // the upper layer the client is back online.
+    // Signed in. A reconnection stops its retry loop first; then the upper layer is told the
+    // handshake is through. That notice is not the reconnection's alone: a first connection has
+    // just got through its handshake too, and that is the one moment the upper layer learns the
+    // connection is really up (it is not the socket connecting and it is not signing in -- see
+    // Client::socketReconnectSucceeded).
     if (reconnectInProgress) {
         reconnectInProgress = false;
         reconnectTimer->stop();
-        emit q->socketReconnectSucceeded(Client::QPrivateSignal());
     }
+    emit q->socketReconnectSucceeded(Client::QPrivateSignal());
 
     onRet_.dismiss();
 }

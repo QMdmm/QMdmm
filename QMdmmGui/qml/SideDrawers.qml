@@ -15,6 +15,11 @@ Item {
     // it was said under and the screen name it is signed in with.
     property var chatLines: []
 
+    // Where the connection to a server stands right now, as the bridge names it: "connecting",
+    // "connected" or "disconnected". The state page shows this one value in place of the last,
+    // rather than keeping the states it passed through.
+    property string connectionState: ""
+
     // A tenth of the scene, rounded down so the page never crosses the share -- the scene's width
     // is the logical width the whole layer is drawn in, so this is the same share of the window.
     readonly property int drawerWidth: Math.floor(width * 0.1)
@@ -41,6 +46,17 @@ Item {
 
     // Raised when the chat box takes a line: the line typed there is the line the scene speaks.
     signal speakRequested(string text)
+
+    // What the state page says for a connection state: one line per state, and the page keeps only
+    // the one the connection is in now. The names of the states are the bridge's own (see
+    // GameClient::connectionState).
+    function connectionStateLabel(state) {
+        if (state === "connected")
+            return qsTr("Connected");
+        if (state === "connecting")
+            return qsTr("Connecting...");
+        return qsTr("Disconnected");
+    }
 
     // What a tab is labelled, and the one place a drawer's name is turned into words. A page named
     // later adds one branch here rather than a second table beside the first.
@@ -293,7 +309,10 @@ Item {
                 }
             }
 
-            // The state page: the drawer's carrying surface, with its content to come.
+            // The state page: the connection's current state, one line that the next state
+            // replaces rather than a history of the states it has been through. That the label
+            // reads a single value off the bridge is what keeps "Connecting..." from staying on
+            // the page once the handshake is done.
             Item {
                 id: statePage
 
@@ -301,6 +320,15 @@ Item {
                 anchors.margins: 8
                 objectName: "statePage"
                 visible: drawers.openDrawer === "state"
+
+                Text {
+                    color: drawers.connectionState === "connected" ? "#9fd0ff" : (drawers.connectionState === "connecting" ? "#ffd54f" : "#ff6b6b")
+                    font.pixelSize: 16
+                    objectName: "connectionStateText"
+                    text: drawers.connectionStateLabel(drawers.connectionState)
+                    width: statePage.width
+                    wrapMode: Text.Wrap
+                }
             }
         }
     }

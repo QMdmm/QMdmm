@@ -921,6 +921,28 @@ TestCase {
             compare(cities[i], i + 1);
     }
 
+    function test_theConnectionStateFollowsTheConnection() {
+        // The state page shows one current value, and the bridge is where it comes from. A fresh
+        // bridge is connected to nothing; a local game starts out trying to reach its server and
+        // only reads connected once the handshake is through -- not when the bridge moved the game
+        // to the lobby, which it does before any of that has begun. A connection dropped from
+        // under the bridge puts it back to connecting while the client retries, and the client
+        // signing in again brings it back to connected; leaving the game leaves it disconnected.
+        compare(game.connectionState, "disconnected", "a fresh bridge is connected to nothing");
+
+        game.playerCount = 2;
+        game.startLocalGame("Tester");
+        compare(game.connectionState, "connecting", "a local game starts out reaching for its server");
+        tryCompare(game, "connectionState", "connected", localGameEventWithinMs);
+
+        verify(bridgeDriver.dropTheConnection(game), "the bridge should hold a connection to drop");
+        tryCompare(game, "connectionState", "connecting", connectionLossReportedWithinMs);
+        tryCompare(game, "connectionState", "connected", localGameEventWithinMs);
+
+        game.disconnectAll();
+        compare(game.connectionState, "disconnected", "leaving the game leaves nothing connected");
+    }
+
     function test_theEndOfTheMatchReachesTheScene() {
         // The end of a match has two readers and both are here: the state, which is what takes the
         // game's own overlays down, and the signal, which carries the winners to the scene's own
@@ -1022,6 +1044,7 @@ TestCase {
                                            });
         logWatch.watch();
         game.connectOnline("QMdmmUnstartedServer", "Tester");
+        compare(game.connectionState, "connecting", "the bridge is reaching for the server while the client retries");
 
         tryVerify(function () {
             return errors.count > 0;
@@ -1035,6 +1058,7 @@ TestCase {
         tryVerify(function () {
             return game.statusMessage === "Disconnected";
         }, retriesGivenUpWithinMs);
+        compare(game.connectionState, "disconnected", "a connection the retries have abandoned is disconnected");
         compare(errors.signalArguments[errors.count - 1][0], "The connection to the server could not be restored");
     }
 

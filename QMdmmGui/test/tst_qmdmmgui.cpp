@@ -10,6 +10,9 @@
 #include <QVariantMap>
 #include <QtQml>
 
+#include <QLocalSocket>
+#include <QTcpSocket>
+
 #include <memory>
 
 #include <QMdmmAgent>
@@ -242,6 +245,14 @@ public:
     // no agent to raise it on, which is what a bridge that was never started looks like.
     Q_INVOKABLE bool askForUpgradeChoices(QObject *bridge, int remainingTimes) const;
 
+    // Cut the bridge's own connection from under it the way a network that goes away does: the
+    // transport the client is connected over is aborted, so the client notices the drop and starts
+    // its own retry chain, rather than being told to leave (disconnectFromHost would stop the
+    // retries). False when the bridge holds no connected client to drop. A local game's client
+    // reaches its server over a local socket and a remote one over TCP; either transport is a
+    // child of the socket the client holds.
+    Q_INVOKABLE bool dropTheConnection(QObject *bridge) const;
+
     // The match is over and these players won.
     Q_INVOKABLE bool endTheMatch(QObject *bridge, const QStringList &winners) const;
 
@@ -352,6 +363,31 @@ bool QMdmmBridgeDriver::askForUpgradeChoices(QObject *bridge, int remainingTimes
 
     agent->requestUpgrade(remainingTimes);
     return true;
+}
+
+bool QMdmmBridgeDriver::dropTheConnection(QObject *bridge) const
+{
+    const auto *game = qobject_cast<const QMdmmGameClient *>(bridge);
+    if (game == nullptr)
+        return false;
+
+    auto *client = game->findChild<QMdmmNetworking::Client *>();
+    if (client == nullptr)
+        return false;
+
+    auto *local = client->findChild<QLocalSocket *>();
+    if (local != nullptr) {
+        local->abort();
+        return true;
+    }
+
+    auto *tcp = client->findChild<QTcpSocket *>();
+    if (tcp != nullptr) {
+        tcp->abort();
+        return true;
+    }
+
+    return false;
 }
 
 bool QMdmmBridgeDriver::endTheMatch(QObject *bridge, const QStringList &winners) const
