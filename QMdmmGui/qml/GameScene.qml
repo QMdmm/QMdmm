@@ -414,6 +414,11 @@ Item {
         playerNames: scene.seatNames()
         players: game.players
         screenNames: scene.screenNames()
+        // The ring around this side's token and the dock's countdown line read the same seconds:
+        // the one throwSecondsLeft the countdown timer writes, turned into the share of the wait
+        // that is left for the ring.
+        waitFraction: scene.requestTimeoutSeconds > 0 ? Math.max(0, Math.min(1, scene.throwSecondsLeft / scene.requestTimeoutSeconds)) : 1
+        waitingForReply: scene.activeRequest === "rps" && scene.throwSent < 0
         // What is left of the dock, which is fixed at the right edge with its own margin: the
         // star's centre and radius are read off this width.
         width: parent.width - scene.dockWidth - scene.dockRightMargin
@@ -1033,6 +1038,11 @@ Item {
 
         function onActionResult(playerName, action, toPlayer, toPlace) {
             appendMatchLog(actionLine(playerName, action, toPlayer, toPlace));
+            // Slash and Kick are the actions that strike another seat: the field draws the lunge,
+            // the splash and the red flash of the seat struck out of the one notification the
+            // action came in on, rather than each reading the seats at a moment of its own.
+            if (action === 3 || action === 4)
+                battlefield.strike(playerName, toPlayer);
         }
 
         function onGameOver(winners) {
@@ -1109,6 +1119,10 @@ Item {
 
         function onRoundStart() {
             appendMatchLog(qsTr("Round started"));
+            // The room has already put every seat back on its place when it says the round
+            // started, so the field puts every token home in the same breath rather than walking
+            // a whole round of seats across the field.
+            battlefield.snapTokens();
         }
 
         function onRpsResult(results) {
@@ -1116,6 +1130,9 @@ Item {
             for (let name in results)
                 parts.push(qsTr("%1 (%2)").arg(game.screenName(name)).arg(rpsName(results[name])));
             appendMatchLog(qsTr("Rock-paper-scissors: %1").arg(parts.join(", ")));
+            // The replies read on the field as well as on the log: the gestures rise over the
+            // heads of the seats that gave them, independently of the dock's pages.
+            battlefield.showThrows(results);
         }
 
         function onUpgradeResult(upgrades) {

@@ -26,12 +26,14 @@ TestCase {
     // read them off the scene could not tell a field that follows the dock from one that does not.
     readonly property real fieldHeight: 1024
 
-    // What the field is given to show a moved seat, a recomputed binding, a badge or the
-    // quarter-second fall, in milliseconds. The cases using this bound read 0.003 to 0.483 s on
-    // a development tree, the longer readings being the fall animation. The runner prints no
-    // per-case time, just the suite line: the gui smoke suite read 49.82 s (ubuntu-latest
-    // MinSizeRel) to 296.91 s (windows-latest Debug) across the cells of run 52302510270. Five
-    // seconds is clear of a quarter-second animation and far above a turn of the event loop.
+    // What the field is given to show a moved seat (its half-second walk and the bounce that ends
+    // it), a recomputed binding, a badge or the quarter-second fall, in milliseconds. The cases
+    // using this bound read 0.003 to 0.483 s on a development tree before the walk was animated,
+    // and the walk cases read 0.5 to 1.0 s with it, the longer readings being the walk and its
+    // landing. The runner prints no per-case time, just the suite line: the gui smoke suite read
+    // 49.82 s (ubuntu-latest MinSizeRel) to 296.91 s (windows-latest Debug) across the cells of
+    // run 52302510270. Five seconds is clear of a half-second walk and far above a turn of the
+    // event loop.
     readonly property int fieldUpdateWithinMs: 5000
     readonly property real fieldWidth: 1820 - 458 - Math.round(1820 * 0.172)
 
@@ -233,6 +235,25 @@ TestCase {
         near(token.rotation, 0, 0.000001, "and is upright at once, without climbing back up");
     }
 
+    function test_aSeatThatArrivesLandsWithABounce() {
+        // The walk ends with a small swell of the token on the node it reached, which settles back
+        // to its own size: read off the scale the token is drawn at, since a seat that is only
+        // placed on its node never leaves its own size.
+        verify(fillRoom(4), "the bridge has a room to fill");
+        const field = makeField(4, 1, game.players);
+        const token = tokenOf(field, "Seat 2");
+        verify(token !== null, "Seat 2 has a token");
+        near(token.scale, 1, 0.000001, "a seat at rest is drawn at its own size");
+
+        token.player.place = 1;
+        tryVerify(function () {
+            return token.scale > 1.02;
+        }, fieldUpdateWithinMs, "the token swells as it lands on the node it walked to");
+        tryVerify(function () {
+            return Math.abs(token.scale - 1) < 0.000001;
+        }, fieldUpdateWithinMs, "and settles back to its own size");
+    }
+
     function test_aTokenCarriesTheNameTheSeatIsCalledOnScreen() {
         // The token stands for a player rather than for a seat number, so it says what the room
         // calls that player. A name the scene has not filled in reads as the internal one, which is
@@ -256,7 +277,9 @@ TestCase {
         // Where a token stands is the place its seat holds, not the place it was drawn at: a seat
         // that moves is drawn on the node it moved to, and the node it left is empty. The city this
         // side would hold is the one place nobody stands on -- this side is in the village -- so the
-        // seat that moves there is the only one on it and lands on its centre.
+        // seat that moves there is the only one on it and lands on its centre. The move is walked:
+        // the token is still on the node it left when the seat has already moved, and only then
+        // crosses the field.
         verify(fillRoom(4), "the bridge has a room to fill");
         const field = makeField(4, 1, game.players);
         const token = tokenOf(field, "Seat 2");
@@ -266,6 +289,13 @@ TestCase {
         near(centreOf(token).y, start.y, 0.000001, "and down");
 
         token.player.place = 1;
+        near(centreOf(token).x, start.x, 0.000001, "the seat has moved but the token still stands where it did across");
+        near(centreOf(token).y, start.y, 0.000001, "and down, before the walk has carried it");
+        // A turn of the loop lets the walk start: a token that was placed instead would be on the
+        // node it moved to already, while a walked one is only setting out from where it stood.
+        wait(0);
+        near(centreOf(token).x, start.x, 0.000001, "the walk sets out from the node it left across");
+        near(centreOf(token).y, start.y, 0.000001, "and down");
         tryVerify(function () {
             const target = centreOf(nodeOfSeat(cityNodes(field), 1));
             return Math.abs(centreOf(token).x - target.x) < 0.000001 && Math.abs(centreOf(token).y - target.y) < 0.000001;
@@ -512,6 +542,15 @@ TestCase {
 
         const tokens = tokensOf(field);
         compare(tokens.length, 4, "a token is drawn for each seat");
+        // Moving into the village is a move like any other, so it is walked there: the spread is
+        // read once every walk has arrived.
+        tryVerify(function () {
+            for (let i = 0; i < tokens.length; ++i) {
+                if (Math.abs(centreOf(tokens[i]).y - fieldHeight / 2) >= 0.000001)
+                    return false;
+            }
+            return true;
+        }, fieldUpdateWithinMs, "every seat walks into the village");
         const across = [];
         for (let i = 0; i < tokens.length; ++i) {
             near(centreOf(tokens[i]).y, fieldHeight / 2, 0.000001, "seat " + tokens[i].player.objectName + " stands on the village");

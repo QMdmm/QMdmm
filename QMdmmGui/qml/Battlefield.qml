@@ -59,6 +59,11 @@ Item {
     // How far apart the tokens on one place stand: close enough to read as a group on that place,
     // far enough that the name and the health bar of each one are its own.
     readonly property real tokenSpacing: 0.9 * tokenDiameter
+    // The wait on this side's answer to a throw: whether the ring is on around this side's token,
+    // and the share of the wait that is left. The scene hands the same countdown to the dock's line
+    // and to this, so the ring and the line can never tell two different seconds.
+    property real waitFraction: 1
+    property bool waitingForReply: false
 
     // The base angle of a count, in degrees, measured from the top of the field and turning
     // clockwise. The entries below are the design's table; a count past it takes 135.
@@ -142,6 +147,82 @@ Item {
         return centreY - ringRadius * Math.cos(seatAngle(seat) * Math.PI / 180);
     }
 
+    // The replies of a throw, raised over the heads of the seats that gave them: each seat the
+    // result names gets its gesture above its token, and the gestures fly to the middle of the
+    // seats that replied and meet there over the throw's own wait. A seat the result does not name
+    // gave no reply and raises none. What a bubble does is the token's (see PlayerToken); the
+    // field only says which seats throw and where their gestures meet.
+    function showThrows(results) {
+        if (results === null || results === undefined)
+            return;
+        const throwing = [];
+        let clashX = 0;
+        let clashY = 0;
+        for (let i = 0; i < tokenRepeater.count; ++i) {
+            const item = tokenRepeater.itemAt(i);
+            if (item === null || item.player === null || item.player === undefined)
+                continue;
+            if (results[item.player.objectName] === undefined)
+                continue;
+            throwing.push(item);
+            clashX += item.x + item.width / 2;
+            clashY += item.y + item.height / 2;
+        }
+        if (throwing.length === 0)
+            return;
+        clashX /= throwing.length;
+        clashY /= throwing.length;
+        for (let i = 0; i < throwing.length; ++i) {
+            const item = throwing[i];
+            const gesture = results[item.player.objectName];
+            if (throwing.length < 2)
+                item.showThrow(gesture, item.throwRestX, item.throwRestY);
+            else
+                item.showThrow(gesture, clashX, clashY);
+        }
+    }
+
+    // Puts every seat back where its place holds it in the same breath, without walking it there:
+    // what the start of a round does once the room has put every seat home.
+    function snapTokens() {
+        for (let i = 0; i < tokenRepeater.count; ++i) {
+            const item = tokenRepeater.itemAt(i);
+            if (item !== null)
+                item.snapHome();
+        }
+    }
+
+    // One attack, called once for the one notification that reported it: the attacker lunges at
+    // the seat it struck, the splash of the hit flies off the seat that was struck and that seat
+    // flashes red. The lunge is aimed along the line between the two tokens and its reach is
+    // bounded by the size of a token, so a strike across the field stops in front of the victim
+    // rather than on top of it.
+    function strike(attackerName, victimName) {
+        const attacker = tokenOf(attackerName);
+        const victim = tokenOf(victimName);
+        if (attacker === null || victim === null || attacker === victim)
+            return;
+        const across = victim.x + victim.width / 2 - (attacker.x + attacker.width / 2);
+        const down = victim.y + victim.height / 2 - (attacker.y + attacker.height / 2);
+        const apart = Math.sqrt(across * across + down * down);
+        if (apart > 0) {
+            const reach = Math.min(attacker.width * 0.9, apart * 0.5);
+            attacker.playLunge(across / apart * reach, down / apart * reach);
+        }
+        victim.takeHit();
+    }
+
+    // The token drawn for one seat, by the name the room gave that seat; null when no token stands
+    // on this field for it.
+    function tokenOf(playerName) {
+        for (let i = 0; i < tokenRepeater.count; ++i) {
+            const item = tokenRepeater.itemAt(i);
+            if (item !== null && item.player !== null && item.player !== undefined && item.player.objectName === playerName)
+                return item;
+        }
+        return null;
+    }
+
     // Where one player's token stands, across the field: on the node of the place that seat holds,
     // and, when others hold that place too, spread across it -- the village takes every seat that
     // moves into it, and tokens drawn on top of one another would read as one player.
@@ -220,17 +301,23 @@ Item {
     }
 
     // The players, on the places they hold. Drawn after the nodes so that a token stands over the
-    // ground it stands on, and placed by its centre on the node of its place.
+    // ground it stands on, and placed by its centre on the node of its place. Where the token is
+    // drawn is its own (it walks to a seat that moved and snaps home on a round start); the field
+    // hands it the corner its centre is placed at.
     Repeater {
+        id: tokenRepeater
+
         model: battlefield.players
 
         PlayerToken {
             diameter: battlefield.tokenDiameter
+            homeX: battlefield.tokenX(modelData) - width / 2
+            homeY: battlefield.tokenY(modelData) - height / 2
             label: battlefield.labelOf(modelData.objectName)
             objectName: "playerToken"
             player: modelData
-            x: battlefield.tokenX(modelData) - width / 2
-            y: battlefield.tokenY(modelData) - height / 2
+            waitFraction: battlefield.waitFraction
+            waiting: battlefield.waitingForReply && modelData.objectName === battlefield.myName
             you: modelData.objectName === battlefield.myName
         }
     }

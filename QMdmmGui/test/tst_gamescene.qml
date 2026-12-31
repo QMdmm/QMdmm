@@ -28,6 +28,11 @@ import QtTest 1.2
 // the server's session configuration carries, and what happens when that runs out is a
 // give-up the page says out loud rather than a page that vanishes.
 //
+// The effects the field draws are guarded here where they hang off the bridge: a strike's lunge,
+// red flash and splash of blood out of the one action notice, the gestures of a throw over the
+// heads of the seats that replied, the wait ring reading the same countdown as the dock's line,
+// and a round start putting every seat back without walking a token across the field.
+//
 // Like tst_scene.qml, the scene is loaded from the source tree (the QMdmm.Gui
 // module resource lives in the QMdmm6 executable, which this test does not
 // link). It reads the client through the `game` context property, which
@@ -55,6 +60,15 @@ TestCase {
     // 180 ms tween, and three seconds is above it plus the event-loop turns a runner needs.
     readonly property int drawerSlideWithinMs: 3000
 
+    // What an effect on the field is given to play out, in milliseconds: the longest is the
+    // throw's clash at two seconds, while a walk and the settle of a strike are well inside it.
+    // The throw case read 2.3 s and the strike case 0.7 s on a development tree, the walk and the
+    // wait ring inside that. The runner prints no per-case time, just the suite line: the gui
+    // smoke suite read 49.82 s (ubuntu-latest MinSizeRel) to 296.91 s (windows-latest Debug)
+    // across the cells of run 52302510270. Five seconds is above the two seconds of the clash
+    // even where every turn of the loop is slow.
+    readonly property int fieldEffectWithinMs: 5000
+
     // What the local game the scene is attached to is given to fill its seats, in milliseconds:
     // the cases wait for the bots to arrive through the bridge and show on the cards. They read
     // 0.714 and 0.907 s on a development tree. The runner prints no per-case time, just the suite
@@ -62,6 +76,26 @@ TestCase {
     // (windows-latest Debug) across the cells of run 52302510270. Fifteen seconds is several
     // times those local readings.
     readonly property int localGameStartWithinMs: 15000
+
+    // What the scene is given to draw a token for every seat of a room written straight into the
+    // mirror, in milliseconds: the tokens are there when the scene is built, and the wait is for
+    // the binding update and the event-loop turn that delivers it. The cases using it read 0.000
+    // to 0.001 s on a development tree. The runner prints no per-case time, just the suite line:
+    // the gui smoke suite read 49.82 s (ubuntu-latest MinSizeRel) to 296.91 s (windows-latest
+    // Debug) across the cells of run 52302510270. Five seconds is far above a turn of the loop.
+    readonly property int tokensWithinMs: 5000
+
+    // How many ticks of the wait ring round a token are bright: the share of the wait that is
+    // left keeps its ticks lit, the rest are dim.
+    function brightTicks(token) {
+        const ticks = findAllByObjectName(token, "waitRingTick");
+        let lit = 0;
+        for (let i = 0; i < ticks.length; ++i) {
+            if (ticks[i].opacity === 1)
+                lit += 1;
+        }
+        return lit;
+    }
 
     // Every object of a name, in the order they were built: the order page's rows carry the same
     // name, and a case that presses one of them has to say which.
@@ -134,6 +168,59 @@ TestCase {
         const scene = createTemporaryObject(comp, parent === undefined ? testCase : parent);
         verify(scene !== null, "GameScene should instantiate");
         return scene;
+    }
+
+    function near(actual, expected, tolerance, message) {
+        verify(Math.abs(actual - expected) <= tolerance, message + ": " + actual + " against " + expected);
+    }
+
+    // The start of a round puts every seat back on its own place in the same breath: the room
+    // resets the seats before it says the round started, and the field draws the seats home
+    // without walking a token across the field.
+    function test_aRoundStartPutsTheSeatsHomeWithoutWalkingThem() {
+        const win = createTemporaryObject(windowComponent, testCase);
+        verify(win !== null, "the host window should be created");
+        verify(waitForRendering(win.contentItem), "the window should reach the screen");
+        game.connectOnline("QMdmmUnstartedServer", "Tester");
+        verify(bridgeDriver.fillRoom(game, 4), "the bridge has a room to fill");
+        const scene = makeScene(win.contentItem);
+        tryVerify(function () {
+            return tokenFor(scene, game.localName) !== null && tokenFor(scene, "Seat 4") !== null;
+        }, tokensWithinMs, "the seats arrive on the field");
+        const field = findByObjectName(scene, "battlefield");
+        verify(field !== null, "the scene draws its field");
+
+        // Every seat away from the place it holds, with the walks under way.
+        for (let i = 0; i < game.players.length; ++i)
+            game.players[i].place = game.players[i].initialPlace === 1 ? 0 : 1;
+        wait(120);
+        let walking = 0;
+        for (let i = 0; i < game.players.length; ++i) {
+            const token = tokenFor(scene, game.players[i].objectName);
+            const home = field.tokenX(game.players[i]) - token.width / 2;
+            if (Math.abs(token.x - home) > 0.5)
+                walking += 1;
+        }
+        verify(walking > 0, "the seats are on their way to the place the round moved them to");
+
+        // The room puts every seat home and then says the round started, as the client does.
+        for (let i = 0; i < game.players.length; ++i)
+            game.players[i].place = game.players[i].initialPlace;
+        game.roundStart();
+        for (let i = 0; i < game.players.length; ++i) {
+            const token = tokenFor(scene, game.players[i].objectName);
+            near(token.x, field.tokenX(game.players[i]) - token.width / 2, 0.000001, "the seat is home at once across");
+            near(token.y, field.tokenY(game.players[i]) - token.height / 2, 0.000001, "and down");
+        }
+
+        // The walk the reset scheduled is not played afterwards either.
+        wait(120);
+        for (let i = 0; i < game.players.length; ++i) {
+            const token = tokenFor(scene, game.players[i].objectName);
+            near(token.x, field.tokenX(game.players[i]) - token.width / 2, 0.000001, "where it stays across");
+            near(token.y, field.tokenY(game.players[i]) - token.height / 2, 0.000001, "and down");
+        }
+        game.disconnectAll();
     }
 
     function test_aRowStepsPastAnOrderAnotherRowHolds() {
@@ -228,6 +315,113 @@ TestCase {
         game.requestActionOrder([2], 5, 1);
         compare(scene.orderSlots.length, 1, "the rows follow the count the request carries");
         compare(scene.orderSlots[0], 0, "and the one row left starts at pass too");
+    }
+
+    // One attack notice is what the field draws the strike from: the seat that struck lunges at
+    // the seat it hit, that seat flashes red and the splash of blood flies off it. Read off the
+    // tokens themselves, and a move is not a strike.
+    function test_aStrikeDrawsItsLungeSplashAndFlashFromOneAction() {
+        const win = createTemporaryObject(windowComponent, testCase);
+        verify(win !== null, "the host window should be created");
+        verify(waitForRendering(win.contentItem), "the window should reach the screen");
+        game.connectOnline("QMdmmUnstartedServer", "Tester");
+        verify(bridgeDriver.fillRoom(game, 4), "the bridge has a room to fill");
+        const scene = makeScene(win.contentItem);
+        tryVerify(function () {
+            return tokenFor(scene, "Seat 2") !== null && tokenFor(scene, "Seat 3") !== null;
+        }, tokensWithinMs, "the seats arrive on the field");
+
+        const attacker = tokenFor(scene, "Seat 2");
+        const victim = tokenFor(scene, "Seat 3");
+        verify(attacker !== null && victim !== null, "the seats of the strike are on the field");
+
+        // A move is not a strike: nothing of the hit is drawn for it.
+        game.actionResult("Seat 2", 5, "", 1);
+        compare(attacker.lungeX, 0, "a move does not lunge");
+        compare(attacker.lungeY, 0, "in either direction");
+        compare(victim.hitFlash, 0, "nor flash the seat it names");
+        verify(!victim.bursting, "nor throw a splash off it");
+
+        // One slash: the lunge, the flash and the splash come up together.
+        game.actionResult("Seat 2", 3, "Seat 3", -1);
+        tryVerify(function () {
+            return Math.abs(attacker.lungeX) + Math.abs(attacker.lungeY) > 0.5 && victim.hitFlash > 0.05 && victim.bursting;
+        }, fieldEffectWithinMs, "the strike lunges, flashes and splashes");
+
+        // The drops of the splash are a fixed set on the seat rather than objects that pile up with
+        // every hit: striking again and again leaves the same set behind.
+        const drops = findAllByObjectName(victim, "tokenBloodDrop").length;
+        verify(drops > 0, "the splash is drawn with drops of blood");
+        for (let i = 0; i < 8; ++i)
+            game.actionResult("Seat 2", 4, "Seat 3", -1);
+        compare(findAllByObjectName(victim, "tokenBloodDrop").length, drops, "a second strike adds no drops to the splash");
+
+        // Everything settles back: the attacker stands on its node again and the victim's film
+        // clears.
+        tryVerify(function () {
+            return Math.abs(attacker.lungeX) + Math.abs(attacker.lungeY) < 0.000001 && victim.hitFlash < 0.000001 && !victim.bursting;
+        }, fieldEffectWithinMs, "the strike settles");
+
+        game.disconnectAll();
+    }
+
+    // The replies of a throw are raised over the heads of the seats that gave them, not only on
+    // the dock's line: each seat that replied gets its gesture above its own token, the gestures
+    // fly to the point between the seats and meet there, and a seat that gave no reply raises none.
+    function test_aThrowShowsItsGesturesAboveTheHeadsThatThrew() {
+        const win = createTemporaryObject(windowComponent, testCase);
+        verify(win !== null, "the host window should be created");
+        verify(waitForRendering(win.contentItem), "the window should reach the screen");
+        game.connectOnline("QMdmmUnstartedServer", "Tester");
+        verify(bridgeDriver.fillRoom(game, 4), "the bridge has a room to fill");
+        const scene = makeScene(win.contentItem);
+        tryVerify(function () {
+            return tokenFor(scene, "Seat 2") !== null && tokenFor(scene, "Seat 3") !== null && tokenFor(scene, "Seat 4") !== null;
+        }, tokensWithinMs, "the seats arrive on the field");
+
+        const two = tokenFor(scene, "Seat 2");
+        const three = tokenFor(scene, "Seat 3");
+        const other = tokenFor(scene, "Seat 4");
+
+        const startedAt = Date.now();
+        game.rpsResult({
+                           "Seat 2": 0,
+                           "Seat 3": 1
+                       });
+
+        compare(two.throwGesture, 0, "the seat that threw Rock raises Rock");
+        compare(three.throwGesture, 1, "the seat that threw Scissors raises Scissors");
+        compare(other.throwGesture, -1, "a seat that gave no reply raises nothing");
+        verify(!findByObjectName(other, "throwGesture").visible, "and its token shows no bubble");
+
+        const bubble = findByObjectName(two, "throwGesture");
+        verify(bubble !== null && bubble.visible, "the bubble is drawn above the seat that threw");
+        verify(bubble.parent === two, "the bubble belongs to the seat's token, so it follows the seat rather than the dock");
+        verify(bubble.y + bubble.height / 2 < 0, "the gesture rests above the token's head");
+        near(bubble.x + bubble.width / 2, two.width / 2, 0.000001, "centred over the seat");
+
+        // The clash takes the throw's two seconds: it is under way with both gestures still up,
+        // and both are gone once their time is over.
+        tryVerify(function () {
+            return two.throwClash > 0.05;
+        }, fieldEffectWithinMs, "the gestures fly toward the point they meet at");
+        verify(two.throwGesture === 0 && three.throwGesture === 1, "both gestures are still up while they fly");
+        tryVerify(function () {
+            return two.throwGesture === -1 && three.throwGesture === -1;
+        }, fieldEffectWithinMs, "the clash is gone when its time is over");
+        verify(!bubble.visible, "and the bubble comes down with it");
+        // The clash is the throw's own two seconds: the wait for it to come down cannot return
+        // before the time the clash holds has passed.
+        verify(Date.now() - startedAt >= 1500, "the clash held for the throw's time: " + (Date.now() - startedAt) + " ms");
+
+        // A reply with no one to meet still raises its own gesture over its head, and a seat the
+        // results do not name raises none.
+        game.rpsResult({
+                           "Seat 4": 2
+                       });
+        compare(other.throwGesture, 2, "a lone reply raises its own gesture");
+        compare(two.throwGesture, -1, "and a seat that did not reply this time raises none");
+        game.disconnectAll();
     }
 
     function test_aWithdrawnRequestTakesTheOverlayDown() {
@@ -1253,6 +1447,54 @@ TestCase {
         compare(sent[1], scene.upgradeOptions[0].item, "named again for the second point");
     }
 
+    // The wait ring round this side's token reads the same countdown the dock's line does: the
+    // seconds are one reading (throwSecondsLeft), handed to the field as the share of the wait
+    // that is left. When the line says one second less, the ring shows one second less.
+    function test_theWaitRingReadsTheSameCountdownAsTheDock() {
+        const win = createTemporaryObject(windowComponent, testCase);
+        verify(win !== null, "the host window should be created");
+        verify(waitForRendering(win.contentItem), "the window should reach the screen");
+        game.connectOnline("QMdmmUnstartedServer", "Tester");
+        verify(bridgeDriver.fillRoom(game, 4), "the bridge has a room to fill");
+        const scene = makeScene(win.contentItem);
+        tryVerify(function () {
+            return tokenFor(scene, game.localName) !== null && tokenFor(scene, "Seat 2") !== null;
+        }, tokensWithinMs, "the seats arrive on the field");
+
+        const mine = tokenFor(scene, game.localName);
+        const other = tokenFor(scene, "Seat 2");
+        const ticks = findAllByObjectName(mine, "waitRingTick");
+        verify(ticks.length > 0, "the wait ring is drawn with ticks");
+
+        scene.requestTimeoutSeconds = 3;
+        game.requestRockPaperScissors([game.localName, "Seat 2"], 0);
+
+        verify(mine.waiting, "the wait ring is on for this side while its throw waits for an answer");
+        verify(!other.waiting, "and not on another seat");
+        near(mine.waitFraction, 1, 0.000001, "the whole wait is left when the request opens");
+        verify(hasText(scene, "3 s left"), "the dock says the whole wait is left");
+        compare(brightTicks(mine), ticks.length, "the ring shows the whole wait");
+
+        tryCompare(scene, "throwSecondsLeft", 2, countdownWithinMs);
+        verify(hasText(scene, "2 s left"), "the dock has ticked to one second less");
+        near(mine.waitFraction, 2 / 3, 0.000001, "the ring is at the share the same countdown leaves");
+        compare(brightTicks(mine), Math.ceil(ticks.length * 2 / 3), "and shows that many ticks of the wait");
+
+        // A request that stops waiting takes the ring down with the page.
+        game.requestWithdrawn();
+        verify(!mine.waiting, "the wait ring goes with the request it was waiting on");
+
+        // With no limit the server sets nothing to count, so the ring shows the whole wait while
+        // the dock says there is no limit.
+        scene.requestTimeoutSeconds = 0;
+        game.requestRockPaperScissors([game.localName, "Seat 2"], 0);
+        verify(mine.waiting, "the ring is still on while the request is open");
+        near(mine.waitFraction, 1, 0.000001, "and shows the whole of a wait with no limit");
+        verify(hasText(scene, "No time limit"), "while the dock says there is nothing to count");
+        game.requestWithdrawn();
+        game.disconnectAll();
+    }
+
     // The number the throw's countdown counts from is the wait the server sent with the session
     // configuration: the bridge reads it off the room mirror and the scene counts down from the
     // bridge's number. A server configured with another wait is what this case puts on the mirror;
@@ -1312,6 +1554,17 @@ TestCase {
 
         compare(scene.matchLog.length, 1);
         compare(scene.matchLog[0], "Upgrades: p1 (knife damage, horse damage, max HP)");
+    }
+
+    // The token the scene's field draws for one seat, by the name the room gave that seat.
+    function tokenFor(scene, seatName) {
+        const tokens = findAllByObjectName(scene, "playerToken");
+        for (let i = 0; i < tokens.length; ++i) {
+            const token = tokens[i];
+            if (token.player !== null && token.player !== undefined && token.player.objectName === seatName)
+                return token;
+        }
+        return null;
     }
 
     // Exactly one drawer page up, the one the open drawer names: a second press that closes the
