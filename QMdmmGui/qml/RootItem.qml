@@ -5,33 +5,64 @@ import QtQuick 6.5
 Image {
     id: rootItem
 
+    // The one authority for which scene is on screen. "start" and "connect" are the pages a
+    // window with no game has (game.gameState "start"); "game" is every state a game is shown in
+    // -- lobby, playing and gameover. The scenes' visible each read this property, and so does the
+    // game scene's active flag, so no scene keeps a flag of its own that can disagree with it.
+    //
+    // game.gameState is an input to this authority rather than a second one: followGameState is
+    // the single place that reads it, driven by the single gameStateChanged connection below. A
+    // match that ends stays on the game page -- nothing pops back to the start page on the way to
+    // gameover -- and leaving is what takes the page back to "start": a confirmed disconnect, or
+    // the bridge going back to start for a record it refused.
+    property string page: "start"
+
+    function followGameState(state) {
+        if (state === "start") {
+            disconnectConfirm.visible = false;
+            page = "start";
+        } else {
+            page = "game";
+        }
+    }
+
     anchors.fill: parent
     source: "../assets/1.jpg"
+
+    Component.onCompleted: followGameState(game.gameState)
+
+    Connections {
+        function onGameStateChanged() {
+            rootItem.followGameState(game.gameState);
+        }
+
+        target: game
+    }
 
     StartScene {
         id: startScene
 
         anchors.fill: parent
-        visible: game.gameState === "start"
+        objectName: "startScene"
+        visible: rootItem.page === "start"
 
         onAboutClicked: aboutPopup.visible = true
         onConfigureClicked: configPopup.visible = true
-        onStartGameClicked: connectScene.visible = true
+        onStartGameClicked: rootItem.page = "connect"
     }
 
     ConnectScene {
         id: connectScene
 
         anchors.fill: parent
-        visible: false
+        objectName: "connectScene"
+        visible: rootItem.page === "connect"
 
-        onBack: visible = false
+        onBack: rootItem.page = "start"
         onConnectOnline: (host, name) => {
-            visible = false;
             game.connectOnline(host, name);
         }
         onStartLocal: name => {
-            visible = false;
             game.startLocalGame(name);
         }
     }
@@ -39,8 +70,12 @@ Image {
     GameScene {
         id: gameScene
 
+        active: rootItem.page === "game"
         anchors.fill: parent
-        visible: game.gameState === "lobby" || game.gameState === "playing" || game.gameState === "gameover"
+        objectName: "gameScene"
+        visible: rootItem.page === "game"
+
+        onDisconnectRequested: disconnectConfirm.visible = true
     }
 
     // The client's own status and its error reports. It lives here rather than in a
@@ -57,6 +92,73 @@ Image {
     }
 
     // ---- simple popups ----------------------------------------------------
+
+    // Leaving a game is confirmed here, in the one place that owns which page is on screen: the
+    // game scene asks to leave (disconnectRequested) and the match keeps running until the player
+    // confirms. Cancelling shuts this box and nothing else; confirming leaves through
+    // game.disconnectAll(), and the page follows gameState back to "start".
+    Item {
+        id: disconnectConfirm
+
+        anchors.fill: parent
+        objectName: "disconnectConfirm"
+        visible: false
+
+        Rectangle {
+            anchors.fill: parent
+            color: "#80000000"
+        }
+
+        Item {
+            anchors.centerIn: parent
+            height: 240
+            width: 560
+
+            Rectangle {
+                anchors.fill: parent
+                border.color: "#555"
+                color: "#222"
+                radius: 10
+            }
+
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.top: parent.top
+                anchors.topMargin: 24
+                color: "white"
+                font.pixelSize: game.fontSizeBody
+                text: qsTr("Disconnect from the current game?")
+            }
+
+            Row {
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: 20
+                anchors.horizontalCenter: parent.horizontalCenter
+                spacing: 24
+
+                Button {
+                    height: 56
+                    objectName: "cancelDisconnect"
+                    text: qsTr("Cancel")
+                    width: 160
+
+                    onClicked: disconnectConfirm.visible = false
+                }
+
+                Button {
+                    height: 56
+                    objectName: "confirmDisconnect"
+                    text: qsTr("Disconnect")
+                    width: 200
+
+                    onClicked: {
+                        disconnectConfirm.visible = false;
+                        game.disconnectAll();
+                    }
+                }
+            }
+        }
+    }
 
     Item {
         id: configPopup

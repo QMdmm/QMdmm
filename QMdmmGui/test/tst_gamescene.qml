@@ -678,6 +678,32 @@ TestCase {
         compare(placed, sent.length, "every entry names an item the offer holds");
     }
 
+    // The Disconnect button only asks to leave. A scene that still called disconnectAll() itself
+    // would tear a match down before the confirmation the page holder puts up was answered; the
+    // box and what leaving does live in RootItem (tst_rootitem.qml), and what this case holds is
+    // that the press leaves the bridge alone and raises the request for whoever owns the page.
+    function test_theDisconnectButtonOnlyAsksToLeave() {
+        const win = createTemporaryObject(windowComponent, testCase);
+        verify(win !== null, "the host window should be created");
+
+        const scene = makeScene(win.contentItem);
+        game.connectOnline("QMdmmUnstartedServer", "Tester");
+
+        const asked = createTemporaryObject(signalSpyComponent, testCase, {
+                                                target: scene,
+                                                signalName: "disconnectRequested"
+                                            });
+        const button = findByObjectName(scene, "disconnectButton");
+        verify(button !== null, "the top bar should have its disconnect button");
+        verify(waitForRendering(button), "the disconnect button should reach the screen");
+
+        mouseClick(button);
+
+        compare(asked.count, 1, "a press asks to leave");
+        compare(game.gameState, "lobby", "the press itself leaves the game alone");
+        game.disconnectAll();
+    }
+
     // The dock keeps the corner the design puts it in, in the units the scene is drawn in: the
     // sketch's 322 x 242 measured on a 1280 x 720 view, on the 1024-high layer, and the share of
     // the width it leaves on the right. The match is drawn to the left of it, so those numbers
@@ -1311,6 +1337,13 @@ TestCase {
     }
 
     name: "GameScene"
+
+    Component {
+        id: signalSpyComponent
+
+        SignalSpy {
+        }
+    }
 
     // A scene that is handed a size of its own, for the cases that read where it put things.
     Component {

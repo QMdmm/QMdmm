@@ -9,6 +9,12 @@ Item {
 
     property var actionOptions: []
 
+    // Whether this scene is the page on screen. RootItem binds it from its one authority (its page
+    // property); a scene built on its own is active by default. The bridge-facing Connections
+    // below are enabled only while this is true: a page that has been left takes no request,
+    // result or notice that arrives afterwards.
+    property bool active: true
+
     // ---- properties / logic ----------------------------------------------
     property string activeRequest: ""
 
@@ -75,6 +81,11 @@ Item {
     property var upgradeOptions: []
     property int upgradeRemaining: 0
 
+    // The player asked to leave the game. Leaving is confirmed and carried out by the page holder
+    // (RootItem), which owns which scene is on screen: this scene neither disconnects the client
+    // nor decides where the window goes next.
+    signal disconnectRequested
+
     // One action broadcast -> one line. Which of toPlayer / toPlace carries
     // the information is decided by the action: the wire leaves the other unset.
     function actionLine(playerName, action, toPlayer, toPlace) {
@@ -111,6 +122,15 @@ Item {
         if (items.length > 200)
             items.splice(0, items.length - 200);
         matchLog = items;
+    }
+
+    function clearWhenLeaving() {
+        activeRequest = "";
+        deadlineNote = "";
+        throwSent = -1;
+        throwSecondsLeft = -1;
+        banner.visible = false;
+        bannerTimer.stop();
     }
 
     // The deadline the page keeps itself. The server waits requestTimeout plus its grace period and
@@ -362,6 +382,14 @@ Item {
 
     anchors.fill: parent
 
+    // A scene that is no longer active has left the game: whatever request page was open is put
+    // away, and the Connections below stop listening to the bridge (their enabled reads this same
+    // flag), so a request that arrives after the page has left draws nothing and sets nothing.
+    onActiveChanged: {
+        if (!active)
+            clearWhenLeaving();
+    }
+
     // A request that arrives is the one the corner is about, whichever page it brings up: what the
     // deadline of the request before it said is no longer on screen. The throw's own lock clears
     // where the throw arrives, since a re-throw leaves this property at "rps" and never changes it.
@@ -424,10 +452,11 @@ Item {
             anchors.rightMargin: 16
             anchors.verticalCenter: parent.verticalCenter
             height: 44
+            objectName: "disconnectButton"
             text: qsTr("Disconnect")
             width: 120
 
-            onClicked: game.disconnectAll()
+            onClicked: scene.disconnectRequested()
         }
     }
 
@@ -1100,6 +1129,7 @@ Item {
             appendMatchLog(qsTr("Upgrades: %1").arg(parts.join(", ")));
         }
 
+        enabled: scene.active
         target: game
     }
 
