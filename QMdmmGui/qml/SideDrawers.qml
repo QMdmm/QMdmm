@@ -70,12 +70,26 @@ Item {
         anchors.bottom: parent.bottom
         anchors.top: parent.top
         width: drawers.tabWidth + drawers.gap + drawers.drawerWidth
-        x: drawers.width - drawers.tabWidth - drawers.reveal * (drawers.gap + drawers.drawerWidth)
+        x: drawers.width - drawers.tabWidth
 
-        Behavior on x {
+        // The slide belongs to the open drawer changing, so it is a transition between the closed
+        // strip and the open one rather than a Behavior on x: a Behavior also runs on the first
+        // layout pass, when the scene's width goes from nothing to its own, and a press then lands
+        // where the strip has not arrived yet. The transition plays when the open drawer changes.
+        states: State {
+            name: "out"
+            when: drawers.reveal > 0
+
+            PropertyChanges {
+                target: strip
+                x: drawers.width - drawers.tabWidth - drawers.gap - drawers.drawerWidth
+            }
+        }
+        transitions: Transition {
             NumberAnimation {
                 duration: 180
                 easing.type: Easing.OutCubic
+                property: "x"
             }
         }
 

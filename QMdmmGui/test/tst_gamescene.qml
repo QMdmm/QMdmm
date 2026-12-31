@@ -744,7 +744,6 @@ TestCase {
         verify(field !== null, "the field should be in the scene");
         const panel = findByObjectName(scene, "drawerPanel");
         verify(panel !== null, "the page should be in the scene");
-        const fieldWidth = field.width;
 
         compare(drawers.openDrawer, "", "no drawer is out before a press");
         verifyOnlyDrawerIsUp(scene, "");
@@ -757,6 +756,10 @@ TestCase {
         verify(stateTab !== null, "the strip should carry the state tab");
 
         verify(waitForRendering(recordTab), "the record tab should reach the screen");
+        // The field's width is what the scene gives it once the window is laid out; reading it
+        // before the tab reaches the screen can catch the scene at width zero.
+        const fieldWidth = field.width;
+        verify(fieldWidth > 0, "the field should have its width");
         mouseClick(recordTab);
         compare(drawers.openDrawer, "record", "a press brings the record page out");
         verifyOnlyDrawerIsUp(scene, "record");
