@@ -36,13 +36,12 @@ import QtTest 1.2
 TestCase {
     id: testCase
 
-    // What the local game the scene is attached to is given to fill its seats, in milliseconds:
-    // the cases wait for the bots to arrive through the bridge and show on the cards. They read
-    // 0.714 and 0.907 s on a development tree. The runner prints no per-case time, just the suite
-    // line: the gui smoke suite read 49.82 s (ubuntu-latest MinSizeRel) to 296.91 s
-    // (windows-latest Debug) across the cells of run 52302510270. Fifteen seconds is several
-    // times those local readings.
-    readonly property int localGameStartWithinMs: 15000
+    // What a chat line is given to go into the local game's server and come back to the chat page,
+    // in milliseconds: one round trip on a local match, the bound the client cases give an event
+    // of a running local game. The gui smoke suite read 49.82 s (ubuntu-latest MinSizeRel)
+    // to 296.91 s (windows-latest Debug) across the cells of run 52302510270, so fifteen seconds
+    // is several times the slowest case there.
+    readonly property int chatLineWithinMs: 15000
 
     // What the page's countdown is given, in milliseconds, to move to its next state: a one
     // second tick in test_theThrowCountsTheSecondsDown and the one second give-up in
@@ -51,6 +50,18 @@ TestCase {
     // to 296.91 s across the cells of run 52302510270. 3 s is above one second of countdown
     // plus the event loop turn that delivers it.
     readonly property int countdownWithinMs: 3000
+
+    // What the drawer strip is given to finish its slide after a press switched it: the slide is a
+    // 180 ms tween, and three seconds is above it plus the event-loop turns a runner needs.
+    readonly property int drawerSlideWithinMs: 3000
+
+    // What the local game the scene is attached to is given to fill its seats, in milliseconds:
+    // the cases wait for the bots to arrive through the bridge and show on the cards. They read
+    // 0.714 and 0.907 s on a development tree. The runner prints no per-case time, just the suite
+    // line: the gui smoke suite read 49.82 s (ubuntu-latest MinSizeRel) to 296.91 s
+    // (windows-latest Debug) across the cells of run 52302510270. Fifteen seconds is several
+    // times those local readings.
+    readonly property int localGameStartWithinMs: 15000
 
     // Every object of a name, in the order they were built: the order page's rows carry the same
     // name, and a case that presses one of them has to say which.
@@ -77,6 +88,15 @@ TestCase {
             const found = findByObjectName(c, name);
             if (found !== null)
                 return found;
+        }
+        return null;
+    }
+
+    function findDrawerTab(root, name) {
+        const tabs = findAllByObjectName(root, "drawerTab");
+        for (let i = 0; i < tabs.length; ++i) {
+            if (tabs[i].drawerName === name)
+                return tabs[i];
         }
         return null;
     }
@@ -135,6 +155,54 @@ TestCase {
         // on the order before it.
         scene.stepOrderSlot(0, -1);
         compare(scene.orderSlots[0], 3, "the other direction steps over it too");
+    }
+
+    // A row stops where its own item runs out, not only where the other rows leave room: the core
+    // turns down a list that names an item more often than it can be raised, and then spends the
+    // points itself. Asking for a point more than the other items have left is that state, and the
+    // ceilings written below are what put it there.
+    function test_aRowStopsWhereItsItemRunsOut() {
+        const win = createTemporaryObject(windowComponent, testCase);
+        verify(win !== null, "the host window should be created");
+
+        const scene = makeScene(win.contentItem);
+
+        game.connectOnline("QMdmmUnstartedServer", "Tester");
+        verify(bridgeDriver.fillRoom(game, 2), "the bridge has a room to fill");
+        verify(bridgeDriver.setPointsLeftOnEachItem(game, 1, 1, 0), "each of the other items has one point left to give");
+        verify(bridgeDriver.watchUpgradeReplies(game), "a started bridge has an agent to read the reply off");
+
+        const options = game.getUpgradeOptions();
+        compare(options.length, 2, "the offer holds the items that still have a point to give");
+        for (let i = 0; i < options.length; ++i)
+            compare(options[i].remaining, 1, "one point left on the item row " + i + " is for");
+
+        game.requestUpgrade(2);
+        verifyOnlyPageIsUp(scene, "upgrade");
+
+        const rows = findAllByObjectName(scene, "upgradeSlotNext");
+        compare(rows.length, options.length, "one row per item on offer");
+        verify(waitForRendering(rows[0]), "the row should reach the screen");
+
+        mouseClick(rows[0]);
+        compare(scene.upgradeCounts[0], 1, "the one point the item can take");
+        mouseClick(rows[0]);
+        compare(scene.upgradeCounts[0], 1, "the item ran out, so a second press adds nothing");
+
+        const confirm = findByObjectName(scene, "upgradeConfirm");
+        verify(confirm !== null, "the page should have its confirm");
+        verify(!confirm.enabled, "the point still unspent keeps the confirm off");
+
+        mouseClick(rows[1]);
+        compare(scene.upgradeCounts[1], 1, "the other item takes its one point");
+        verify(confirm.enabled, "every point placed opens the confirm");
+
+        mouseClick(confirm);
+
+        const sent = bridgeDriver.lastUpgradeReply();
+        compare(sent.length, 2, "one entry per point");
+        compare(sent[0], options[0].item, "the first point names the row it was placed on");
+        compare(sent[1], options[1].item, "and the second names the other row");
     }
 
     function test_aSecondRequestStartsEveryRowAtPass() {
@@ -397,24 +465,471 @@ TestCase {
         compare(scene.matchLog[0], "Rock-paper-scissors: p1 (Rock), p2 (Scissors), p3 (Paper)");
     }
 
-    // The number the throw's countdown counts from is the wait the server sent with the session
-    // configuration: the bridge reads it off the room mirror and the scene counts down from the
-    // bridge's number. A server configured with another wait is what this case puts on the mirror;
-    // the bridge holds no copy of the default of its own.
-    function test_theWaitTheThrowCountsIsTheServersOwn() {
+    function test_rulesShowTheBroadcastConfiguration() {
         const scene = makeScene();
 
+        // The rules the server broadcast are how the players know what they are playing under.
+        // The wiring behind them (client -> scene) is guarded in tst_gameclient; here the strip
+        // itself is on trial, so the scene is handed a configuration to render -- the default
+        // rules of a local game.
+        scene.rules = {
+            "initialKnifeDamage": 1,
+            "maximumKnifeDamage": 10,
+            "initialHorseDamage": 2,
+            "maximumHorseDamage": 10,
+            "initialMaxHp": 10,
+            "maximumMaxHp": 20,
+            "punishHpModifier": 2,
+            "punishHpRoundStrategy": 1,
+            "zeroHpAsDead": true,
+            "enableLetMove": true,
+            "canBuyOnlyInInitialCity": false
+        };
+
+        verify(hasText(scene, "max HP: 10 (up to 20) | knife damage: 1 (up to 10) | horse damage: 2 (up to 10)"));
+        verify(hasText(scene, "slash self-punish: max HP / 2, rounded to nearest | 0 HP counts as dead | let-move allowed | buy: any city"));
+    }
+
+    function test_rulesShowTheOtherSideOfEverySwitch() {
+        const scene = makeScene();
+
+        // The other direction of every switch: no punish at all (the modifier is a divisor, so
+        // zero turns it off), 0 HP is not death yet, let-move is off, and buying is tied to the
+        // starting city. All four are read off the broadcast map, so none of them may be
+        // hard-coded to the default.
+        scene.rules = {
+            "initialKnifeDamage": 1,
+            "maximumKnifeDamage": 3,
+            "initialHorseDamage": 3,
+            "maximumHorseDamage": 5,
+            "initialMaxHp": 7,
+            "maximumMaxHp": 7,
+            "punishHpModifier": 0,
+            "punishHpRoundStrategy": 0,
+            "zeroHpAsDead": false,
+            "enableLetMove": false,
+            "canBuyOnlyInInitialCity": true
+        };
+
+        verify(hasText(scene, "max HP: 7 (up to 7) | knife damage: 1 (up to 3) | horse damage: 3 (up to 5)"));
+        verify(hasText(scene, "slash self-punish: off | 0 HP is still alive | let-move not allowed | buy: starting city only"));
+    }
+
+    // The whole way out of the action page: one press sends the entry it landed on, and the request
+    // comes down with it. What the entries are is the client's list; this is the press, so the reply
+    // the agent receives is where the case reads what left the screen.
+    function test_theActionPageSendsTheEntryItWasPressedOn() {
+        const win = createTemporaryObject(windowComponent, testCase);
+        verify(win !== null, "the host window should be created");
+
+        const scene = makeScene(win.contentItem);
+
+        // A room of two seats, filled the way tst_gameclient fills one: this side stands in the
+        // Village, where every city of the room is a place it may move to -- so the list holds an
+        // entry whose kind and place have to come back through the reply.
         game.connectOnline("QMdmmUnstartedServer", "Tester");
-        verify(bridgeDriver.setRequestTimeoutOnTheMirror(game, 45), "a started bridge has a mirror to configure");
+        verify(bridgeDriver.fillRoom(game, 2), "the bridge has a room to fill");
+        verify(bridgeDriver.watchActionReplies(game), "a started bridge has an agent to read the reply off");
 
-        compare(game.requestTimeoutSeconds, 45, "the bridge reads the wait the mirror carries");
-        tryCompare(scene, "requestTimeoutSeconds", 45);
+        game.requestAction(1);
+        verifyOnlyPageIsUp(scene, "action");
 
-        game.requestRockPaperScissors(["p1", "p2"], 0);
-        compare(scene.throwSecondsLeft, 45, "the request opens with the whole wait in front of it");
-        verify(hasText(scene, "45 s left"));
+        const buttons = findAllByObjectName(scene, "actionOption");
+        compare(buttons.length, scene.actionOptions.length, "one button per entry on offer");
+        for (let i = 0; i < buttons.length; ++i)
+            compare(buttons[i].text, scene.actionOptions[i].label, "the button for entry " + i);
+
+        // The entry to press is named by its kind rather than by where it sits in the row: the ones
+        // before it are what this player's own state allows, which is not what this case is about.
+        let pick = -1;
+        for (let i = 0; i < scene.actionOptions.length; ++i) {
+            if (scene.actionOptions[i].action === coreEnumValues.actionMove)
+                pick = i;
+        }
+        verify(pick >= 0, "a filled room offers a move: " + JSON.stringify(scene.actionOptions));
+
+        verify(waitForRendering(buttons[pick]), "the entry to press should reach the screen");
+        mouseClick(buttons[pick]);
+
+        compare(bridgeDriver.actionReplyCount(), 1, "one press, one reply");
+
+        const sent = bridgeDriver.lastActionReply();
+        compare(sent.length, 3, "the reply names the kind, the player and the place");
+        compare(sent[0], coreEnumValues.actionMove, "the kind the entry carried");
+        compare(sent[1], scene.actionOptions[pick].target, "and the player it names");
+        compare(sent[2], scene.actionOptions[pick].place, "and the place");
+
+        // The request the press answered goes down with it, which leaves nothing for a second press
+        // to land on: the spot the case just pressed is not a button any more. That is what keeps a
+        // press to one reply.
+        compare(scene.activeRequest, "");
+        verifyOnlyPageIsUp(scene, "");
+        mouseClick(buttons[pick]);
+        compare(bridgeDriver.actionReplyCount(), 1, "a second press at the same spot sends nothing");
+    }
+
+    // The chat page is wired to the room at both ends: a line typed into its box is spoken into
+    // the match, and the line the room passes back sits on the page under the speaker's screen
+    // name. The box is emptied once its line went out, ready for the next one.
+    function test_theChatPageSpeaksAndShowsWhatComesBack() {
+        const win = createTemporaryObject(windowComponent, testCase);
+        verify(win !== null, "the host window should be created");
+
+        const scene = makeScene(win.contentItem);
+        const drawers = findByObjectName(scene, "sideDrawers");
+        verify(drawers !== null, "the drawers should be in the scene");
+        const chatPage = findByObjectName(scene, "chatPage");
+        const chatTab = findDrawerTab(scene, "chat");
+        verify(chatPage !== null, "the chat page should be in the scene");
+        verify(chatTab !== null, "the strip should carry the chat tab");
+        verify(waitForRendering(chatTab), "the chat tab should reach the screen");
+        mouseClick(chatTab);
+        compare(drawers.openDrawer, "chat", "a press brings the chat page out");
+        verifyOnlyDrawerIsUp(scene, "chat");
+
+        game.playerCount = 2;
+        game.startLocalGame("Tester");
+        tryCompare(game, "gameState", "playing", localGameStartWithinMs);
+
+        const input = findByObjectName(scene, "chatInput");
+        verify(input !== null, "the chat page should carry the box");
+        input.text = "good luck";
+        input.accepted();
+        tryVerify(function () {
+            return hasText(chatPage, "Tester: good luck");
+        }, chatLineWithinMs);
+        compare(input.text, "", "the box is emptied once its line went out");
 
         game.disconnectAll();
+    }
+
+    // The other half of the same button: what it spends on first. A fresh room offers the maximum
+    // HP, so the one point a round pays goes there. Kept apart from
+    // test_theDefaultButtonSpendsOnlyWhatTheOfferHolds, so that a button which only ever follows
+    // the offer's order fails in exactly one of them.
+    function test_theDefaultButtonSpendsOnTheMaximumHpFirst() {
+        const win = createTemporaryObject(windowComponent, testCase);
+        verify(win !== null, "the host window should be created");
+
+        const scene = makeScene(win.contentItem);
+
+        game.connectOnline("QMdmmUnstartedServer", "Tester");
+        verify(bridgeDriver.fillRoom(game, 2), "the bridge has a room to fill");
+        verify(bridgeDriver.watchUpgradeReplies(game), "a started bridge has an agent to read the reply off");
+
+        game.requestUpgrade(1);
+        verifyOnlyPageIsUp(scene, "upgrade");
+
+        const button = findByObjectName(scene, "upgradeDefault");
+        verify(button !== null, "the page should have its default");
+        verify(waitForRendering(button), "the default should reach the screen");
+        mouseClick(button);
+
+        const sent = bridgeDriver.lastUpgradeReply();
+        compare(sent.length, 1, "the one point the request asked for");
+        compare(sent[0], coreEnumValues.upgradeMaxHp, "the maximum HP is where the button spends first");
+    }
+
+    // The Default button reads the offer it has: an item the player cannot raise is not on that
+    // offer, so a list naming it is one the core turns down and then spends itself, knife first --
+    // a button that says "HP" while the server raises something else. The ceiling below is what puts
+    // the maximum HP out of reach of a player standing at its maximum, which is the state the
+    // button's own list could not see.
+    function test_theDefaultButtonSpendsOnlyWhatTheOfferHolds() {
+        const win = createTemporaryObject(windowComponent, testCase);
+        verify(win !== null, "the host window should be created");
+
+        const scene = makeScene(win.contentItem);
+
+        game.connectOnline("QMdmmUnstartedServer", "Tester");
+        verify(bridgeDriver.fillRoom(game, 2), "the bridge has a room to fill");
+        verify(bridgeDriver.setPointsLeftOnEachItem(game, -1, -1, 0), "the maximum HP stands at its ceiling, so it has nothing left to give");
+        verify(bridgeDriver.watchUpgradeReplies(game), "a started bridge has an agent to read the reply off");
+
+        const options = game.getUpgradeOptions();
+        verify(options.length > 0, "a player with room to raise something is offered it");
+        for (let i = 0; i < options.length; ++i)
+            verify(options[i].item !== coreEnumValues.upgradeMaxHp, "the maximum HP is off the offer");
+
+        game.requestUpgrade(options.length);
+        verifyOnlyPageIsUp(scene, "upgrade");
+
+        const button = findByObjectName(scene, "upgradeDefault");
+        verify(button !== null, "the page should have its default");
+        verify(waitForRendering(button), "the default should reach the screen");
+        mouseClick(button);
+
+        // One entry per point asked for, and nothing on the list the offer does not hold.
+        const sent = bridgeDriver.lastUpgradeReply();
+        compare(sent.length, options.length, "one entry per point the request asked for");
+        for (let i = 0; i < sent.length; ++i)
+            verify(sent[i] !== coreEnumValues.upgradeMaxHp, "the maximum HP is not named at all");
+
+        let placed = 0;
+        for (let i = 0; i < options.length; ++i) {
+            let named = 0;
+            for (let j = 0; j < sent.length; ++j) {
+                if (sent[j] === options[i].item)
+                    ++named;
+            }
+            verify(named <= options[i].remaining, "no item is named more often than it can be raised");
+            placed += named;
+        }
+        compare(placed, sent.length, "every entry names an item the offer holds");
+    }
+
+    // The dock keeps the corner the design puts it in, in the units the scene is drawn in: the
+    // sketch's 322 x 242 measured on a 1280 x 720 view, on the 1024-high layer, and the share of
+    // the width it leaves on the right. The match is drawn to the left of it, so those numbers
+    // are also what keeps the dock off the star.
+    function test_theDockKeepsItsCorner() {
+        const host = createTemporaryObject(sizedHostComponent, testCase, {
+                                               "height": 1024,
+                                               "width": 1820
+                                           });
+        verify(host !== null, "the host item should be created");
+
+        const scene = makeScene(host);
+
+        const dock = findByObjectName(scene, "requestDock");
+        verify(dock !== null, "the dock should be there");
+
+        compare(dock.width, 458);
+        compare(dock.height, 344);
+        compare(host.width - (dock.x + dock.width), 313);
+        compare(host.height - (dock.y + dock.height), 40);
+        verify(dock.x > host.width / 2, "the dock stays right of the match");
+    }
+
+    // The page keeps to a tenth of the scene's width, and that share is read off the scene rather
+    // than fixed: the same rule has to hold at another window size, and the page follows the width.
+    function test_theDrawerKeepsToATenthOfTheScene() {
+        const host = createTemporaryObject(sizedHostComponent, testCase, {
+                                               "height": 1024,
+                                               "width": 1820
+                                           });
+        verify(host !== null, "the host should be created");
+        const scene = makeScene(host);
+        const drawers = findByObjectName(scene, "sideDrawers");
+        const panel = findByObjectName(scene, "drawerPanel");
+        verify(drawers !== null, "the drawers should be in the scene");
+        verify(panel !== null, "the page should be in the scene");
+        verify(panel.width > 0, "the page should have a width");
+        verify(panel.width <= scene.width / 10, "the page stays within a tenth of the scene");
+
+        const narrowHost = createTemporaryObject(sizedHostComponent, testCase, {
+                                                     "height": 1024,
+                                                     "width": 1638
+                                                 });
+        verify(narrowHost !== null, "the second host should be created");
+        const narrowScene = makeScene(narrowHost);
+        const narrowPanel = findByObjectName(narrowScene, "drawerPanel");
+        verify(narrowPanel !== null, "the second scene should carry a page");
+        verify(narrowPanel.width <= narrowScene.width / 10, "the share holds at another width");
+        verify(narrowPanel.width < panel.width, "the page follows the width of the scene");
+    }
+
+    // The drawers at the right edge: one vertical tab each, a press slides a page out over the
+    // edge of the field and a second press puts it back, and a press on another tab closes the one
+    // that is out -- at most one page is ever up. None of that moves the field: the page covers
+    // the field rather than squeezing it, so the field keeps the width the dock leaves.
+    function test_theDrawersOpenOneAtATime() {
+        const win = createTemporaryObject(windowComponent, testCase);
+        verify(win !== null, "the host window should be created");
+
+        const scene = makeScene(win.contentItem);
+        const drawers = findByObjectName(scene, "sideDrawers");
+        verify(drawers !== null, "the drawers should be in the scene");
+        const field = findByObjectName(scene, "battlefield");
+        verify(field !== null, "the field should be in the scene");
+        const panel = findByObjectName(scene, "drawerPanel");
+        verify(panel !== null, "the page should be in the scene");
+        const fieldWidth = field.width;
+
+        compare(drawers.openDrawer, "", "no drawer is out before a press");
+        verifyOnlyDrawerIsUp(scene, "");
+
+        const recordTab = findDrawerTab(scene, "record");
+        const chatTab = findDrawerTab(scene, "chat");
+        const stateTab = findDrawerTab(scene, "state");
+        verify(recordTab !== null, "the strip should carry the record tab");
+        verify(chatTab !== null, "the strip should carry the chat tab");
+        verify(stateTab !== null, "the strip should carry the state tab");
+
+        verify(waitForRendering(recordTab), "the record tab should reach the screen");
+        mouseClick(recordTab);
+        compare(drawers.openDrawer, "record", "a press brings the record page out");
+        verifyOnlyDrawerIsUp(scene, "record");
+        tryVerify(function () {
+            const at = panel.mapToItem(scene, 0, 0).x;
+            return Math.abs(at - (scene.width - drawers.drawerWidth)) <= 1;
+        }, drawerSlideWithinMs);
+        compare(field.width, fieldWidth, "the page covers the field rather than squeezing it");
+
+        // The slide is waited out above: the strip is where it ends up, and the press below lands
+        // on the tab at the place the strip carried it to.
+        mouseClick(chatTab);
+        compare(drawers.openDrawer, "chat", "a press on another tab closes the one that was out");
+        verifyOnlyDrawerIsUp(scene, "chat");
+        compare(field.width, fieldWidth, "switching pages leaves the field as it was");
+
+        mouseClick(chatTab);
+        compare(drawers.openDrawer, "", "a press on the tab that is out puts its page back in");
+        verifyOnlyDrawerIsUp(scene, "");
+        tryVerify(function () {
+            return panel.mapToItem(scene, 0, 0).x > scene.width - 1;
+        }, drawerSlideWithinMs);
+
+        mouseClick(stateTab);
+        compare(drawers.openDrawer, "state");
+        verifyOnlyDrawerIsUp(scene, "state");
+        compare(field.width, fieldWidth, "a page out leaves the field as it was");
+    }
+
+    // The field is what is left of the dock: the dock is fixed at the right edge with a margin of
+    // its own, and the star is centred on the rest. A field that took the whole window would put
+    // its centre -- the village -- behind the dock, and one that took a fixed width would leave
+    // the ring off-centre as soon as the window is another size.
+    function test_theFieldIsWhatTheDockLeaves() {
+        const host = createTemporaryObject(sizedHostComponent, testCase, {
+                                               "height": 1024,
+                                               "width": 1820
+                                           });
+        verify(host !== null, "the host should be created");
+
+        const scene = makeScene(host);
+        const dock = findByObjectName(scene, "requestDock");
+        verify(dock !== null, "the dock should be in the scene");
+        const field = findByObjectName(scene, "battlefield");
+        verify(field !== null, "the field should be in the scene");
+
+        compare(field.width, scene.width - dock.width - dock.anchors.rightMargin, "the field is what the dock leaves");
+        compare(field.height, scene.height, "and it runs the height of the scene");
+        verify(field.z < dock.z, "and it is drawn behind the dock");
+    }
+
+    function test_theNamesTheSceneShowsAreTheCoreEnumsOwnValues() {
+        const scene = makeScene();
+
+        // The scene names the enums it is handed as plain numbers: the punish rounding the rules
+        // strip spells out, and the rock-paper-scissors pick the match log spells out. Both
+        // numberings live in QMdmmCore, and the scene writes them down a second time in its own
+        // branches -- so a name holds while the core's numbering and the scene's agree. The values
+        // below are the core enum's own, handed in by the fixture, which makes this case where the
+        // core's numbering is held against the scene's: move a value in the enum and the scene is
+        // asked for a name it has no branch for. The cases above reach these branches through the
+        // broadcast map, but a renumbering passes them by -- the numbers they write down are the
+        // ones the branches write down too.
+        compare(scene.punishStrategyName(coreEnumValues.punishRoundDown), "rounded down");
+        compare(scene.punishStrategyName(coreEnumValues.punishRoundToNearest45), "rounded to nearest");
+        compare(scene.punishStrategyName(coreEnumValues.punishRoundUp), "rounded up");
+        compare(scene.punishStrategyName(coreEnumValues.punishPlusOne), "rounded down, plus one");
+        compare(scene.rpsName(coreEnumValues.rpsRock), "Rock");
+        compare(scene.rpsName(coreEnumValues.rpsScissors), "Scissors");
+        compare(scene.rpsName(coreEnumValues.rpsPaper), "Paper");
+    }
+
+    // One row per order the request asks for, and the reply is those rows as they stand: the core
+    // refuses a reply whose length is not the number it asked for and gives the round up when it
+    // does, and the reply call has nothing to say so with. A row that starts out given up is what
+    // keeps the rows and the reply the same list.
+    function test_theOrderPageHasOneRowPerSelection() {
+        const scene = makeScene();
+
+        game.requestActionOrder([3, 4], 5, 2);
+
+        compare(scene.orderSlots.length, 2, "one entry per selection");
+        compare(scene.orderSlots[0], 0, "a row starts out given up");
+        compare(scene.orderSlots[1], 0);
+        verify(hasText(scene, "pass"), "a row left at pass says so");
+
+        // Picking one leaves the other where it was: the count the core reads is the request's.
+        scene.stepOrderSlot(0, 1);
+        compare(scene.orderSlots.length, 2, "picking one does not shorten the reply");
+        compare(scene.orderSlots[1], 0);
+    }
+
+    // The record page is where the match's own log lives now that the panel below the player cards
+    // is gone: the rules the broadcast configuration spells out stay at its head, and the lines
+    // the match appends show up there. The strip above the log used to carry the rules; the page
+    // is what carries them, so they are looked for inside it rather than anywhere in the scene.
+    function test_theRecordPageHoldsTheRulesAndTheLog() {
+        const scene = makeScene();
+        const recordPage = findByObjectName(scene, "recordPage");
+        verify(recordPage !== null, "the record page should be in the scene");
+
+        scene.rules = {
+            "initialKnifeDamage": 1,
+            "maximumKnifeDamage": 10,
+            "initialHorseDamage": 2,
+            "maximumHorseDamage": 10,
+            "initialMaxHp": 10,
+            "maximumMaxHp": 20,
+            "punishHpModifier": 2,
+            "punishHpRoundStrategy": 1,
+            "zeroHpAsDead": true,
+            "enableLetMove": true,
+            "canBuyOnlyInInitialCity": false
+        };
+        verify(hasText(recordPage, "max HP: 10 (up to 20) | knife damage: 1 (up to 10) | horse damage: 2 (up to 10)"), "the rules belong at the head of the record page");
+
+        game.gameStart();
+        verify(hasText(recordPage, "Match started"), "a line the match logs lands on the record page");
+    }
+
+    // The whole way out: a row stepped, a row left at pass, and the press that sends them. The
+    // reply ends on the agent, so the scene needs a started bridge -- the name below has nothing at
+    // it and is refused at once, which is the same stand-in tst_gameclient uses.
+    function test_theReplyCarriesEveryRowIncludingThePasses() {
+        const win = createTemporaryObject(windowComponent, testCase);
+        verify(win !== null, "the host window should be created");
+
+        const scene = makeScene(win.contentItem);
+
+        game.connectOnline("QMdmmUnstartedServer", "Tester");
+        verify(bridgeDriver.watchOrderReplies(game), "a started bridge has an agent to read the reply off");
+
+        game.requestActionOrder([3, 4], 5, 2);
+        verifyOnlyPageIsUp(scene, "order");
+
+        const steppers = findAllByObjectName(scene, "orderSlotNext");
+        compare(steppers.length, 2, "one stepper per row");
+        verify(waitForRendering(steppers[0]), "the first row should reach the screen");
+        mouseClick(steppers[0]);
+        compare(scene.orderSlots[0], 3, "the press steps the row it lands on");
+
+        const confirm = findByObjectName(scene, "orderConfirm");
+        verify(confirm !== null, "the page should have its confirm");
+        verify(waitForRendering(confirm), "the confirm should reach the screen");
+        mouseClick(confirm);
+
+        const sent = bridgeDriver.lastOrderReply();
+        compare(sent.length, 2, "the reply carries one entry per selection");
+        compare(sent[0], 3, "the row that was stepped");
+        compare(sent[1], 0, "and the row left at pass, as the 0 the core reads");
+    }
+
+    // Nothing on the strip pages: the page belongs to the request. A press is what a player would
+    // try first, so it is what the case does -- on a page the open request did not bring up.
+    function test_theStripCannotPage() {
+        const win = createTemporaryObject(windowComponent, testCase);
+        verify(win !== null, "the host window should be created");
+
+        const scene = makeScene(win.contentItem);
+
+        game.requestRockPaperScissors(["p1", "p2"], 0);
+        verifyOnlyPageIsUp(scene, "rps");
+
+        const tab = findTab(scene, "Action");
+        verify(tab !== null, "the strip should name the action page");
+
+        // A press only reaches an item that is on screen, so what this waits for is a rendered
+        // frame of it rather than a number of milliseconds that was enough once.
+        verify(waitForRendering(tab), "the strip should reach the screen");
+
+        mouseClick(tab);
+        compare(scene.activeRequest, "rps", "a press on the strip opens no request");
+        verifyOnlyPageIsUp(scene, "rps");
     }
 
     // The same path with the wait the server sent as 0: the page says there is no limit rather than
@@ -444,6 +959,26 @@ TestCase {
         game.disconnectAll();
     }
 
+    // A server configured with no limit leaves its own timer unarmed, so there is nothing for the
+    // page to count down or to run out of.
+    function test_theThrowCountsNothingWhenTheServerSetsNoLimit() {
+        const scene = makeScene();
+
+        scene.requestTimeoutSeconds = 0;
+        game.requestRockPaperScissors(["p1", "p2"], 0);
+
+        compare(scene.throwSecondsLeft, -1, "nothing to count down");
+        verify(hasText(scene, "No time limit"));
+
+        // Nothing is counting, so nothing can run out -- and what says so is the page still being
+        // up after a wait longer than the one test_theThrowIsGivenUpWhenItsWaitIsOver gives a
+        // request it does count: that case sets the limit to one second.
+        wait(1200);
+        compare(scene.activeRequest, "rps", "a request with no limit stays open");
+        compare(scene.throwSent, -1, "and nothing was given up or sent on its behalf");
+        compare(scene.throwSecondsLeft, -1, "still nothing counting");
+    }
+
     // The seconds on the page are read off the clock the request arrived at, so what a case can say
     // is that a second having passed leaves one less -- not that some number of ticks happened.
     function test_theThrowCountsTheSecondsDown() {
@@ -459,6 +994,37 @@ TestCase {
         // is reach one less, and how soon the event loop lets it is the machine's business.
         tryCompare(scene, "throwSecondsLeft", 2, countdownWithinMs);
         verify(hasText(scene, "2 s left"));
+    }
+
+    // The deadline the page keeps is its own. Zero on the countdown is not a connection that broke:
+    // the server waits its own timeout plus a grace period, so what the page does at zero is stop
+    // waiting and give the round up -- and say so, since a page that vanished without a word reads
+    // as exactly the failure this is not.
+    function test_theThrowIsGivenUpWhenItsWaitIsOver() {
+        const win = createTemporaryObject(windowComponent, testCase);
+        verify(win !== null, "the host window should be created");
+
+        const scene = makeScene(win.contentItem);
+
+        game.connectOnline("QMdmmUnstartedServer", "Tester");
+        verify(bridgeDriver.watchGiveUps(game), "a started bridge has an agent to read the give-up off");
+
+        // A wait short enough to sit out, on a page whose number is the bridge's: what is under
+        // trial is what the page does when the countdown runs out, not how long the server waits.
+        scene.requestTimeoutSeconds = 1;
+        game.requestRockPaperScissors(["p1", "p2"], 0);
+        verifyOnlyPageIsUp(scene, "rps");
+
+        tryCompare(scene, "activeRequest", "", countdownWithinMs);
+
+        compare(bridgeDriver.giveUpCount(), 1, "the page gives the throw up rather than leaving it open");
+        compare(scene.throwSecondsLeft, 0, "and the countdown is at its end");
+        verifyOnlyPageIsUp(scene, "");
+        verify(hasText(scene, "No pick was sent; the server is still waiting on this throw"), "the corner says why the page went away");
+
+        // A request of its own is what takes that line down again: it was about the one before it.
+        game.requestRockPaperScissors(["p1", "p2"], 0);
+        verify(!hasText(scene, "No pick was sent"), "the next request clears what the deadline said");
     }
 
     // The whole way out of the throw: one press sends the pick it landed on, and the page stays up
@@ -516,283 +1082,57 @@ TestCase {
         compare(bridgeDriver.throwReplyCount(), 2, "the press after it sends again");
     }
 
-    // The deadline the page keeps is its own. Zero on the countdown is not a connection that broke:
-    // the server waits its own timeout plus a grace period, so what the page does at zero is stop
-    // waiting and give the round up -- and say so, since a page that vanished without a word reads
-    // as exactly the failure this is not.
-    function test_theThrowIsGivenUpWhenItsWaitIsOver() {
+    // The other placement a turn can ask for: one point on each row. Kept apart from
+    // test_theUpgradePageSpendsEachPointOnARow so that a page which only ever fills its first row,
+    // or only ever places a single point, fails in exactly one of them.
+    function test_theUpgradePagePlacesAPointOnEachRow() {
         const win = createTemporaryObject(windowComponent, testCase);
         verify(win !== null, "the host window should be created");
 
         const scene = makeScene(win.contentItem);
 
-        game.connectOnline("QMdmmUnstartedServer", "Tester");
-        verify(bridgeDriver.watchGiveUps(game), "a started bridge has an agent to read the give-up off");
-
-        // A wait short enough to sit out, on a page whose number is the bridge's: what is under
-        // trial is what the page does when the countdown runs out, not how long the server waits.
-        scene.requestTimeoutSeconds = 1;
-        game.requestRockPaperScissors(["p1", "p2"], 0);
-        verifyOnlyPageIsUp(scene, "rps");
-
-        tryCompare(scene, "activeRequest", "", countdownWithinMs);
-
-        compare(bridgeDriver.giveUpCount(), 1, "the page gives the throw up rather than leaving it open");
-        compare(scene.throwSecondsLeft, 0, "and the countdown is at its end");
-        verifyOnlyPageIsUp(scene, "");
-        verify(hasText(scene, "No pick was sent; the server is still waiting on this throw"), "the corner says why the page went away");
-
-        // A request of its own is what takes that line down again: it was about the one before it.
-        game.requestRockPaperScissors(["p1", "p2"], 0);
-        verify(!hasText(scene, "No pick was sent"), "the next request clears what the deadline said");
-    }
-
-    // A server configured with no limit leaves its own timer unarmed, so there is nothing for the
-    // page to count down or to run out of.
-    function test_theThrowCountsNothingWhenTheServerSetsNoLimit() {
-        const scene = makeScene();
-
-        scene.requestTimeoutSeconds = 0;
-        game.requestRockPaperScissors(["p1", "p2"], 0);
-
-        compare(scene.throwSecondsLeft, -1, "nothing to count down");
-        verify(hasText(scene, "No time limit"));
-
-        // Nothing is counting, so nothing can run out -- and what says so is the page still being
-        // up after a wait longer than the one test_theThrowIsGivenUpWhenItsWaitIsOver gives a
-        // request it does count: that case sets the limit to one second.
-        wait(1200);
-        compare(scene.activeRequest, "rps", "a request with no limit stays open");
-        compare(scene.throwSent, -1, "and nothing was given up or sent on its behalf");
-        compare(scene.throwSecondsLeft, -1, "still nothing counting");
-    }
-
-    function test_rulesShowTheBroadcastConfiguration() {
-        const scene = makeScene();
-
-        // The rules the server broadcast are how the players know what they are playing under.
-        // The wiring behind them (client -> scene) is guarded in tst_gameclient; here the strip
-        // itself is on trial, so the scene is handed a configuration to render -- the default
-        // rules of a local game.
-        scene.rules = {
-            "initialKnifeDamage": 1,
-            "maximumKnifeDamage": 10,
-            "initialHorseDamage": 2,
-            "maximumHorseDamage": 10,
-            "initialMaxHp": 10,
-            "maximumMaxHp": 20,
-            "punishHpModifier": 2,
-            "punishHpRoundStrategy": 1,
-            "zeroHpAsDead": true,
-            "enableLetMove": true,
-            "canBuyOnlyInInitialCity": false
-        };
-
-        verify(hasText(scene, "max HP: 10 (up to 20) | knife damage: 1 (up to 10) | horse damage: 2 (up to 10)"));
-        verify(hasText(scene, "slash self-punish: max HP / 2, rounded to nearest | 0 HP counts as dead | let-move allowed | buy: any city"));
-    }
-
-    function test_rulesShowTheOtherSideOfEverySwitch() {
-        const scene = makeScene();
-
-        // The other direction of every switch: no punish at all (the modifier is a divisor, so
-        // zero turns it off), 0 HP is not death yet, let-move is off, and buying is tied to the
-        // starting city. All four are read off the broadcast map, so none of them may be
-        // hard-coded to the default.
-        scene.rules = {
-            "initialKnifeDamage": 1,
-            "maximumKnifeDamage": 3,
-            "initialHorseDamage": 3,
-            "maximumHorseDamage": 5,
-            "initialMaxHp": 7,
-            "maximumMaxHp": 7,
-            "punishHpModifier": 0,
-            "punishHpRoundStrategy": 0,
-            "zeroHpAsDead": false,
-            "enableLetMove": false,
-            "canBuyOnlyInInitialCity": true
-        };
-
-        verify(hasText(scene, "max HP: 7 (up to 7) | knife damage: 1 (up to 3) | horse damage: 3 (up to 5)"));
-        verify(hasText(scene, "slash self-punish: off | 0 HP is still alive | let-move not allowed | buy: starting city only"));
-    }
-
-    // The dock keeps the corner the design puts it in, in the units the scene is drawn in: the
-    // sketch's 322 x 242 measured on a 1280 x 720 view, on the 1024-high layer, and the share of
-    // the width it leaves on the right. The match is drawn to the left of it, so those numbers
-    // are also what keeps the dock off the star.
-    function test_theDockKeepsItsCorner() {
-        const host = createTemporaryObject(sizedHostComponent, testCase, {
-                                               "height": 1024,
-                                               "width": 1820
-                                           });
-        verify(host !== null, "the host item should be created");
-
-        const scene = makeScene(host);
-
-        const dock = findByObjectName(scene, "requestDock");
-        verify(dock !== null, "the dock should be there");
-
-        compare(dock.width, 458);
-        compare(dock.height, 344);
-        compare(host.width - (dock.x + dock.width), 313);
-        compare(host.height - (dock.y + dock.height), 40);
-        verify(dock.x > host.width / 2, "the dock stays right of the match");
-    }
-
-    function test_theNamesTheSceneShowsAreTheCoreEnumsOwnValues() {
-        const scene = makeScene();
-
-        // The scene names the enums it is handed as plain numbers: the punish rounding the rules
-        // strip spells out, and the rock-paper-scissors pick the match log spells out. Both
-        // numberings live in QMdmmCore, and the scene writes them down a second time in its own
-        // branches -- so a name holds while the core's numbering and the scene's agree. The values
-        // below are the core enum's own, handed in by the fixture, which makes this case where the
-        // core's numbering is held against the scene's: move a value in the enum and the scene is
-        // asked for a name it has no branch for. The cases above reach these branches through the
-        // broadcast map, but a renumbering passes them by -- the numbers they write down are the
-        // ones the branches write down too.
-        compare(scene.punishStrategyName(coreEnumValues.punishRoundDown), "rounded down");
-        compare(scene.punishStrategyName(coreEnumValues.punishRoundToNearest45), "rounded to nearest");
-        compare(scene.punishStrategyName(coreEnumValues.punishRoundUp), "rounded up");
-        compare(scene.punishStrategyName(coreEnumValues.punishPlusOne), "rounded down, plus one");
-        compare(scene.rpsName(coreEnumValues.rpsRock), "Rock");
-        compare(scene.rpsName(coreEnumValues.rpsScissors), "Scissors");
-        compare(scene.rpsName(coreEnumValues.rpsPaper), "Paper");
-    }
-
-    // One row per order the request asks for, and the reply is those rows as they stand: the core
-    // refuses a reply whose length is not the number it asked for and gives the round up when it
-    // does, and the reply call has nothing to say so with. A row that starts out given up is what
-    // keeps the rows and the reply the same list.
-    function test_theOrderPageHasOneRowPerSelection() {
-        const scene = makeScene();
-
-        game.requestActionOrder([3, 4], 5, 2);
-
-        compare(scene.orderSlots.length, 2, "one entry per selection");
-        compare(scene.orderSlots[0], 0, "a row starts out given up");
-        compare(scene.orderSlots[1], 0);
-        verify(hasText(scene, "pass"), "a row left at pass says so");
-
-        // Picking one leaves the other where it was: the count the core reads is the request's.
-        scene.stepOrderSlot(0, 1);
-        compare(scene.orderSlots.length, 2, "picking one does not shorten the reply");
-        compare(scene.orderSlots[1], 0);
-    }
-
-    // The whole way out: a row stepped, a row left at pass, and the press that sends them. The
-    // reply ends on the agent, so the scene needs a started bridge -- the name below has nothing at
-    // it and is refused at once, which is the same stand-in tst_gameclient uses.
-    function test_theReplyCarriesEveryRowIncludingThePasses() {
-        const win = createTemporaryObject(windowComponent, testCase);
-        verify(win !== null, "the host window should be created");
-
-        const scene = makeScene(win.contentItem);
-
-        game.connectOnline("QMdmmUnstartedServer", "Tester");
-        verify(bridgeDriver.watchOrderReplies(game), "a started bridge has an agent to read the reply off");
-
-        game.requestActionOrder([3, 4], 5, 2);
-        verifyOnlyPageIsUp(scene, "order");
-
-        const steppers = findAllByObjectName(scene, "orderSlotNext");
-        compare(steppers.length, 2, "one stepper per row");
-        verify(waitForRendering(steppers[0]), "the first row should reach the screen");
-        mouseClick(steppers[0]);
-        compare(scene.orderSlots[0], 3, "the press steps the row it lands on");
-
-        const confirm = findByObjectName(scene, "orderConfirm");
-        verify(confirm !== null, "the page should have its confirm");
-        verify(waitForRendering(confirm), "the confirm should reach the screen");
-        mouseClick(confirm);
-
-        const sent = bridgeDriver.lastOrderReply();
-        compare(sent.length, 2, "the reply carries one entry per selection");
-        compare(sent[0], 3, "the row that was stepped");
-        compare(sent[1], 0, "and the row left at pass, as the 0 the core reads");
-    }
-
-    // The press that gives the negotiation up in one go: the reply leaves each row at pass, and
-    // the core reads a reply short of the selections the request named as a round thrown away.
-    function test_theYieldSendsAPassForEachSelection() {
-        const win = createTemporaryObject(windowComponent, testCase);
-        verify(win !== null, "the host window should be created");
-
-        const scene = makeScene(win.contentItem);
-
-        game.connectOnline("QMdmmUnstartedServer", "Tester");
-        verify(bridgeDriver.watchOrderReplies(game), "a started bridge has an agent to read the reply off");
-
-        // A request naming more than one selection, so a yield that answered with a single 0
-        // would come back short of what the core accepts.
-        game.requestActionOrder([3, 4], 5, 2);
-        verifyOnlyPageIsUp(scene, "order");
-
-        const yieldButton = findByObjectName(scene, "orderYield");
-        verify(yieldButton !== null, "the page should have its yield");
-        verify(waitForRendering(yieldButton), "the yield should reach the screen");
-        mouseClick(yieldButton);
-
-        const sent = bridgeDriver.lastOrderReply();
-        compare(sent.length, 2, "the reply carries one entry per selection");
-        compare(sent[0], 0, "a selection left at pass, as the 0 the core reads");
-        compare(sent[1], 0, "and the selection beside it too");
-        compare(scene.activeRequest, "", "the request goes down with the press");
-        verifyOnlyPageIsUp(scene, "");
-    }
-
-    // The whole way out of the action page: one press sends the entry it landed on, and the request
-    // comes down with it. What the entries are is the client's list; this is the press, so the reply
-    // the agent receives is where the case reads what left the screen.
-    function test_theActionPageSendsTheEntryItWasPressedOn() {
-        const win = createTemporaryObject(windowComponent, testCase);
-        verify(win !== null, "the host window should be created");
-
-        const scene = makeScene(win.contentItem);
-
-        // A room of two seats, filled the way tst_gameclient fills one: this side stands in the
-        // Village, where every city of the room is a place it may move to -- so the list holds an
-        // entry whose kind and place have to come back through the reply.
         game.connectOnline("QMdmmUnstartedServer", "Tester");
         verify(bridgeDriver.fillRoom(game, 2), "the bridge has a room to fill");
-        verify(bridgeDriver.watchActionReplies(game), "a started bridge has an agent to read the reply off");
+        verify(bridgeDriver.watchUpgradeReplies(game), "a started bridge has an agent to read the reply off");
 
-        game.requestAction(1);
-        verifyOnlyPageIsUp(scene, "action");
+        // One point on every item on offer is the widest placement a turn can ask for, so the number
+        // comes off the offer rather than out of this case: a fresh room holds a player who can
+        // still raise all of them.
+        const points = game.getUpgradeOptions().length;
+        verify(points > 0, "a player with points to spend is offered an item");
+        game.requestUpgrade(points);
+        verifyOnlyPageIsUp(scene, "upgrade");
 
-        const buttons = findAllByObjectName(scene, "actionOption");
-        compare(buttons.length, scene.actionOptions.length, "one button per entry on offer");
-        for (let i = 0; i < buttons.length; ++i)
-            compare(buttons[i].text, scene.actionOptions[i].label, "the button for entry " + i);
+        const rows = findAllByObjectName(scene, "upgradeSlotNext");
+        compare(rows.length, points, "an item per point");
 
-        // The entry to press is named by its kind rather than by where it sits in the row: the ones
-        // before it are what this player's own state allows, which is not what this case is about.
-        let pick = -1;
-        for (let i = 0; i < scene.actionOptions.length; ++i) {
-            if (scene.actionOptions[i].action === coreEnumValues.actionMove)
-                pick = i;
+        const confirm = findByObjectName(scene, "upgradeConfirm");
+        verify(confirm !== null, "the page should have its confirm");
+
+        // The rows are all drawn in the frame the request brought up, and that frame is the one
+        // wait this case can spend: a scene nothing has touched since draws no frame of its own.
+        // Each press below is read back off the count it moves, so a press that landed on another
+        // row than the one it aimed at is what fails, not a press that arrived too early.
+        verify(waitForRendering(rows[0]), "the first row should reach the screen");
+
+        for (let i = 0; i < rows.length; ++i) {
+            mouseClick(rows[i]);
+            compare(scene.upgradeCounts[i], 1, "the press puts a point on the row it lands on");
         }
-        verify(pick >= 0, "a filled room offers a move: " + JSON.stringify(scene.actionOptions));
+        verify(confirm.enabled, "the last point placed opens the confirm");
 
-        verify(waitForRendering(buttons[pick]), "the entry to press should reach the screen");
-        mouseClick(buttons[pick]);
+        // What each row says on screen, not only what the property behind it holds.
+        const counts = findAllByObjectName(scene, "upgradeSlotCount");
+        compare(counts.length, rows.length, "a count per row");
+        for (let i = 0; i < counts.length; ++i)
+            compare(counts[i].text, "1", "the count row " + i + " shows");
 
-        compare(bridgeDriver.actionReplyCount(), 1, "one press, one reply");
+        mouseClick(confirm);
 
-        const sent = bridgeDriver.lastActionReply();
-        compare(sent.length, 3, "the reply names the kind, the player and the place");
-        compare(sent[0], coreEnumValues.actionMove, "the kind the entry carried");
-        compare(sent[1], scene.actionOptions[pick].target, "and the player it names");
-        compare(sent[2], scene.actionOptions[pick].place, "and the place");
-
-        // The request the press answered goes down with it, which leaves nothing for a second press
-        // to land on: the spot the case just pressed is not a button any more. That is what keeps a
-        // press to one reply.
-        compare(scene.activeRequest, "");
-        verifyOnlyPageIsUp(scene, "");
-        mouseClick(buttons[pick]);
-        compare(bridgeDriver.actionReplyCount(), 1, "a second press at the same spot sends nothing");
+        const sent = bridgeDriver.lastUpgradeReply();
+        compare(sent.length, points, "one entry per point");
+        for (let i = 0; i < sent.length; ++i)
+            compare(sent[i], scene.upgradeOptions[i].item, "entry " + i + " names the row it came from");
     }
 
     // The whole way out of the upgrade page, in the shape the page could not say while a row was a
@@ -851,225 +1191,53 @@ TestCase {
         compare(sent[1], scene.upgradeOptions[0].item, "named again for the second point");
     }
 
-    // The other placement a turn can ask for: one point on each row. Kept apart from
-    // test_theUpgradePageSpendsEachPointOnARow so that a page which only ever fills its first row,
-    // or only ever places a single point, fails in exactly one of them.
-    function test_theUpgradePagePlacesAPointOnEachRow() {
-        const win = createTemporaryObject(windowComponent, testCase);
-        verify(win !== null, "the host window should be created");
-
-        const scene = makeScene(win.contentItem);
+    // The number the throw's countdown counts from is the wait the server sent with the session
+    // configuration: the bridge reads it off the room mirror and the scene counts down from the
+    // bridge's number. A server configured with another wait is what this case puts on the mirror;
+    // the bridge holds no copy of the default of its own.
+    function test_theWaitTheThrowCountsIsTheServersOwn() {
+        const scene = makeScene();
 
         game.connectOnline("QMdmmUnstartedServer", "Tester");
-        verify(bridgeDriver.fillRoom(game, 2), "the bridge has a room to fill");
-        verify(bridgeDriver.watchUpgradeReplies(game), "a started bridge has an agent to read the reply off");
+        verify(bridgeDriver.setRequestTimeoutOnTheMirror(game, 45), "a started bridge has a mirror to configure");
 
-        // One point on every item on offer is the widest placement a turn can ask for, so the number
-        // comes off the offer rather than out of this case: a fresh room holds a player who can
-        // still raise all of them.
-        const points = game.getUpgradeOptions().length;
-        verify(points > 0, "a player with points to spend is offered an item");
-        game.requestUpgrade(points);
-        verifyOnlyPageIsUp(scene, "upgrade");
-
-        const rows = findAllByObjectName(scene, "upgradeSlotNext");
-        compare(rows.length, points, "an item per point");
-
-        const confirm = findByObjectName(scene, "upgradeConfirm");
-        verify(confirm !== null, "the page should have its confirm");
-
-        // The rows are all drawn in the frame the request brought up, and that frame is the one
-        // wait this case can spend: a scene nothing has touched since draws no frame of its own.
-        // Each press below is read back off the count it moves, so a press that landed on another
-        // row than the one it aimed at is what fails, not a press that arrived too early.
-        verify(waitForRendering(rows[0]), "the first row should reach the screen");
-
-        for (let i = 0; i < rows.length; ++i) {
-            mouseClick(rows[i]);
-            compare(scene.upgradeCounts[i], 1, "the press puts a point on the row it lands on");
-        }
-        verify(confirm.enabled, "the last point placed opens the confirm");
-
-        // What each row says on screen, not only what the property behind it holds.
-        const counts = findAllByObjectName(scene, "upgradeSlotCount");
-        compare(counts.length, rows.length, "a count per row");
-        for (let i = 0; i < counts.length; ++i)
-            compare(counts[i].text, "1", "the count row " + i + " shows");
-
-        mouseClick(confirm);
-
-        const sent = bridgeDriver.lastUpgradeReply();
-        compare(sent.length, points, "one entry per point");
-        for (let i = 0; i < sent.length; ++i)
-            compare(sent[i], scene.upgradeOptions[i].item, "entry " + i + " names the row it came from");
-    }
-
-    // A row stops where its own item runs out, not only where the other rows leave room: the core
-    // turns down a list that names an item more often than it can be raised, and then spends the
-    // points itself. Asking for a point more than the other items have left is that state, and the
-    // ceilings written below are what put it there.
-    function test_aRowStopsWhereItsItemRunsOut() {
-        const win = createTemporaryObject(windowComponent, testCase);
-        verify(win !== null, "the host window should be created");
-
-        const scene = makeScene(win.contentItem);
-
-        game.connectOnline("QMdmmUnstartedServer", "Tester");
-        verify(bridgeDriver.fillRoom(game, 2), "the bridge has a room to fill");
-        verify(bridgeDriver.setPointsLeftOnEachItem(game, 1, 1, 0), "each of the other items has one point left to give");
-        verify(bridgeDriver.watchUpgradeReplies(game), "a started bridge has an agent to read the reply off");
-
-        const options = game.getUpgradeOptions();
-        compare(options.length, 2, "the offer holds the items that still have a point to give");
-        for (let i = 0; i < options.length; ++i)
-            compare(options[i].remaining, 1, "one point left on the item row " + i + " is for");
-
-        game.requestUpgrade(2);
-        verifyOnlyPageIsUp(scene, "upgrade");
-
-        const rows = findAllByObjectName(scene, "upgradeSlotNext");
-        compare(rows.length, options.length, "one row per item on offer");
-        verify(waitForRendering(rows[0]), "the row should reach the screen");
-
-        mouseClick(rows[0]);
-        compare(scene.upgradeCounts[0], 1, "the one point the item can take");
-        mouseClick(rows[0]);
-        compare(scene.upgradeCounts[0], 1, "the item ran out, so a second press adds nothing");
-
-        const confirm = findByObjectName(scene, "upgradeConfirm");
-        verify(confirm !== null, "the page should have its confirm");
-        verify(!confirm.enabled, "the point still unspent keeps the confirm off");
-
-        mouseClick(rows[1]);
-        compare(scene.upgradeCounts[1], 1, "the other item takes its one point");
-        verify(confirm.enabled, "every point placed opens the confirm");
-
-        mouseClick(confirm);
-
-        const sent = bridgeDriver.lastUpgradeReply();
-        compare(sent.length, 2, "one entry per point");
-        compare(sent[0], options[0].item, "the first point names the row it was placed on");
-        compare(sent[1], options[1].item, "and the second names the other row");
-    }
-
-    // The Default button reads the offer it has: an item the player cannot raise is not on that
-    // offer, so a list naming it is one the core turns down and then spends itself, knife first --
-    // a button that says "HP" while the server raises something else. The ceiling below is what puts
-    // the maximum HP out of reach of a player standing at its maximum, which is the state the
-    // button's own list could not see.
-    function test_theDefaultButtonSpendsOnlyWhatTheOfferHolds() {
-        const win = createTemporaryObject(windowComponent, testCase);
-        verify(win !== null, "the host window should be created");
-
-        const scene = makeScene(win.contentItem);
-
-        game.connectOnline("QMdmmUnstartedServer", "Tester");
-        verify(bridgeDriver.fillRoom(game, 2), "the bridge has a room to fill");
-        verify(bridgeDriver.setPointsLeftOnEachItem(game, -1, -1, 0), "the maximum HP stands at its ceiling, so it has nothing left to give");
-        verify(bridgeDriver.watchUpgradeReplies(game), "a started bridge has an agent to read the reply off");
-
-        const options = game.getUpgradeOptions();
-        verify(options.length > 0, "a player with room to raise something is offered it");
-        for (let i = 0; i < options.length; ++i)
-            verify(options[i].item !== coreEnumValues.upgradeMaxHp, "the maximum HP is off the offer");
-
-        game.requestUpgrade(options.length);
-        verifyOnlyPageIsUp(scene, "upgrade");
-
-        const button = findByObjectName(scene, "upgradeDefault");
-        verify(button !== null, "the page should have its default");
-        verify(waitForRendering(button), "the default should reach the screen");
-        mouseClick(button);
-
-        // One entry per point asked for, and nothing on the list the offer does not hold.
-        const sent = bridgeDriver.lastUpgradeReply();
-        compare(sent.length, options.length, "one entry per point the request asked for");
-        for (let i = 0; i < sent.length; ++i)
-            verify(sent[i] !== coreEnumValues.upgradeMaxHp, "the maximum HP is not named at all");
-
-        let placed = 0;
-        for (let i = 0; i < options.length; ++i) {
-            let named = 0;
-            for (let j = 0; j < sent.length; ++j) {
-                if (sent[j] === options[i].item)
-                    ++named;
-            }
-            verify(named <= options[i].remaining, "no item is named more often than it can be raised");
-            placed += named;
-        }
-        compare(placed, sent.length, "every entry names an item the offer holds");
-    }
-
-    // The other half of the same button: what it spends on first. A fresh room offers the maximum
-    // HP, so the one point a round pays goes there. Kept apart from
-    // test_theDefaultButtonSpendsOnlyWhatTheOfferHolds, so that a button which only ever follows
-    // the offer's order fails in exactly one of them.
-    function test_theDefaultButtonSpendsOnTheMaximumHpFirst() {
-        const win = createTemporaryObject(windowComponent, testCase);
-        verify(win !== null, "the host window should be created");
-
-        const scene = makeScene(win.contentItem);
-
-        game.connectOnline("QMdmmUnstartedServer", "Tester");
-        verify(bridgeDriver.fillRoom(game, 2), "the bridge has a room to fill");
-        verify(bridgeDriver.watchUpgradeReplies(game), "a started bridge has an agent to read the reply off");
-
-        game.requestUpgrade(1);
-        verifyOnlyPageIsUp(scene, "upgrade");
-
-        const button = findByObjectName(scene, "upgradeDefault");
-        verify(button !== null, "the page should have its default");
-        verify(waitForRendering(button), "the default should reach the screen");
-        mouseClick(button);
-
-        const sent = bridgeDriver.lastUpgradeReply();
-        compare(sent.length, 1, "the one point the request asked for");
-        compare(sent[0], coreEnumValues.upgradeMaxHp, "the maximum HP is where the button spends first");
-    }
-
-    // Nothing on the strip pages: the page belongs to the request. A press is what a player would
-    // try first, so it is what the case does -- on a page the open request did not bring up.
-    function test_theStripCannotPage() {
-        const win = createTemporaryObject(windowComponent, testCase);
-        verify(win !== null, "the host window should be created");
-
-        const scene = makeScene(win.contentItem);
+        compare(game.requestTimeoutSeconds, 45, "the bridge reads the wait the mirror carries");
+        tryCompare(scene, "requestTimeoutSeconds", 45);
 
         game.requestRockPaperScissors(["p1", "p2"], 0);
-        verifyOnlyPageIsUp(scene, "rps");
+        compare(scene.throwSecondsLeft, 45, "the request opens with the whole wait in front of it");
+        verify(hasText(scene, "45 s left"));
 
-        const tab = findTab(scene, "Action");
-        verify(tab !== null, "the strip should name the action page");
-
-        // A press only reaches an item that is on screen, so what this waits for is a rendered
-        // frame of it rather than a number of milliseconds that was enough once.
-        verify(waitForRendering(tab), "the strip should reach the screen");
-
-        mouseClick(tab);
-        compare(scene.activeRequest, "rps", "a press on the strip opens no request");
-        verifyOnlyPageIsUp(scene, "rps");
+        game.disconnectAll();
     }
 
-    // The field is what is left of the dock: the dock is fixed at the right edge with a margin of
-    // its own, and the star is centred on the rest. A field that took the whole window would put
-    // its centre -- the village -- behind the dock, and one that took a fixed width would leave
-    // the ring off-centre as soon as the window is another size.
-    function test_theFieldIsWhatTheDockLeaves() {
-        const host = createTemporaryObject(sizedHostComponent, testCase, {
-                                               "height": 1024,
-                                               "width": 1820
-                                           });
-        verify(host !== null, "the host should be created");
+    // The press that gives the negotiation up in one go: the reply leaves each row at pass, and
+    // the core reads a reply short of the selections the request named as a round thrown away.
+    function test_theYieldSendsAPassForEachSelection() {
+        const win = createTemporaryObject(windowComponent, testCase);
+        verify(win !== null, "the host window should be created");
 
-        const scene = makeScene(host);
-        const dock = findByObjectName(scene, "requestDock");
-        verify(dock !== null, "the dock should be in the scene");
-        const field = findByObjectName(scene, "battlefield");
-        verify(field !== null, "the field should be in the scene");
+        const scene = makeScene(win.contentItem);
 
-        compare(field.width, scene.width - dock.width - dock.anchors.rightMargin, "the field is what the dock leaves");
-        compare(field.height, scene.height, "and it runs the height of the scene");
-        verify(field.z < dock.z, "and it is drawn behind the dock");
+        game.connectOnline("QMdmmUnstartedServer", "Tester");
+        verify(bridgeDriver.watchOrderReplies(game), "a started bridge has an agent to read the reply off");
+
+        // A request naming more than one selection, so a yield that answered with a single 0
+        // would come back short of what the core accepts.
+        game.requestActionOrder([3, 4], 5, 2);
+        verifyOnlyPageIsUp(scene, "order");
+
+        const yieldButton = findByObjectName(scene, "orderYield");
+        verify(yieldButton !== null, "the page should have its yield");
+        verify(waitForRendering(yieldButton), "the yield should reach the screen");
+        mouseClick(yieldButton);
+
+        const sent = bridgeDriver.lastOrderReply();
+        compare(sent.length, 2, "the reply carries one entry per selection");
+        compare(sent[0], 0, "a selection left at pass, as the 0 the core reads");
+        compare(sent[1], 0, "and the selection beside it too");
+        compare(scene.activeRequest, "", "the request goes down with the press");
+        verifyOnlyPageIsUp(scene, "");
     }
 
     function test_upgradeResultIsLogged() {
@@ -1082,6 +1250,17 @@ TestCase {
 
         compare(scene.matchLog.length, 1);
         compare(scene.matchLog[0], "Upgrades: p1 (knife damage, horse damage, max HP)");
+    }
+
+    // Exactly one drawer page up, the one the open drawer names: a second press that closes the
+    // drawer leaves none, and a press on another tab closes the page that was out.
+    function verifyOnlyDrawerIsUp(scene, page) {
+        const pages = ["record", "chat", "state"];
+        for (let i = 0; i < pages.length; ++i) {
+            const item = findByObjectName(scene, pages[i] + "Page");
+            verify(item !== null, pages[i] + " page should be in the drawers");
+            compare(item.visible, pages[i] === page, pages[i] + " page");
+        }
     }
 
     // Exactly one page up, the one the open request belongs to: a dock that left the previous

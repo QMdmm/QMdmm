@@ -371,9 +371,9 @@ Item {
     }
 
     // ---- the field --------------------------------------------------------
-    // The star the match is played on, kept below the panels. The log below the player cards still
-    // covers its left half: that panel goes away when the drawers replace it, and a field drawn
-    // over the panels would make them unreadable in the meantime.
+    // The star the match is played on, drawn below the panels. The drawers slide out over the
+    // edge of the field from the right without changing its width: the field is what the dock
+    // leaves, and the star is centred on that.
     Battlefield {
         id: battlefield
 
@@ -452,117 +452,27 @@ Item {
         }
     }
 
-    // ---- log / chat -------------------------------------------------------
-    Item {
-        id: logArea
+    // ---- drawers ----------------------------------------------------------
+    // The drawers at the right edge replace the log and chat panel that used to sit below
+    // the player cards. They cover the field instead of squeezing it, so the field reads the same
+    // numbers whether a page is out or not; the record page carries the rules the strip above the
+    // log used to spell out, and the chat page is where the room's lines and the box that speaks
+    // into it live now. The state page is the carrying surface for its own content.
+    SideDrawers {
+        id: drawers
 
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: 12
         anchors.left: parent.left
-        anchors.leftMargin: 40
-        anchors.top: playersRow.bottom
-        anchors.topMargin: 12
-        width: parent.width / 2 - 50
+        anchors.right: parent.right
+        anchors.top: topbar.bottom
+        chatLines: game.chatLog
+        localName: game.localName
+        logLines: scene.matchLog
+        objectName: "sideDrawers"
+        ruleLines: scene.rulesLines()
 
-        Rectangle {
-            anchors.fill: parent
-            color: "#33000000"
-            radius: 8
-        }
-
-        // The rules strip: the logic configuration arrives once and the log below
-        // scrolls away, so the rules get their own permanent lines at the top.
-        Column {
-            id: rulesStrip
-
-            anchors.left: parent.left
-            anchors.leftMargin: 8
-            anchors.right: parent.right
-            anchors.rightMargin: 8
-            anchors.top: parent.top
-            anchors.topMargin: 8
-            spacing: 2
-
-            Repeater {
-                model: scene.rulesLines()
-
-                Text {
-                    color: "#ffd54f"
-                    font.pixelSize: 18
-                    text: modelData
-                    width: rulesStrip.width
-                    wrapMode: Text.Wrap
-                }
-            }
-        }
-
-        Flickable {
-            id: logFlick
-
-            anchors.bottom: parent.bottom
-            anchors.left: parent.left
-            anchors.margins: 8
-            anchors.right: parent.right
-            anchors.top: rulesStrip.bottom
-            clip: true
-            contentHeight: logCol.height
-
-            Column {
-                id: logCol
-
-                spacing: 4
-                width: parent.width
-
-                Repeater {
-                    model: scene.matchLog
-
-                    Text {
-                        color: "#9fd0ff"
-                        font.pixelSize: 20
-                        text: modelData
-                        width: logArea.width - 16
-                        wrapMode: Text.Wrap
-                    }
-                }
-
-                Repeater {
-                    model: game.chatLog
-
-                    Text {
-                        color: game.isYou(modelData.name) ? "#ffe082" : "white"
-                        font.pixelSize: game.fontSizeBody
-                        text: game.screenName(modelData.name) + ": " + modelData.content
-                        width: logArea.width - 16
-                        wrapMode: Text.Wrap
-                    }
-                }
-            }
-        }
-
-        Rectangle {
-            anchors.bottom: parent.bottom
-            anchors.left: parent.left
-            anchors.margins: 8
-            anchors.right: parent.right
-            border.color: "#666"
-            color: "#000"
-            height: 44
-            radius: 6
-
-            TextInput {
-                id: chatInput
-
-                anchors.fill: parent
-                anchors.margins: 6
-                color: "white"
-                font.pixelSize: 20
-                verticalAlignment: TextInput.AlignVCenter
-
-                onAccepted: {
-                    game.speak(text);
-                    text = "";
-                }
-            }
+        onSpeakRequested: function (text) {
+            game.speak(text);
         }
     }
 

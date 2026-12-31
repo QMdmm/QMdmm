@@ -21,6 +21,7 @@ set(QMDMMGUI_QML_FILES
     qml/GameScene.qml
     qml/PlayerCard.qml
     qml/PlayerToken.qml
+    qml/SideDrawers.qml
     qml/StatusBar.qml
 )
 set(QMDMMGUI_RESOURCES

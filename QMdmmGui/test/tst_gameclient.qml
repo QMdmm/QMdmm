@@ -884,6 +884,25 @@ TestCase {
         compare(gameStateNames[3], "GameOver");
     }
 
+    function test_theChatLogKeepsItsLastLines() {
+        // The chat log the chat page shows is bounded the way the match log is: a long match must
+        // not grow it without end, and what stays is the newest talk -- the oldest line goes
+        // first, and the log keeps taking lines after the bound is reached.
+        game.playerCount = 2;
+        game.startLocalGame("Tester");
+        tryCompare(game, "gameState", "playing", localGameEventWithinMs);
+
+        for (var i = 0; i < 205; ++i)
+            game.speak("line " + i);
+
+        tryVerify(function () {
+            var log = game.chatLog;
+            return log.length > 0 && log[log.length - 1].content === "line 204";
+        }, localGameEventWithinMs);
+        compare(game.chatLog.length, 200);
+        compare(game.chatLog[0].content, "line 5");
+    }
+
     function test_theCitiesOfferedAreTheSeatsTheRoomFills() {
         // Which cities the list offers is a question about the room, and the room is the mirror
         // this side holds. The count a bridge hands a local server says how many players that

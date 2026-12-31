@@ -507,7 +507,11 @@ void QMdmmGameClient::wireClient(QMdmmNetworking::Client *client)
         entry.insert(u"name"_s, playerName);
         entry.insert(u"screen"_s, screenName(playerName));
         entry.insert(u"content"_s, content);
+        // Bounded like the match log the scene keeps: a long match would otherwise grow the chat
+        // log without end. The oldest line goes first, so the page shows the latest talk.
         m_chat.append(entry);
+        while (m_chat.size() > 200)
+            m_chat.removeFirst();
         emit chatLogChanged();
     });
     // A connection that was lost or refused, reported as soon as it is known, and the give-up
