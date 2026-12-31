@@ -448,10 +448,44 @@ jobs:
     # second copy of what the line already says, and the copy is the one
     # that rots.
     #
-    # No suppression list, and deliberately not an empty one either. A list is
-    # worth keeping only once someone has read what it would cover, and what
-    # this one would cover is a reading of how the tests wait, not the density
-    # of races in the tree. One reading of one tree -- macOS, the options
+    # The suppression list is in .github/tsan-suppressions.txt and is read
+    # through the job's TSAN_OPTIONS by the positive control and the test set.
+    # A list is worth keeping only once someone has read what it covers, and
+    # what this one covers was read off one run on Linux -- run 53017201341 on
+    # 81b5390 -- bucket by bucket: every line stands for at least one summary
+    # location in that reading, and the file says which. The lines have these
+    # shapes:
+    #
+    #   race_top: on a Qt header. The racing top frame is inlined from that
+    #     header -- QArrayDataPointer, QString, QList, QHash, the FunctorCall
+    #     trampoline in qobjectdefs_impl.h -- and only a report whose racing
+    #     stack tops out there is covered.
+    #   race: on a Qt function or module. The report lands in Qt library code
+    #     or GLib, where the top frame is an allocator interceptor or has no
+    #     symbol, so the line names a frame below it. race: scans every frame
+    #     of both racing stacks, not only the top, so such a line also covers
+    #     reports that land in this repository when the same frame sits in
+    #     their stack: QObject::~QObject covers the teardown hand-off in
+    #     LogicRunnerP::~LogicRunnerP, QPodArrayOps covers the payload copies
+    #     at Logic::actionOrderReply and
+    #     ServerConnectionP::sendActionOrderRequested.
+    #   thread: on QThread::start -- the thread leak reports, whose creation
+    #     stack ends there.
+    #
+    # No called_from_lib line is in the file: that would cover every report
+    # whose stack touches the Qt library at all, a wider net than any bucket
+    # this reading named. What the file does cover is still a cost, written
+    # down rather than left for a reader to derive: a race landing in a slot
+    # invoked through the trampoline, in a QObject destructor or in a QList
+    # growth would be covered by the same lines. The positive control is run
+    # under the same TSAN_OPTIONS, suppressions included, so a run where its
+    # report does not appear fails that step: tst_qmdmmrace.cpp is matched by
+    # no line of the file, and that is what keeps the list from covering this
+    # repository's races wholesale.
+    #
+    # What the covered buckets are, and the readings that say they are the
+    # hand-off's payload made visible rather than a defect at a site: one
+    # reading of one tree -- macOS, the options
     # below, the test step at --output-on-failure as it stood in d73b560, over
     # every suite that run reached: 344 reports in 29 distinct summaries -- 33
     # of them at five sites in this repository
@@ -486,19 +520,20 @@ jobs:
     # allocated on a stack that runs through queued_activate(), so what is
     # contended is the copy the posted event carries rather than state this
     # repository shares. So the count is the hand-off's payload made visible,
-    # not a defect at a site: no site here is a race to repair, and a list
-    # keyed on those headers would encode that copy as noise.
+    # not a defect at a site: no site here is a race to repair.
     # That holds for the readings above, taken on macOS while the Debug cell
     # still carried the coverage instrumentation. Whether Linux's stacks fall
     # into the same division those readings used -- this repository's own
     # sites and Qt's container headers -- is answered rather than left open:
     # with that instrumentation off, the count below divides the same way, and
     # no family turned up at a site the macOS reading could not have found.
-    # There is nothing here for a classification to settle. What the platform
-    # does change is how many rounds a run gets through, and the count moves
-    # between runs on trees that differ only in tests and comments, so it is a
-    # reading of the run rather than of the tree; the cell prints it on every
-    # run, and that is where to look for what this leg found.
+    # What the platform does change is how many rounds a run gets through, and
+    # the count moves between runs on trees that differ only in tests and
+    # comments, so it is a reading of the run rather than of the tree. Before
+    # the list "thread-reports" was that reading of what the tree did on its
+    # own; with the list in place it counts what is left once the read buckets
+    # are covered, and a new bucket shows up as a nonzero count to read rather
+    # than as a silent addition to the file.
     #
     # The Linux counts that stood here before were read with the coverage
     # instrumentation on, and the counters it adds were most of what they
@@ -522,8 +557,9 @@ jobs:
     # that reported them on every run would be the red nobody can act on. What
     # they cover is the same code the cases kept here cover in process, and the
     # sanitizer cells still run them at native speed. The control is left out of
-    # this run so that "thread-reports" keeps meaning what the tree does on its
-    # own; the step above runs it on its own, under options that do print.
+    # this run so that "thread-reports" is the set's count rather than the set's
+    # plus the control's; the step above runs it on its own, under the same
+    # options.
     #
     continue-on-error: true
     runs-on: ubuntu-latest
@@ -534,6 +570,16 @@ jobs:
       # a Smoke entry added to it would shrink the run without moving the count,
       # and the line would read as a suite that never handed in its own.
       QMDMM_TSAN_DROPPED: '^(QMdmmServer - server cli - Qt6|QMdmmBot - headless game - Qt6|QMdmmCore - tst_qmdmmrace.cpp - Qt6)$'
+      # Named once for the same reason QMDMM_TSAN_DROPPED is: the steps that
+      # run the runtime -- the positive control and the test set -- must load
+      # the same suppressions file and the same halt_on_error. halt_on_error=0
+      # keeps a report from deciding a case: the case either did its work or
+      # it did not, and the runtime's findings are counted separately in the
+      # reading. exitcode=0 is deliberately absent, for the reason the job's
+      # own comment gives. The control is given the same suppressions as the
+      # set on purpose: the list must let its race through for that count to
+      # say anything about the list.
+      TSAN_OPTIONS: halt_on_error=0 suppressions=${{ github.workspace }}/QMdmm/.github/tsan-suppressions.txt
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -582,12 +628,13 @@ jobs:
           # The one case in the tree that must produce a report. It runs before
           # the set rather than after it, because a step that fails skips every
           # step after it: this is what makes a zero falsifiable, and a red test
-          # run must not be the thing that takes it away. Its options are the
-          # loose ones for the same reason -- exitcode=0 would silence the report
-          # this step exists to see, and the suite would then pass for the wrong
-          # reason.
+          # run must not be the thing that takes it away. It runs under the
+          # job's TSAN_OPTIONS -- suppressions included -- so its count is also
+          # the check that the list lets this repository's own race through.
+          # exitcode=0 is absent there for the same reason it is absent from
+          # the set: it would silence the report this step exists to see, and
+          # the suite would then pass for the wrong reason.
           QMDMM_TSAN_CONTROL: 1
-          TSAN_OPTIONS: halt_on_error=0
         run: |
           # The case is a data race, so the run is expected to fail: what is read
           # here is the log, not the exit status. A log with no report in it is
@@ -611,13 +658,6 @@ jobs:
         # worth having. Skipping on it would take away the reading the control
         # was sent to vouch for.
         if: ${{ steps.build.outcome == 'success' }}
-        env:
-          # A report must not decide a case: the case either did its work or it
-          # did not, and the runtime's findings are counted separately below.
-          # exitcode=0 is deliberately absent, for the reason the job's own
-          # comment gives: it silences the runtime instead of only sparing the
-          # process's status, and a silent leg has nothing to report.
-          TSAN_OPTIONS: halt_on_error=0
         run: |
           # -V rather than --output-on-failure: the case count comes from the
           # "Totals:" line each QtTest suite prints about itself, and
@@ -640,10 +680,11 @@ jobs:
           # carried out, how many cases ran, and what came back -- the reports by
           # count, the suites that failed by name, and the control's own count.
           # The counts are what this leg exists to produce; the step outcomes say
-          # whether it got to produce them. The two counts are read together: a
-          # zero in the first beside a non-zero in the second is the tree having
-          # nothing to report on this run, because the control is what says the
-          # runtime would have spoken if there had been something.
+          # whether it got to produce them. They are read together: a zero
+          # thread-reports beside a non-zero positive-control means the list
+          # left nothing to report on this run, because the control, run under
+          # the same list, is what says the runtime still speaks and the list
+          # still lets a race in this repository through.
           #
           # "cases" counts cases and "suites" counts suites. Until this cell
           # reported a case count, both fields counted suites, and a run on which

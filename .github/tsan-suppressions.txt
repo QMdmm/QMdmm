@@ -1,0 +1,112 @@
+# ThreadSanitizer suppressions for the probe leg of ci.yml.
+#
+# The job's TSAN_OPTIONS points here (suppressions=...), and the steps that
+# run the runtime -- the positive control and the test set -- are given the
+# same value on purpose: the control's report is the check that this file does
+# not hide this repository's own races.
+#
+# Every line stands for at least one bucket read off one run on Linux -- run
+# 53017201341 on 81b5390. A bucket is one SUMMARY location: a Qt header and
+# line, or a Qt/GLib library function or offset. A line that did not stand
+# for a bucket in that reading is not here; a run that lands somewhere else
+# shows a nonzero thread-reports and that bucket is read before a line is
+# added. The buckets that reading named were the hand-off payload made
+# visible -- state one thread posts to another -- and no site was a race to
+# repair, which is what makes covering them the accepted cost rather than a
+# cover-up. See the job comment in .github/workflows/ci.yml for the readings
+# behind that.
+#
+# How the runtime matches (compiler-rt's tsan_suppressions.cpp, which GCC's
+# libtsan carries as well; checked with a local probe on that runtime):
+#   race:     the pattern is matched against the function name, the source
+#             file name and the module of every frame of both racing stacks.
+#   race_top: the same fields of the top frame of each racing stack only.
+#   thread:   the frames of the stack that created the leaked thread.
+# A pattern gets an implicit * on both sides; ^ and $ anchor it. A line
+# starting with # is a comment. There are no trailing comments: a pattern is
+# the rest of its line. No called_from_lib line is here, because it would
+# cover every report whose stack touches the Qt library at all -- a wider net
+# than any bucket the reading named.
+
+# --- the racing top frame is inlined from a Qt header (race_top: only) ------
+
+# QArrayDataPointer: data(), constEnd(), deref(), the copy constructor.
+race_top:qarraydatapointer.h
+
+# QString::size() and the lambda its size access goes through.
+race_top:qstring.h
+
+# QtPrivate::FunctorCall<>::call, every specialization in the slot trampoline.
+race_top:qobjectdefs_impl.h
+
+# QHash and QHashPrivate: count(), findBucket(), findBucketWithHash(), and
+# the Span and Bucket accessors. A report matches when either racing stack
+# tops out in the header, so this line also covers reports whose other side
+# tops out in qhash.h: the QArrayDataPointer constructor reports and the
+# qHashEquals<int> report.
+race_top:qhash.h
+
+# QList<int>::size().
+race_top:qlist.h
+
+# --- the racing stack lands in Qt library code or GLib (race:) --------------
+
+# QMetaType::destroy: the free side of a payload whose other side is the
+# atomic deref in qatomic_cxx11.h and qarraydatapointer.h.
+race:QMetaType::destroy
+
+# QCoreApplicationPrivate::sendPostedEvents: delete of a posted event on one
+# thread against its creation on another.
+race:QCoreApplicationPrivate::sendPostedEvents
+
+# QMetaCallEvent::~QMetaCallEvent: the posted call event, the same pair from
+# the other end.
+race:QMetaCallEvent
+
+# libglib-2.0.so.0: the racing frames are inside the library and have no
+# symbol, so the module name is the only name they have.
+race:libglib-2.0.so.0
+
+# QObjectPrivate::~QObjectPrivate: destruction of a QObject's private on one
+# thread against an atomic deref of a member on the other.
+race:QObjectPrivate::~QObjectPrivate
+
+# QObject::~QObject: the buckets inside libQt6Core, and the teardown
+# hand-off in this repository: LogicRunnerP::~LogicRunnerP posts deleteLater
+# for its logic, and the logic thread's stack runs through QObject::~QObject.
+# race: scans the whole racing stack, so the hand-off report is caught by
+# this line as well. Hidden on purpose: that hand-off was the known face of
+# the reading, not a new site.
+race:QObject::~QObject
+
+# QWaitCondition::~QWaitCondition against QWaitCondition::wait.
+race:QWaitCondition
+
+# QObject::moveToThread: the new side of reports whose delete side is an
+# unnamed frame in libQt6Core (offsets 0x286e1c and 0x286e29), on the
+# QQmlThread.
+race:QObject::moveToThread
+
+# QObject::QObject: the new side of the report whose delete side is unnamed in
+# libQt6Network (offset 0xbfaf2). QHostInfo::lookupHostImpl is the same pair
+# for 0xbfb2d. Each deletes, on a pooled thread, a QObject that
+# Socket::connectToHost created on another thread.
+race:QObject::QObject
+race:QHostInfo::lookupHostImpl
+
+# QQmlTypeLoader::load: the new side of the QQmlThread delete at
+# libQt6Qml.so.6+0x4932dd.
+race:QQmlTypeLoader::load
+
+# QPodArrayOps: the QList payload copies that land in this repository,
+# Logic::actionOrderReply (qmdmmlogic.cpp:294) and
+# ServerConnectionP::sendActionOrderRequested (qmdmmserverconnection_p.cpp:585),
+# plus one report at qatomic_cxx11.h:267. These are the known hand-off face:
+# one thread builds the list while the other reads it.
+race:QPodArrayOps
+
+# --- thread leaks -----------------------------------------------------------
+
+# The leak reports' creation stacks end in QThread::start: the QtTest
+# watchdog, pooled threads and QThread.
+thread:QThread::start
