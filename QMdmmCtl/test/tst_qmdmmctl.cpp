@@ -517,6 +517,14 @@ private slots:
     void macService_managerActionsAskLaunchctlForTheAgent();
     void macService_managerActionFailureEndsWithStatusOneAndTheReasonOnStderr();
 #endif
+#ifdef Q_OS_WIN
+    void windowsService_installWritesAWinSWConfigurationBesideThisProgram();
+    void windowsService_uninstallWithNothingInstalled_isRefused();
+    void windowsService_managerActions_refuseWithNoServiceInstalled_data();
+    void windowsService_managerActions_refuseWithNoServiceInstalled();
+    void windowsService_managerActionsFailWhenTheManagerCannotBeAsked_data();
+    void windowsService_managerActionsFailWhenTheManagerCannotBeAsked();
+#endif
 };
 
 void tst_QMdmmCtl::help_printsTheTableAndExitsZero()
@@ -665,9 +673,9 @@ void tst_QMdmmCtl::pageNamesEveryServiceAction()
 // An action `service` names is read, checked and then refused, and it is refused for the reason that
 // is in the way rather than as an unknown word: on a platform whose half is not in the tree yet the
 // description a manager would be told how to start the program from does not exist, so nothing is
-// installed, started, stopped, enabled or disabled. (The Linux and macOS halves are in the tree;
-// the cases whose names begin with linuxService and macService cover them, and this case does not
-// apply there.)
+// installed, started, stopped, enabled or disabled. (The Linux, macOS and Windows halves are in the
+// tree; the cases whose names begin with linuxService, macService and windowsService cover them,
+// and this case does not apply there.)
 //
 // The status is 3 rather than 0 for that reason, and it is what tells this apart from an action that
 // was carried out: a run that printed nothing and came back a success would be a caller believing a
@@ -695,6 +703,9 @@ void tst_QMdmmCtl::theServiceActions_areRecognisedAndRefused()
 #endif
 #ifdef Q_OS_MACOS
     QSKIP("the macOS half writes and removes a plist; see the macService cases");
+#endif
+#ifdef Q_OS_WIN
+    QSKIP("the Windows half writes and removes a WinSW configuration; see the windowsService cases");
 #endif
     QFETCH(QStringList, arguments);
 
@@ -1553,6 +1564,149 @@ void tst_QMdmmCtl::macService_managerActionFailureEndsWithStatusOneAndTheReasonO
     const QString called = u"launchctl bootstrap %1 %2"_s.arg(domain, agentPlistPathUnder(home));
     const QString reason = QString::fromLocal8Bit(started.standardError);
     QVERIFY2(reason.contains(called + u" ended with status 5"_s), qPrintable(reason));
+}
+#endif
+
+#ifdef Q_OS_WIN
+// The Windows half of `service`: `install` writes a WinSW configuration beside this program, and the
+// actions that ask the manager hand the wrapper or `sc` one call each.
+//
+// The cases run with no WinSW wrapper beside the program and never let the service manager do
+// anything, so nothing is registered or started on the machine the suite runs on. What WinSW and
+// the service manager make of the generated configuration is asked on a runner in the workflow
+// that owns that question.
+QString windowsDescriptionPath()
+{
+    return QFileInfo(QString::fromLatin1(QMDMMCTL_EXECUTABLE)).absolutePath() + u"/qmdmm-server.xml"_s;
+}
+
+QString windowsWrapperPath()
+{
+    return QFileInfo(QString::fromLatin1(QMDMMCTL_EXECUTABLE)).absolutePath() + u"/qmdmm-server.exe"_s;
+}
+
+// `install` writes the configuration and then asks the wrapper beside the program to register the
+// service. No wrapper sits there in this tree, so the run ends with status 1 and a reason naming
+// the call that could not be started -- and the configuration is on disk, which is what lets this
+// case read what was written.
+void tst_QMdmmCtl::windowsService_installWritesAWinSWConfigurationBesideThisProgram()
+{
+    if (QFile::exists(windowsWrapperPath()))
+        QSKIP("a WinSW wrapper sits beside the executable; this case needs that place empty");
+
+    const QString descriptionPath = windowsDescriptionPath();
+    const auto cleanedUp [[maybe_unused]] = qScopeGuard([descriptionPath] { QFile::remove(descriptionPath); });
+    QFile::remove(descriptionPath);
+
+    const RunResult result = runCtl({u"service"_s, u"install"_s, u"--control-port"_s, u"7000"_s});
+
+    QCOMPARE(result.exitStatus, QProcess::NormalExit);
+    QCOMPARE(result.exitCode, 1);
+    QVERIFY2(result.standardOutput.isEmpty(), qPrintable(QString::fromLocal8Bit(result.standardOutput)));
+    const QString reason = QString::fromLocal8Bit(result.standardError);
+    QVERIFY2(reason.contains(u"qmdmm-server.exe install could not be started"_s), qPrintable(reason));
+
+    QFile description(descriptionPath);
+    QVERIFY2(description.open(QIODevice::ReadOnly), qPrintable(descriptionPath + u": "_s + description.errorString()));
+    const QString text = QString::fromUtf8(description.readAll());
+
+    // The configuration names the server that sits beside this program. The path is read off the
+    // directory the ctl executable was found in when install ran, not off the tree it was built in,
+    // so in the build tree it is the directory the built executable is written to.
+    const QString serverPath = QFileInfo(QString::fromLatin1(QMDMMCTL_EXECUTABLE)).absolutePath() + u"/QMdmmServer6.exe"_s;
+    QVERIFY2(text.contains(u"  <id>qmdmm-server</id>\n"_s), qPrintable(text));
+    QVERIFY2(text.contains(u"  <executable>"_s + serverPath + u"</executable>\n"_s), qPrintable(text));
+    QVERIFY2(text.contains(u"  <arguments>--control-port 7000</arguments>\n"_s), qPrintable(text));
+    QVERIFY2(text.contains(u"  <startmode>Manual</startmode>\n"_s), qPrintable(text));
+}
+
+// With no configuration beside the program there is no service this program installed, so
+// `uninstall` is refused before anything is asked: status 3, nothing on stdout, and a reason that
+// names the file it looked for.
+void tst_QMdmmCtl::windowsService_uninstallWithNothingInstalled_isRefused()
+{
+    const QString descriptionPath = windowsDescriptionPath();
+    const auto cleanedUp [[maybe_unused]] = qScopeGuard([descriptionPath] { QFile::remove(descriptionPath); });
+    QFile::remove(descriptionPath);
+
+    const RunResult result = runCtl({u"service"_s, u"uninstall"_s});
+
+    QCOMPARE(result.exitStatus, QProcess::NormalExit);
+    QCOMPARE(result.exitCode, 3);
+    QVERIFY2(result.standardOutput.isEmpty(), qPrintable(QString::fromLocal8Bit(result.standardOutput)));
+    const QString reason = QString::fromLocal8Bit(result.standardError);
+    QVERIFY2(reason.contains(u"no service is installed"_s), qPrintable(reason));
+    QVERIFY2(reason.contains(descriptionPath), qPrintable(reason));
+}
+
+// The actions that ask the manager need a configuration to ask about. With none installed they are
+// refused before anything is asked, the same way for each: status 3, nothing on stdout, and a
+// reason that names both the action and the file it looked for.
+void tst_QMdmmCtl::windowsService_managerActions_refuseWithNoServiceInstalled_data()
+{
+    QTest::addColumn<QString>("action");
+    QTest::newRow("start") << u"start"_s;
+    QTest::newRow("stop") << u"stop"_s;
+    QTest::newRow("enable") << u"enable"_s;
+    QTest::newRow("disable") << u"disable"_s;
+}
+
+void tst_QMdmmCtl::windowsService_managerActions_refuseWithNoServiceInstalled()
+{
+    QFETCH(QString, action);
+
+    const QString descriptionPath = windowsDescriptionPath();
+    const auto cleanedUp [[maybe_unused]] = qScopeGuard([descriptionPath] { QFile::remove(descriptionPath); });
+    QFile::remove(descriptionPath);
+
+    const RunResult result = runCtl({u"service"_s, action});
+
+    QCOMPARE(result.exitStatus, QProcess::NormalExit);
+    QCOMPARE(result.exitCode, 3);
+    QVERIFY2(result.standardOutput.isEmpty(), qPrintable(QString::fromLocal8Bit(result.standardOutput)));
+
+    const QString reason = QString::fromLocal8Bit(result.standardError);
+    QVERIFY2(reason.contains(u"no service is installed"_s), qPrintable(reason));
+    QVERIFY2(reason.contains(action), qPrintable(reason));
+    QVERIFY2(reason.contains(descriptionPath), qPrintable(reason));
+}
+
+// With a configuration present the manager actions go on to ask for something. No wrapper sits
+// beside the program in this tree and no service of that id is registered, so each call comes back
+// non-zero: start and stop fail to start the wrapper, and enable and disable reach `sc`, which
+// reports that the service does not exist. Each ends the run with status 1, nothing on stdout, and
+// a line on stderr naming the action and the call that failed.
+void tst_QMdmmCtl::windowsService_managerActionsFailWhenTheManagerCannotBeAsked_data()
+{
+    QTest::addColumn<QString>("action");
+    QTest::addColumn<QString>("call");
+    QTest::newRow("start") << u"start"_s << u"qmdmm-server.exe start"_s;
+    QTest::newRow("stop") << u"stop"_s << u"qmdmm-server.exe stop"_s;
+    QTest::newRow("enable") << u"enable"_s << u"sc config qmdmm-server start= auto"_s;
+    QTest::newRow("disable") << u"disable"_s << u"sc config qmdmm-server start= demand"_s;
+}
+
+void tst_QMdmmCtl::windowsService_managerActionsFailWhenTheManagerCannotBeAsked()
+{
+    QFETCH(QString, action);
+    QFETCH(QString, call);
+
+    const QString descriptionPath = windowsDescriptionPath();
+    const auto cleanedUp [[maybe_unused]] = qScopeGuard([descriptionPath] { QFile::remove(descriptionPath); });
+
+    QFile description(descriptionPath);
+    QVERIFY2(description.open(QIODevice::WriteOnly | QIODevice::Truncate), qPrintable(descriptionPath + u": "_s + description.errorString()));
+    description.write("<service/>\n");
+    description.close();
+
+    const RunResult result = runCtl({u"service"_s, action});
+
+    QCOMPARE(result.exitStatus, QProcess::NormalExit);
+    QCOMPARE(result.exitCode, 1);
+    QVERIFY2(result.standardOutput.isEmpty(), qPrintable(QString::fromLocal8Bit(result.standardOutput)));
+
+    const QString reason = QString::fromLocal8Bit(result.standardError);
+    QVERIFY2(reason.contains(u"service %1: %2 "_s.arg(action, call)), qPrintable(reason));
 }
 #endif
 

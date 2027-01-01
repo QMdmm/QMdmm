@@ -108,6 +108,13 @@ LaunchAgent plist for the server beside this program and the port it was given u
 ~/Library/LaunchAgents, uninstall removes that file again, and the other actions ask launchctl
 to load, unload, enable or disable the agent.
 )"_s;
+#elif defined(Q_OS_WIN)
+    text += uR"(A service action hands the server to the Windows service manager through WinSW:
+install writes a WinSW configuration for the server beside this program and the port it was
+given and has the WinSW wrapper beside this program register the service, uninstall asks the
+wrapper to remove it again and removes the configuration, start and stop ask the wrapper to
+start or stop it, and enable and disable set with sc whether the service starts on boot.
+)"_s;
 #else
     text += uR"(A service action is read and checked and then refused: this build writes no
 description for a service manager to start the program from, so nothing is installed, started or
@@ -171,20 +178,16 @@ const ServiceAction *serviceActionNamed(const QString &name)
     return nullptr;
 }
 
-#if !defined(Q_OS_LINUX) && !defined(Q_OS_MACOS)
+#if !defined(Q_OS_LINUX) && !defined(Q_OS_MACOS) && !defined(Q_OS_WIN)
 // The form a service description takes on the platform this was built for.
 //
 // Named rather than counted or guessed: what is missing is a different file on each platform, and a
-// reader who is told which one to look for can tell whether it is still missing. The Linux and
-// macOS halves are in the tree (see their sections below), so this naming is the refusal's and is
-// compiled out there.
+// reader who is told which one to look for can tell whether it is still missing. The Linux, macOS
+// and Windows halves are in the tree (see their sections below), so this naming is the refusal's
+// and is compiled out there.
 constexpr const char *descriptionThisPlatformTakes()
 {
-#ifdef Q_OS_WIN
-    return "a WinSW configuration";
-#else
     return "a description in that platform's own form";
-#endif
 }
 
 // Where an action ends for now, and why it ends by refusing rather than by reporting success.
@@ -211,7 +214,7 @@ constexpr const char *descriptionThisPlatformTakes()
 }
 #endif
 
-#if defined(Q_OS_LINUX) || defined(Q_OS_MACOS)
+#if defined(Q_OS_LINUX) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
 // What a service action ends with once it went as far as writing the file or asking the manager
 // and that did not work out. Distinct from 3, which is the status of a run turned back before
 // anything was written or asked.
@@ -247,6 +250,19 @@ void askServiceManager(const QString &actionName, const QString &called, const Q
 
     if (manager.exitStatus() != QProcess::NormalExit || manager.exitCode() != 0)
         giveUp(u"service %1: %2 ended with status %3"_s.arg(actionName, called).arg(manager.exitCode()), exitServiceNotDone);
+}
+
+// The text of a string element of an XML description -- a plist or a WinSW configuration.
+//
+// Both formats carry text between XML delimiters, so a character that starts an entity or opens or
+// closes a tag -- `&`, `<`, `>` -- is escaped rather than written through: a directory name may
+// contain any of them.
+QString xmlText(QString text)
+{
+    text.replace(u'&', u"&amp;"_s);
+    text.replace(u'<', u"&lt;"_s);
+    text.replace(u'>', u"&gt;"_s);
+    return text;
 }
 #endif
 
@@ -407,19 +423,6 @@ QString macosServerPath()
     return QDir(QCoreApplication::applicationDirPath()).absoluteFilePath(u"QMdmmServer6"_s);
 }
 
-// The text of a string element of the plist.
-//
-// The property list format carries text between XML delimiters, so a character that starts an
-// entity or opens or closes a tag -- `&`, `<`, `>` -- is escaped rather than written through: a
-// directory name may contain any of them.
-QString macosPlistText(QString text)
-{
-    text.replace(u'&', u"&amp;"_s);
-    text.replace(u'<', u"&lt;"_s);
-    text.replace(u'>', u"&gt;"_s);
-    return text;
-}
-
 // What the plist holds: an agent that runs the server with the port install was given, started
 // when launchd loads it.
 //
@@ -437,7 +440,7 @@ QByteArray macosAgentText(std::uint16_t port)
     text += u"    <string>%1</string>\n"_s.arg(QLatin1String(macosAgentLabel));
     text += u"    <key>ProgramArguments</key>\n"_s;
     text += u"    <array>\n"_s;
-    text += u"        <string>%1</string>\n"_s.arg(macosPlistText(macosServerPath()));
+    text += u"        <string>%1</string>\n"_s.arg(xmlText(macosServerPath()));
     text += u"        <string>--control-port</string>\n"_s;
     text += u"        <string>%1</string>\n"_s.arg(static_cast<int>(port));
     text += u"    </array>\n"_s;
@@ -503,6 +506,134 @@ int runMacosService(const QString &actionName, bool installs, std::uint16_t port
     } else {
         askServiceManager(actionName, u"launchctl %1 %2"_s.arg(actionName, agent), u"launchctl"_s, QStringList {actionName, agent});
     }
+    return 0;
+}
+#endif
+
+#ifdef Q_OS_WIN
+// The Windows half of `service`: a WinSW configuration and the calls that hand the server to the
+// Windows service manager through WinSW.
+//
+// The configuration is the whole of what this program writes. WinSW is the wrapper the service
+// manager starts, and it is neither part of this tree nor of a build: a WinSW executable renamed
+// `qmdmm-server.exe` sits beside this program, discovers the configuration of the same name beside
+// itself, and is asked to register the service, remove it again, start it and stop it. Whether the
+// service starts on boot is the start mode the service manager holds, which enable and disable set
+// through `sc`. Nothing here forks or watches anything: WinSW is what runs the server, and the
+// service manager is what starts it.
+
+// The id the service is known by, and the name both the configuration and the wrapper beside this
+// program carry.
+//
+// Written down once: install writes the configuration of this name, uninstall removes it, the
+// wrapper reads it because it carries the same name, and the wrapper calls name the service by it.
+constexpr const char *windowsServiceId = "qmdmm-server";
+
+// The directory the configuration and the wrapper live in: the one this program sits in, where the
+// server sits too.
+QString windowsServiceDirectory()
+{
+    return QCoreApplication::applicationDirPath();
+}
+
+QString windowsDescriptionPath()
+{
+    return windowsServiceDirectory() + u"/"_s + QLatin1String(windowsServiceId) + u".xml"_s;
+}
+
+// Where the WinSW wrapper is looked for. WinSW discovers its configuration by its own name, so the
+// wrapper beside this program carries the service id and the name of the configuration as well.
+QString windowsWrapperPath()
+{
+    return windowsServiceDirectory() + u"/"_s + QLatin1String(windowsServiceId) + u".exe"_s;
+}
+
+// The server this program names in the configuration: the program of that name sitting beside this
+// one. Resolved when install runs rather than baked in at build time as a prefix, the same as the
+// other halves: a tree that was moved after it was built still names where it is now.
+QString windowsServerPath()
+{
+    return QDir(windowsServiceDirectory()).absoluteFilePath(u"QMdmmServer6.exe"_s);
+}
+
+// What the configuration holds: the service WinSW is to host, running the server with the port
+// install was given.
+//
+// The start mode is Manual, so registering the service does not also make it start on boot: that
+// is what enable and disable are for, the same division the Linux unit has between being written
+// and being enabled. The configuration says nothing about restarting the server, for the reason
+// the Linux unit names no Restart= and the plist carries no KeepAlive.
+QByteArray windowsConfigText(std::uint16_t port)
+{
+    QString text;
+    text += u"<service>\n"_s;
+    text += u"  <id>%1</id>\n"_s.arg(QLatin1String(windowsServiceId));
+    text += u"  <name>QMdmm server</name>\n"_s;
+    text += u"  <description>QMdmm server</description>\n"_s;
+    text += u"  <executable>%1</executable>\n"_s.arg(xmlText(windowsServerPath()));
+    text += u"  <arguments>--control-port %1</arguments>\n"_s.arg(static_cast<int>(port));
+    text += u"  <startmode>Manual</startmode>\n"_s;
+    text += u"</service>\n"_s;
+    return text.toUtf8();
+}
+
+// Carries out a service action on Windows.
+//
+// `installs` is the action the parameters belong to. The configuration is the whole of what this
+// program writes: install writes it and then asks the wrapper to register the service, uninstall
+// asks the wrapper to remove the service and then removes the configuration, and the actions that
+// ask the manager look for the configuration first -- with none there is no service this program
+// installed, so they are refused before anything is asked. A wrapper that cannot be started is
+// reported like any other failed manager call, and the configuration install wrote stays where it
+// was written.
+int runWindowsService(const QString &actionName, bool installs, std::uint16_t port)
+{
+    const QString descriptionPath = windowsDescriptionPath();
+    const QString wrapperPath = windowsWrapperPath();
+    const QString wrapperCalled = QLatin1String(windowsServiceId) + u".exe"_s;
+
+    if (installs) {
+        QFile description(descriptionPath);
+        if (!description.open(QIODevice::WriteOnly | QIODevice::Truncate))
+            giveUp(u"service install: could not write %1: %2"_s.arg(descriptionPath, description.errorString()), exitServiceNotDone);
+
+        const QByteArray text = windowsConfigText(port);
+        if (description.write(text) != text.size() || !description.flush())
+            giveUp(u"service install: could not write %1: %2"_s.arg(descriptionPath, description.errorString()), exitServiceNotDone);
+        description.close();
+
+        askServiceManager(actionName, wrapperCalled + u" install"_s, wrapperPath, QStringList {u"install"_s});
+
+        std::cout << qPrintable(u"installed %1"_s.arg(descriptionPath)) << '\n' << std::flush;
+        return 0;
+    }
+
+    if (!QFile::exists(descriptionPath))
+        reject(u"service %1: no service is installed -- nothing at %2."_s.arg(actionName, descriptionPath));
+
+    if (actionName == u"uninstall"_s) {
+        askServiceManager(actionName, wrapperCalled + u" uninstall"_s, wrapperPath, QStringList {u"uninstall"_s});
+
+        if (!QFile::remove(descriptionPath))
+            giveUp(u"service uninstall: could not remove %1."_s.arg(descriptionPath), exitServiceNotDone);
+
+        std::cout << qPrintable(u"uninstalled %1"_s.arg(descriptionPath)) << '\n' << std::flush;
+        return 0;
+    }
+
+    // start and stop are the wrapper's own verbs: each asks the service manager for the same thing
+    // and reports back how the call went.
+    if (actionName == u"start"_s || actionName == u"stop"_s) {
+        askServiceManager(actionName, wrapperCalled + u" "_s + actionName, wrapperPath, QStringList {actionName});
+        return 0;
+    }
+
+    // enable and disable are not wrapper verbs: whether a service starts on boot is the start mode
+    // the service manager holds for it, which `sc config` sets. `start=` is one word of that
+    // command line and the mode another, and they are passed as such.
+    const QString startMode = actionName == u"enable"_s ? u"auto"_s : u"demand"_s;
+    askServiceManager(actionName, u"sc config %1 start= %2"_s.arg(QLatin1String(windowsServiceId), startMode), u"sc.exe"_s,
+                      QStringList {u"config"_s, QLatin1String(windowsServiceId), u"start="_s, startMode});
     return 0;
 }
 #endif
@@ -724,6 +855,8 @@ int main(int argc, char *argv[])
         return runLinuxService(actionName, false, 0);
 #elif defined(Q_OS_MACOS)
         return runMacosService(actionName, false, 0);
+#elif defined(Q_OS_WIN)
+        return runWindowsService(actionName, false, 0);
 #else
         stopWhereThePlatformHalfWouldBegin(u"%1, which would be carried out through that description"_s.arg(actionName));
 #endif
@@ -736,6 +869,8 @@ int main(int argc, char *argv[])
     return runLinuxService(actionName, true, readControlPort(portText));
 #elif defined(Q_OS_MACOS)
     return runMacosService(actionName, true, readControlPort(portText));
+#elif defined(Q_OS_WIN)
+    return runWindowsService(actionName, true, readControlPort(portText));
 #else
     stopWhereThePlatformHalfWouldBegin(u"%1 --control-port %2, whose parameters that description would hold"_s.arg(actionName).arg(static_cast<int>(readControlPort(portText))));
 #endif

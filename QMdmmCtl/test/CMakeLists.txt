@@ -58,4 +58,4 @@ add_test(NAME "QMdmmCtl - ctl cli - Qt6" COMMAND tst_qmdmmctl6 "-o" "-,txt" "-o"
 # short-lived processes and socket exchanges, so the waits the suite runs are the larger: the
 # helpers are counted once per call the cases write for them, and that sum, rounded up to a
 # whole minute, is the bound below. check-wait-bounds.py prints the sum beside this bound.
-set_tests_properties("QMdmmCtl - ctl cli - Qt6" PROPERTIES TIMEOUT 3840)
+set_tests_properties("QMdmmCtl - ctl cli - Qt6" PROPERTIES TIMEOUT 4320)

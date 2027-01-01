@@ -1,0 +1,218 @@
+name: Service (Windows)
+
+#
+# The one leg that runs the Windows half of `QMdmmCtl service` the way the
+# entry asks for: a WinSW configuration written by `install` beside the ctl
+# executable, registered with the service manager by a WinSW wrapper beside it,
+# a server started through the wrapper, and stopped from the service manager's
+# side with the process seen to be gone.
+#
+# Dispatched by hand rather than on push. The case has to register a service
+# with the machine's service manager, and a push-triggered job has no business
+# doing that for every commit; the configuration half is exercised on every push
+# by the ctl suite in `ci.yml` instead, which never asks a wrapper or a manager
+# for anything.
+#
+# WinSW is neither part of this tree nor built from it: the job fetches the
+# release executable named below, checks its checksum, and puts it beside the
+# ctl executable under the name the configuration is written for. That name is
+# `qmdmm-server.exe` because WinSW discovers the configuration with the same
+# base name beside itself.
+#
+# The runner's session is probed for elevation first: WinSW registers a service
+# with the service manager and asks for elevation when it does not have it, and
+# a non-elevated session has nothing to answer that request with. Where the
+# session is elevated the run takes the manager path. Where it is not, the run
+# says so and stops -- nothing is registered.
+#
+on:
+  workflow_dispatch:
+
+jobs:
+  service:
+    name: Service (windows-latest)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          path: QMdmm
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          # The same version, architecture and backend as the windows job of
+          # ci.yml: 6.12 on the one backend that can reach its Windows package
+          # folders, the pinned upstream commit that learned their layout, and
+          # WebSockets as the one add-on module QMdmmNetworking links against.
+          version: '6.12.*'
+          aqtsource: 'git+https://github.com/miurahr/aqtinstall.git@076e1659807d0b362a3ed684d54c2e9c775eb9c7'
+          arch: win64_msvc2022_64
+          modules: 'qtwebsockets'
+
+      - name: Configure
+        run: |
+          cmake -B build -S QMdmm -A x64 \
+            -DBUILD_TESTING=OFF \
+            -DQMDMM_EXPORT_PRIVATE=NO \
+            -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR"
+
+      # Only the programs the case drives are built.
+      - name: Build
+        run: cmake --build build --config Release --target QMdmmCtl6 QMdmmServer6 --parallel
+
+      #
+      # QMdmmCtl6 and QMdmmServer6 land in one directory in the build tree, and
+      # the wrapper goes there too: that is the layout `install` resolves the
+      # server and the wrapper from.
+      #
+      - name: Put the WinSW wrapper beside the programs
+        run: |
+          set -euo pipefail
+          bin="$(dirname "$(find build -name QMdmmCtl6.exe | head -1)")"
+          echo "programs in ${bin}"
+          winsw_version=v2.15.0
+          winsw_sha256=224bc2a25e9a7897cd465fa77e1e042d8fe317e48ab45c6f8ae1f15452f8f99a
+          curl -fsSL -o "${RUNNER_TEMP}/WinSW-x64.exe" \
+            "https://github.com/winsw/winsw/releases/download/${winsw_version}/WinSW-x64.exe"
+          echo "${winsw_sha256}  ${RUNNER_TEMP}/WinSW-x64.exe" | sha256sum -c -
+          cp "${RUNNER_TEMP}/WinSW-x64.exe" "${bin}/qmdmm-server.exe"
+          ls -l "${bin}"
+
+      - name: Probe elevation
+        id: probe
+        run: |
+          if powershell -NoProfile -Command 'if (([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { exit 0 } else { exit 1 }'; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+            echo "the job session is elevated; WinSW can register the service"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "the job session is not elevated; WinSW cannot register the service from it"
+          fi
+
+      - name: Install the configuration
+        if: steps.probe.outputs.available == 'true'
+        run: |
+          set -euo pipefail
+          bin="$(dirname "$(find build -name QMdmmCtl6.exe | head -1)")"
+          ctl="${bin}/QMdmmCtl6.exe"
+          config="${bin}/qmdmm-server.xml"
+
+          "${ctl}" service install --control-port 7912
+          test -f "${config}"
+          cat "${config}"
+
+          #
+          # The service manager knows the service the wrapper registered. The
+          # wrapper is the service host, so the name queried is the service id
+          # the configuration carries.
+          #
+          sc.exe query qmdmm-server
+
+      - name: Enable and disable set the start mode
+        if: steps.probe.outputs.available == 'true'
+        run: |
+          set -euo pipefail
+          bin="$(dirname "$(find build -name QMdmmCtl6.exe | head -1)")"
+          ctl="${bin}/QMdmmCtl6.exe"
+
+          "${ctl}" service enable
+          sc.exe qc qmdmm-server
+          sc.exe qc qmdmm-server | grep -q 'AUTO_START'
+
+          "${ctl}" service disable
+          sc.exe qc qmdmm-server
+          sc.exe qc qmdmm-server | grep -q 'DEMAND_START'
+
+      - name: Start through the manager and stop from its side
+        if: steps.probe.outputs.available == 'true'
+        run: |
+          set -euo pipefail
+          bin="$(dirname "$(find build -name QMdmmCtl6.exe | head -1)")"
+          ctl="${bin}/QMdmmCtl6.exe"
+          config="${bin}/qmdmm-server.xml"
+          port=7912
+          service=qmdmm-server
+
+          "${ctl}" service start
+
+          running=false
+          for attempt in $(seq 1 60); do
+            if sc.exe query "${service}" | grep -q 'RUNNING'; then
+              running=true
+              break
+            fi
+            sleep 0.5
+          done
+          sc.exe query "${service}"
+          test "${running}" = true
+
+          #
+          # The server is up when its control plane answers the tool: retry the
+          # question for a short while rather than checking the process alone.
+          #
+          answered=false
+          for attempt in $(seq 1 100); do
+            if "${ctl}" status --control-port "${port}" > "${RUNNER_TEMP}/status.json" 2>/dev/null; then
+              answered=true
+              break
+            fi
+            sleep 0.3
+          done
+          cat "${RUNNER_TEMP}/status.json"
+          test "${answered}" = true
+
+          #
+          # The server the wrapper launched is the child that matters: it is
+          # the process the entry is about, and it is what stopping from the
+          # manager's side has to see gone. Its pid is read from the process
+          # list rather than from the service, which reports the wrapper's.
+          #
+          pid="$(powershell -NoProfile -Command '(Get-Process -Name QMdmmServer6).Id')"
+          echo "server pid ${pid}"
+          test -n "${pid}"
+
+          #
+          # Stopped from the service manager's side, not through the tool:
+          # what is being checked is the configuration the tool wrote and the
+          # wrapper the manager started from it.
+          #
+          sc.exe stop "${service}"
+
+          stopped=false
+          for attempt in $(seq 1 60); do
+            if sc.exe query "${service}" | grep -q 'STOPPED'; then
+              stopped=true
+              break
+            fi
+            sleep 0.5
+          done
+          sc.exe query "${service}"
+          test "${stopped}" = true
+
+          powershell -NoProfile -Command "\$deadline = (Get-Date).AddSeconds(30); while ((Get-Date) -lt \$deadline) { if (-not (Get-Process -Id ${pid} -ErrorAction SilentlyContinue)) { exit 0 }; Start-Sleep -Milliseconds 300 }; exit 1"
+
+          if "${ctl}" status --control-port "${port}" > /dev/null 2>&1; then
+            echo "::error::the control plane still answered after the service manager stopped the service"
+            exit 1
+          fi
+
+          "${ctl}" service uninstall
+          test ! -f "${config}"
+
+          if sc.exe query "${service}" > /dev/null 2>&1; then
+            echo "::error::the service is still registered after the wrapper was asked to remove it"
+            exit 1
+          fi
+
+      #
+      # The degraded path the job's own note describes: no elevated session, so
+      # WinSW cannot register a service here and nothing was registered.
+      #
+      - name: Degraded path, without an elevated session
+        if: steps.probe.outputs.available != 'true'
+        run: |
+          echo "degraded: the job session is not elevated, so WinSW cannot register the service; nothing was installed"

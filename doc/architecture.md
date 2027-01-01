@@ -137,7 +137,9 @@ socket, and replays the notifies the client missed so its mirror converges
   the manager name that unit to `systemctl --user`; on macOS `install` writes a
   LaunchAgent plist for the same server and port under
   `~/Library/LaunchAgents`, `uninstall` removes it, and the actions that ask
-  the manager name that agent to `launchctl`. On Windows the description a
-  manager is told how to start the program from is not in the tree yet, and
-  each action there is read and refused. It starts nothing, keeps no state and
-  takes no part in a game.
+  the manager name that agent to `launchctl`. On Windows `install` writes a
+  WinSW configuration beside this program for the same server and port and asks
+  a WinSW wrapper sitting there to register the service, `uninstall` asks the
+  wrapper to remove it and removes the configuration, `start` and `stop` are the
+  wrapper's own verbs, and `enable` and `disable` set the service's start mode
+  through `sc`. It starts nothing, keeps no state and takes no part in a game.
