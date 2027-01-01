@@ -65,6 +65,24 @@ jobs:
         run: cmake --build build --config Release --target QMdmmCtl6 QMdmmServer6 --parallel
 
       #
+      # A service is started by the service manager, not by this job: it runs
+      # in the machine's environment, which carries neither the job's PATH to
+      # the Qt bin directory nor the variables the Qt action adds. The server's
+      # Qt runtime therefore goes beside it, the way a packaged install
+      # carries it, so the server the wrapper launches finds its libraries.
+      #
+      - name: Deploy the Qt runtime beside the programs
+        run: |
+          set -euo pipefail
+          bin="$(dirname "$(find build -name QMdmmCtl6.exe | head -1)")"
+          deployqt="${QT_ROOT_DIR}/bin/windeployqt.exe"
+          if [ ! -x "${deployqt}" ]; then
+            deployqt="${QT_ROOT_DIR}/bin/windeployqt6.exe"
+          fi
+          "${deployqt}" --release --no-translations --no-compiler-runtime "${bin}/QMdmmServer6.exe"
+          ls -l "${bin}"
+
+      #
       # QMdmmCtl6 and QMdmmServer6 land in one directory in the build tree, and
       # the wrapper goes there too: that is the layout `install` resolves the
       # server and the wrapper from.
