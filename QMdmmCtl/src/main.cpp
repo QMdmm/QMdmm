@@ -268,34 +268,37 @@ QByteArray linuxUnitText(std::uint16_t port)
 constexpr int exitServiceNotDone = 1;
 
 // What one call to the user manager is given to be started and to finish, in milliseconds. The
-// call is one request about one unit; a manager that has not answered within this is one this
+// call is one request to the manager; a manager that has not answered within this is one this
 // program stops waiting for rather than leaving its caller to hang on, and the reason goes to
 // stderr like every other failure here.
 constexpr int managerCallWithinMs = 30000;
 
 // Hands one request to systemd --user and reads back how it went.
 //
-// The manager's own streams are passed straight through: what it says about a unit is what names
-// the reason it would not act on it, and repeating it here would only be a second rendering. One
-// call, awaited, and the status it gave back decides whether this run ends with 0 or reports the
-// refusal on stderr.
-void askUserManager(const QString &actionName, const QString &verb)
+// `arguments` is what follows `systemctl --user`: daemon-reload takes no unit name, while the
+// action asked for takes the unit as its operand. The manager's own streams are passed straight
+// through: what it says about a unit is what names the reason it would not act on it, and
+// repeating it here would only be a second rendering. One call, awaited, and the status it gave
+// back decides whether this run ends with 0 or reports the refusal on stderr.
+void askUserManager(const QString &actionName, const QStringList &arguments)
 {
+    const QString called = u"systemctl --user "_s + arguments.join(u' ');
+
     QProcess manager;
     manager.setProcessChannelMode(QProcess::ForwardedChannels);
-    manager.start(u"systemctl"_s, QStringList {u"--user"_s, verb, QLatin1String(linuxUnitName)});
+    manager.start(u"systemctl"_s, QStringList {u"--user"_s} + arguments);
 
     if (!manager.waitForStarted(managerCallWithinMs))
-        giveUp(u"service %1: systemctl --user %2 could not be started: %3"_s.arg(actionName, verb, manager.errorString()), exitServiceNotDone);
+        giveUp(u"service %1: %2 could not be started: %3"_s.arg(actionName, called, manager.errorString()), exitServiceNotDone);
 
     if (!manager.waitForFinished(managerCallWithinMs)) {
         manager.kill();
         manager.waitForFinished();
-        giveUp(u"service %1: systemctl --user %2 did not finish within %3 ms"_s.arg(actionName, verb).arg(managerCallWithinMs), exitServiceNotDone);
+        giveUp(u"service %1: %2 did not finish within %3 ms"_s.arg(actionName, called).arg(managerCallWithinMs), exitServiceNotDone);
     }
 
     if (manager.exitStatus() != QProcess::NormalExit || manager.exitCode() != 0)
-        giveUp(u"service %1: systemctl --user %2 ended with status %3"_s.arg(actionName, verb).arg(manager.exitCode()), exitServiceNotDone);
+        giveUp(u"service %1: %2 ended with status %3"_s.arg(actionName, called).arg(manager.exitCode()), exitServiceNotDone);
 }
 
 // Carries out a service action on Linux.
@@ -340,10 +343,10 @@ int runLinuxService(const QString &actionName, bool installs, std::uint16_t port
     }
 
     // start, stop, enable and disable: the manager is asked to read its unit files again so that
-    // the unit install wrote is one it knows, and then for the action named. Both are the manager's
-    // own verbs; what this program adds is only the unit name.
-    askUserManager(actionName, u"daemon-reload"_s);
-    askUserManager(actionName, actionName);
+    // the unit install wrote is one it knows, and then for the action named. daemon-reload takes
+    // no unit name, so that call hands over its verb alone; the action call names the unit too.
+    askUserManager(actionName, QStringList {u"daemon-reload"_s});
+    askUserManager(actionName, QStringList {actionName, QLatin1String(linuxUnitName)});
     return 0;
 }
 #endif

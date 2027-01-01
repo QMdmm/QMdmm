@@ -483,6 +483,8 @@ private slots:
     void linuxService_uninstallRemovesTheUnitItWrote();
     void linuxService_managerActions_refuseWithNoServiceInstalled_data();
     void linuxService_managerActions_refuseWithNoServiceInstalled();
+    void linuxService_managerActionsAskDaemonReloadWithoutAUnitThenTheAction();
+    void linuxService_managerActionFailureEndsWithStatusOneAndTheReasonOnStderr();
 #endif
 };
 
@@ -1225,6 +1227,100 @@ void tst_QMdmmCtl::linuxService_managerActions_refuseWithNoServiceInstalled()
     QVERIFY2(reason.contains(u"no service is installed"_s), qPrintable(reason));
     QVERIFY2(reason.contains(action), qPrintable(reason));
     QVERIFY2(reason.contains(unitPathUnder(configHome.path())), qPrintable(reason));
+}
+
+// A stand-in for `systemctl` on PATH: it appends the arguments of each call to the file named by
+// QMDMM_SYSTEMCTL_LOG, lets daemon-reload succeed, and exits with QMDMM_SYSTEMCTL_STATUS for the
+// other calls (0 when unset).
+//
+// With it a case can see what the Linux half asks the user manager for without a user manager on
+// the machine the suite runs on.
+bool placeStandInSystemctl(const QString &directory, QString *error)
+{
+    if (!QDir(directory).mkpath(u"bin"_s)) {
+        *error = u"could not create "_s + directory + u"/bin"_s;
+        return false;
+    }
+
+    QFile script(directory + u"/bin/systemctl"_s);
+    if (!script.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        *error = script.errorString();
+        return false;
+    }
+
+    const QByteArray body = "#!/bin/sh\n"
+                            "printf '%s\\n' \"$*\" >> \"${QMDMM_SYSTEMCTL_LOG}\"\n"
+                            "case \"$2\" in\n"
+                            "  daemon-reload) exit 0;;\n"
+                            "esac\n"
+                            "exit \"${QMDMM_SYSTEMCTL_STATUS:-0}\"\n";
+    if (script.write(body) != body.size() || !script.flush()) {
+        *error = script.errorString();
+        return false;
+    }
+    script.close();
+
+    if (!script.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner)) {
+        *error = u"could not make "_s + script.fileName() + u" executable"_s;
+        return false;
+    }
+    return true;
+}
+
+// What a manager action asks `systemctl --user` for: daemon-reload with no unit name (that verb
+// takes none), then the action with the unit name as its operand.
+void tst_QMdmmCtl::linuxService_managerActionsAskDaemonReloadWithoutAUnitThenTheAction()
+{
+    QTemporaryDir scratch;
+    QVERIFY(scratch.isValid());
+    QString error;
+    QVERIFY2(placeStandInSystemctl(scratch.path(), &error), qPrintable(error));
+
+    const QString configHome = scratch.path() + u"/config"_s;
+    QProcessEnvironment environment = ctlEnvironment(configHome);
+    environment.insert(u"PATH"_s, scratch.path() + u"/bin:"_s + environment.value(u"PATH"_s));
+    const QString logPath = scratch.path() + u"/calls.txt"_s;
+    environment.insert(u"QMDMM_SYSTEMCTL_LOG"_s, logPath);
+
+    const RunResult installed = runCtl({u"service"_s, u"install"_s, u"--control-port"_s, u"7000"_s}, environment);
+    QCOMPARE(installed.exitStatus, QProcess::NormalExit);
+    QCOMPARE(installed.exitCode, 0);
+
+    const RunResult started = runCtl({u"service"_s, u"start"_s}, environment);
+    QCOMPARE(started.exitStatus, QProcess::NormalExit);
+    QCOMPARE(started.exitCode, 0);
+
+    QFile log(logPath);
+    QVERIFY2(log.open(QIODevice::ReadOnly), qPrintable(logPath + u": "_s + log.errorString()));
+    QCOMPARE(QString::fromUtf8(log.readAll()), u"--user daemon-reload\n--user start qmdmm-server.service\n"_s);
+}
+
+// A manager call that comes back non-zero ends the run with status 1 and a line on stderr naming
+// the call and its status; stdout stays empty.
+void tst_QMdmmCtl::linuxService_managerActionFailureEndsWithStatusOneAndTheReasonOnStderr()
+{
+    QTemporaryDir scratch;
+    QVERIFY(scratch.isValid());
+    QString error;
+    QVERIFY2(placeStandInSystemctl(scratch.path(), &error), qPrintable(error));
+
+    const QString configHome = scratch.path() + u"/config"_s;
+    QProcessEnvironment environment = ctlEnvironment(configHome);
+    environment.insert(u"PATH"_s, scratch.path() + u"/bin:"_s + environment.value(u"PATH"_s));
+    environment.insert(u"QMDMM_SYSTEMCTL_LOG"_s, scratch.path() + u"/calls.txt"_s);
+    environment.insert(u"QMDMM_SYSTEMCTL_STATUS"_s, u"5"_s);
+
+    const RunResult installed = runCtl({u"service"_s, u"install"_s, u"--control-port"_s, u"7000"_s}, environment);
+    QCOMPARE(installed.exitStatus, QProcess::NormalExit);
+    QCOMPARE(installed.exitCode, 0);
+
+    const RunResult enabled = runCtl({u"service"_s, u"enable"_s}, environment);
+    QCOMPARE(enabled.exitStatus, QProcess::NormalExit);
+    QCOMPARE(enabled.exitCode, 1);
+    QVERIFY2(enabled.standardOutput.isEmpty(), qPrintable(QString::fromLocal8Bit(enabled.standardOutput)));
+
+    const QString reason = QString::fromLocal8Bit(enabled.standardError);
+    QVERIFY2(reason.contains(u"systemctl --user enable qmdmm-server.service ended with status 5"_s), qPrintable(reason));
 }
 #endif
 
