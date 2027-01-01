@@ -109,20 +109,32 @@ platform's own manager: `install`, `uninstall`, `start`, `stop`, `enable` and
   two places, and the file is the one the manager reads.
 
 The description is a file of the platform's own kind -- a systemd user unit, a
-LaunchAgent plist, a WinSW configuration -- and each of them is written by the
-piece of work that owns that platform rather than by this program on its own
-behalf. None of them is in the tree yet, so every action is read and checked and
-then refused: the reason on stderr names the form this platform takes, nothing
-goes to stdout, and the run exits with status 3. A run that exited 0 would be
-one whose caller believes a service had been installed or stopped, which is why
-the refusal is not silent.
+LaunchAgent plist, a WinSW configuration -- and each of them is the business of
+the piece of work that owns that platform. The Linux half is in the tree. There
+`install` writes a systemd user
+unit named `qmdmm-server.service` into the user's configuration directory, under
+`systemd/user` -- the directory `$XDG_CONFIG_HOME` names, or `~/.config` when
+that variable is unset -- and prints the path it wrote on stdout; `uninstall`
+removes that file again and prints the path it removed. The unit runs the
+`QMdmmServer6` sitting beside this program with the port `install` was given:
+the directory is resolved from where this program was started when `install`
+runs rather than fixed when it was built, so the unit names the tree it was
+installed from. On macOS and Windows the half is not in the tree yet, and every
+action there is read and checked and then refused: the reason on stderr names
+the form that platform takes, nothing goes to stdout, and the run exits with
+status 3.
 
 Nothing here forks, watches or retries anything of its own: the manager is what
 starts, stops and enables the program, and this program's part is to hand it a
-description and ask. `uninstall` ends the same way as the rest while there is no
-description to look for -- with none, a service that was never installed and one
-this build cannot see read the same, and the reason says what is missing rather
-than reporting that something was taken away.
+description and ask. On Linux the actions that ask are `start`, `stop`, `enable`
+and `disable`: each has `systemctl --user` re-read its unit files and then hands
+it the action named and the unit, with `systemctl`'s own output passed through,
+and a call that does not end with status 0 ends this run with status 1 and a
+line on stderr. An action asked about a service that is not installed is refused
+before anything is written or asked: `uninstall` and the actions that ask the
+manager end with status 3, and the reason names the file they looked for.
+`uninstall` removes that file and asks the manager nothing, so a unit that is
+still running or enabled is stopped or disabled first.
 
 A command line that is refused -- no command, a command it does not know, a
 `status` with an argument of its own, a `service` with no action or with an

@@ -131,7 +131,10 @@ socket, and replays the notifies the client missed so its mirror converges
 - **`QMdmmCtl`** — the operator tool. It asks a running `QMdmmServer` for the
   snapshot its control plane serves and prints it unchanged, so what an
   operator sees is the server's own reading rather than a second one. Its
-  `service` command names the actions that would hand a server to the platform's
-  own service manager and refuses each of them: the description a manager is
-  told how to start the program from is written per platform, and none is in the
-  tree. It starts nothing, keeps no state and takes no part in a game.
+  `service` command hands a server to the platform's own service manager: on
+  Linux `install` writes a systemd user unit for the server beside this program
+  and the port it was given, `uninstall` removes it, and the actions that ask
+  the manager name that unit to `systemctl --user`. On the other platforms the
+  description a manager is told how to start the program from is not in the
+  tree yet, and each action there is read and refused. It starts nothing, keeps
+  no state and takes no part in a game.

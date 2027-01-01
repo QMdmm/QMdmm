@@ -4,11 +4,15 @@
 
 #include <QCommandLineParser>
 #include <QCoreApplication>
+#include <QDir>
 #include <QElapsedTimer>
+#include <QFile>
 #include <QHostAddress>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
+#include <QProcess>
+#include <QStandardPaths>
 #include <QTcpSocket>
 
 #include <array>
@@ -62,7 +66,7 @@ constexpr int exitNoAnswer = 1;
 
 QString helpText()
 {
-    return uR"(Usage: QMdmmCtl6 <command> [options]
+    QString text = uR"(Usage: QMdmmCtl6 <command> [options]
 
 Commands:
   status                             Print the server's status snapshot, byte for byte as
@@ -85,10 +89,22 @@ Options:
 The control plane is off on a server that was not given a port for it, so there is no default
 to fall back to: status always needs --control-port.
 
-A service action is read and checked and then refused: this build writes no description for a
-service manager to start the program from, so nothing is installed, started or enabled through
-one yet.
 )"_s;
+
+    // What a service action does on this platform: one paragraph for the build whose platform
+    // half is in the tree, and the refusal for every other one.
+#ifdef Q_OS_LINUX
+    text += uR"(A service action hands the server to systemd --user: install writes a systemd user
+unit for the server beside this program and the port it was given, uninstall removes that file
+again, and the other actions ask systemd --user to start, stop, enable or disable the unit.
+)"_s;
+#else
+    text += uR"(A service action is read and checked and then refused: this build writes no
+description for a service manager to start the program from, so nothing is installed, started or
+enabled through one yet.
+)"_s;
+#endif
+    return text;
 }
 
 // The one way this program gives up.
@@ -145,15 +161,16 @@ const ServiceAction *serviceActionNamed(const QString &name)
     return nullptr;
 }
 
+#ifndef Q_OS_LINUX
 // The form a service description takes on the platform this was built for.
 //
 // Named rather than counted or guessed: what is missing is a different file on each platform, and a
-// reader who is told which one to look for can tell whether it is still missing.
+// reader who is told which one to look for can tell whether it is still missing. The Linux half is
+// in the tree (see the Linux section below), so this naming is the refusal's and is compiled out
+// there.
 constexpr const char *descriptionThisPlatformTakes()
 {
-#ifdef Q_OS_LINUX
-    return "a systemd user unit";
-#elif defined(Q_OS_MACOS)
+#ifdef Q_OS_MACOS
     return "a LaunchAgent plist";
 #elif defined(Q_OS_WIN)
     return "a WinSW configuration";
@@ -165,10 +182,10 @@ constexpr const char *descriptionThisPlatformTakes()
 // Where an action ends for now, and why it ends by refusing rather than by reporting success.
 //
 // The service half of this program is a description file that says how the platform's own manager is
-// to start the program, and the one call that hands it over. Neither is in the tree -- each
-// platform's description belongs to the piece of work that owns that platform, and none of them is
-// here -- and this program forks nothing, watches nothing and retries nothing of its own, so an
-// action that has been read and checked has nowhere to go.
+// to start the program, and the one call that hands it over. On this platform neither is in the
+// tree -- each platform's description belongs to the piece of work that owns that platform, and
+// this build is one whose half has not landed -- and this program forks nothing, watches nothing
+// and retries nothing of its own, so an action that has been read and checked has nowhere to go.
 //
 // It therefore ends here, with the reason on stderr and nothing on stdout: a run that printed
 // nothing and exited 0 would be a caller believing a service had been installed, started or
@@ -184,6 +201,152 @@ constexpr const char *descriptionThisPlatformTakes()
         u"service %1: this build writes no service description -- %2 is the form this platform takes -- so nothing was changed and no service manager was asked to do anything."_s
             .arg(what, QString::fromLatin1(descriptionThisPlatformTakes())));
 }
+#endif
+
+#ifdef Q_OS_LINUX
+// The Linux half of `service`: a systemd user unit and the calls that hand it to systemd --user.
+//
+// The unit file is the whole of what this program writes. `install` writes it and `uninstall`
+// removes it; the actions that ask the manager something -- start, stop, enable and disable -- hand
+// it one request each and end with the answer that call gave back. Nothing here forks or watches
+// anything: systemd is what runs the server, restarts nothing, and is told what to do in the
+// unit's own words.
+
+// The name of the unit file.
+//
+// Written down once: install writes this file, uninstall removes it, and every call to the manager
+// names the same unit. A user unit lives under the user's configuration directory, in the
+// `systemd/user` subdirectory, so a run given an XDG_CONFIG_HOME of its own touches nothing outside
+// it.
+constexpr const char *linuxUnitName = "qmdmm-server.service";
+
+QString linuxUnitDirectory()
+{
+    return QStandardPaths::writableLocation(QStandardPaths::ConfigLocation) + u"/systemd/user"_s;
+}
+
+QString linuxUnitPath()
+{
+    return linuxUnitDirectory() + u"/"_s + QLatin1String(linuxUnitName);
+}
+
+// The server this program names in the unit: the program of that name sitting beside this one.
+//
+// Resolved when install runs rather than baked in at build time as a prefix. The programs are
+// installed into one directory and stay together when that tree is moved, which is the same shape
+// the configuration and runtime directories are derived from at run time; a path written into the
+// unit at build time would name the tree this program was built in rather than the one it runs
+// from.
+QString linuxServerPath()
+{
+    return QDir(QCoreApplication::applicationDirPath()).absoluteFilePath(u"QMdmmServer6"_s);
+}
+
+// What the unit file holds: a simple service that runs the server with the port install was given.
+//
+// The executable is quoted so that a directory whose name holds a space survives the parse. The
+// file says nothing about restarting the program: systemd's own default for a unit without
+// `Restart=` is not to restart it, and this program's part is not to add a policy of its own.
+QByteArray linuxUnitText(std::uint16_t port)
+{
+    QString text;
+    text += u"[Unit]\n"_s;
+    text += u"Description=QMdmm server\n"_s;
+    text += u"\n"_s;
+    text += u"[Service]\n"_s;
+    text += u"Type=simple\n"_s;
+    text += u"ExecStart=\"%1\" --control-port %2\n"_s.arg(linuxServerPath()).arg(static_cast<int>(port));
+    text += u"\n"_s;
+    text += u"[Install]\n"_s;
+    text += u"WantedBy=default.target\n"_s;
+    return text.toUtf8();
+}
+
+// What a service action ends with once it went as far as writing the file or asking the manager
+// and that did not work out. Distinct from 3, which is the status of a run turned back before
+// anything was written or asked.
+constexpr int exitServiceNotDone = 1;
+
+// What one call to the user manager is given to be started and to finish, in milliseconds. The
+// call is one request about one unit; a manager that has not answered within this is one this
+// program stops waiting for rather than leaving its caller to hang on, and the reason goes to
+// stderr like every other failure here.
+constexpr int managerCallWithinMs = 30000;
+
+// Hands one request to systemd --user and reads back how it went.
+//
+// The manager's own streams are passed straight through: what it says about a unit is what names
+// the reason it would not act on it, and repeating it here would only be a second rendering. One
+// call, awaited, and the status it gave back decides whether this run ends with 0 or reports the
+// refusal on stderr.
+void askUserManager(const QString &actionName, const QString &verb)
+{
+    QProcess manager;
+    manager.setProcessChannelMode(QProcess::ForwardedChannels);
+    manager.start(u"systemctl"_s, QStringList {u"--user"_s, verb, QLatin1String(linuxUnitName)});
+
+    if (!manager.waitForStarted(managerCallWithinMs))
+        giveUp(u"service %1: systemctl --user %2 could not be started: %3"_s.arg(actionName, verb, manager.errorString()), exitServiceNotDone);
+
+    if (!manager.waitForFinished(managerCallWithinMs)) {
+        manager.kill();
+        manager.waitForFinished();
+        giveUp(u"service %1: systemctl --user %2 did not finish within %3 ms"_s.arg(actionName, verb).arg(managerCallWithinMs), exitServiceNotDone);
+    }
+
+    if (manager.exitStatus() != QProcess::NormalExit || manager.exitCode() != 0)
+        giveUp(u"service %1: systemctl --user %2 ended with status %3"_s.arg(actionName, verb).arg(manager.exitCode()), exitServiceNotDone);
+}
+
+// Carries out a service action on Linux.
+//
+// `installs` is the action the parameters belong to. The unit file is the whole of what this
+// program writes: install writes it, uninstall removes it, and the actions that ask the manager
+// look for it first -- with none there is no unit by that name to hand over, so they are
+// refused before anything is asked. What goes to the manager is the unit name and never a path of
+// this program's own: a unit under another name is not something a user manager would find under
+// the name asked for.
+int runLinuxService(const QString &actionName, bool installs, std::uint16_t port)
+{
+    const QString unitPath = linuxUnitPath();
+
+    if (installs) {
+        const QString unitDirectory = linuxUnitDirectory();
+        if (!QDir().mkpath(unitDirectory))
+            giveUp(u"service install: could not create %1."_s.arg(unitDirectory), exitServiceNotDone);
+
+        QFile unit(unitPath);
+        if (!unit.open(QIODevice::WriteOnly | QIODevice::Truncate))
+            giveUp(u"service install: could not write %1: %2"_s.arg(unitPath, unit.errorString()), exitServiceNotDone);
+
+        const QByteArray text = linuxUnitText(port);
+        if (unit.write(text) != text.size() || !unit.flush())
+            giveUp(u"service install: could not write %1: %2"_s.arg(unitPath, unit.errorString()), exitServiceNotDone);
+        unit.close();
+
+        std::cout << qPrintable(u"installed %1"_s.arg(unitPath)) << '\n' << std::flush;
+        return 0;
+    }
+
+    if (!QFile::exists(unitPath))
+        reject(u"service %1: no service is installed -- nothing at %2."_s.arg(actionName, unitPath));
+
+    if (actionName == u"uninstall"_s) {
+        if (!QFile::remove(unitPath))
+            giveUp(u"service uninstall: could not remove %1."_s.arg(unitPath), exitServiceNotDone);
+
+        std::cout << qPrintable(u"uninstalled %1"_s.arg(unitPath)) << '\n' << std::flush;
+        return 0;
+    }
+
+    // start, stop, enable and disable: the manager is asked to read its unit files again so that
+    // the unit install wrote is one it knows, and then for the action named. Both are the manager's
+    // own verbs; what this program adds is only the unit name.
+    askUserManager(actionName, u"daemon-reload"_s);
+    askUserManager(actionName, actionName);
+    return 0;
+}
+#endif
 
 // The port a run was given, or the refusal a value that is not one gets. `status` and `service
 // install` turn down the same values, so the reading is one reading.
@@ -398,11 +561,19 @@ int main(int argc, char *argv[])
         if (!portText.isEmpty())
             reject(u"service %1 takes no --control-port: the port a service runs with is the one in its description, which install wrote."_s.arg(actionName));
 
+#ifdef Q_OS_LINUX
+        return runLinuxService(actionName, false, 0);
+#else
         stopWhereThePlatformHalfWouldBegin(u"%1, which would be carried out through that description"_s.arg(actionName));
+#endif
     }
 
     if (portText.isEmpty())
         reject(u"service install needs --control-port: it is what the description is written from, and it is how status reaches the server afterwards."_s);
 
+#ifdef Q_OS_LINUX
+    return runLinuxService(actionName, true, readControlPort(portText));
+#else
     stopWhereThePlatformHalfWouldBegin(u"%1 --control-port %2, whose parameters that description would hold"_s.arg(actionName).arg(static_cast<int>(readControlPort(portText))));
+#endif
 }

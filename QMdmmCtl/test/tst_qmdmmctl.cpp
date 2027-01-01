@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+#include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
 #include <QHostAddress>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
+#include <QProcessEnvironment>
 #include <QRegularExpression>
 #include <QScopeGuard>
 #include <QTcpServer>
 #include <QTcpSocket>
+#include <QTemporaryDir>
 #include <QTest>
 
 #include <algorithm>
@@ -47,9 +51,36 @@ constexpr int ctlRunExitWithinMs = 60000;
 // on windows-latest Debug (run 51404444314).
 constexpr int ctlStartWithinMs = 60000;
 
-RunResult runCtl(const QStringList &arguments)
+// The configuration directory the runs that were not given one of their own are pointed at, in
+// place of the real one.
+//
+// On Linux the service actions read and write the unit under the user's configuration directory,
+// so a case that installed a unit into the real one would leave it behind on whatever machine the
+// suite ran on. Each process keeps one scratch directory for those runs; the cases that write or
+// remove a unit give the run a fresh temporary one each.
+QString scratchConfigHome()
+{
+    static const QString home = [] {
+        const QString path = QDir::tempPath() + u"/tst_qmdmmctl-xdg-"_s + QString::number(QCoreApplication::applicationPid());
+        QDir(path).removeRecursively();
+        QDir().mkpath(path);
+        return path;
+    }();
+    return home;
+}
+
+// What a run is given: the caller's own environment, with the configuration directory replaced.
+QProcessEnvironment ctlEnvironment(const QString &configHome)
+{
+    QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+    environment.insert(u"XDG_CONFIG_HOME"_s, configHome);
+    return environment;
+}
+
+RunResult runCtl(const QStringList &arguments, const QProcessEnvironment &environment = ctlEnvironment(scratchConfigHome()))
 {
     QProcess process;
+    process.setProcessEnvironment(environment);
     process.start(QString::fromLatin1(QMDMMCTL_EXECUTABLE), arguments);
     if (!process.waitForStarted(ctlStartWithinMs))
         qFatal("the executable under test did not start");
@@ -63,6 +94,15 @@ RunResult runCtl(const QStringList &arguments)
     result.standardError = process.readAllStandardError();
     return result;
 }
+
+#ifdef Q_OS_LINUX
+// Where install writes the unit under a configuration directory, and where uninstall and the
+// manager actions look for it.
+QString unitPathUnder(const QString &configHome)
+{
+    return configHome + u"/systemd/user/qmdmm-server.service"_s;
+}
+#endif
 
 // Whether a run that came back a success complained about anything of its own.
 //
@@ -438,6 +478,12 @@ private slots:
     void rejectedCommandLines_exitThree_data();
     void rejectedCommandLines_exitThree();
     void everyEndingWithoutASnapshot_isDocumentedAndRecognised();
+#ifdef Q_OS_LINUX
+    void linuxService_installWritesAUnitForThisProgramAndItsPort();
+    void linuxService_uninstallRemovesTheUnitItWrote();
+    void linuxService_managerActions_refuseWithNoServiceInstalled_data();
+    void linuxService_managerActions_refuseWithNoServiceInstalled();
+#endif
 };
 
 void tst_QMdmmCtl::help_printsTheTableAndExitsZero()
@@ -584,9 +630,10 @@ void tst_QMdmmCtl::pageNamesEveryServiceAction()
 }
 
 // An action `service` names is read, checked and then refused, and it is refused for the reason that
-// is in the way rather than as an unknown word: the description a platform's own manager would be
-// told how to start the program from is not in the tree, so nothing is installed, started, stopped,
-// enabled or disabled.
+// is in the way rather than as an unknown word: on a platform whose half is not in the tree yet the
+// description a manager would be told how to start the program from does not exist, so nothing is
+// installed, started, stopped, enabled or disabled. (The Linux half is in the tree; the cases whose
+// names begin with linuxService cover it, and this case does not apply there.)
 //
 // The status is 3 rather than 0 for that reason, and it is what tells this apart from an action that
 // was carried out: a run that printed nothing and came back a success would be a caller believing a
@@ -609,6 +656,9 @@ void tst_QMdmmCtl::theServiceActions_areRecognisedAndRefused_data()
 
 void tst_QMdmmCtl::theServiceActions_areRecognisedAndRefused()
 {
+#ifdef Q_OS_LINUX
+    QSKIP("the Linux half writes and removes a unit; see the linuxService cases");
+#endif
     QFETCH(QStringList, arguments);
 
     const RunResult result = runCtl(arguments);
@@ -1083,6 +1133,100 @@ void tst_QMdmmCtl::everyEndingWithoutASnapshot_isDocumentedAndRecognised()
         QVERIFY2(saidSomethingWentWrong(reason), qPrintable(u"this suite does not recognise '%1' as a failure"_s.arg(QString::fromLatin1(reason))));
     }
 }
+
+#ifdef Q_OS_LINUX
+// The Linux half of `service`: `install` writes a systemd user unit under the user's configuration
+// directory, and `uninstall` removes that file again.
+//
+// The cases run against a configuration directory of their own and never let the manager do
+// anything, so nothing is registered or started on the machine the suite runs on. What the manager
+// makes of the generated unit is asked on a runner in the workflow that owns that question.
+void tst_QMdmmCtl::linuxService_installWritesAUnitForThisProgramAndItsPort()
+{
+    QTemporaryDir configHome;
+    QVERIFY(configHome.isValid());
+
+    const RunResult result = runCtl({u"service"_s, u"install"_s, u"--control-port"_s, u"7000"_s}, ctlEnvironment(configHome.path()));
+
+    QCOMPARE(result.exitStatus, QProcess::NormalExit);
+    QCOMPARE(result.exitCode, 0);
+
+    const QString unitPath = unitPathUnder(configHome.path());
+    QVERIFY2(result.standardOutput.contains(unitPath.toUtf8()), qPrintable(QString::fromLocal8Bit(result.standardOutput)));
+
+    QFile unit(unitPath);
+    QVERIFY2(unit.open(QIODevice::ReadOnly), qPrintable(unitPath + u": "_s + unit.errorString()));
+    const QString text = QString::fromUtf8(unit.readAll());
+
+    // The unit names the server that sits beside this program. The path is read off the directory
+    // the ctl executable was found in when install ran, not off the tree it was built in, so in the
+    // build tree it is the directory the built executable is written to.
+    const QString serverPath = QFileInfo(QString::fromLatin1(QMDMMCTL_EXECUTABLE)).absolutePath() + u"/QMdmmServer6"_s;
+    QVERIFY2(text.contains(u"ExecStart=\""_s + serverPath + u"\" --control-port 7000\n"_s), qPrintable(text));
+    QVERIFY2(text.contains(u"Type=simple\n"_s), qPrintable(text));
+    QVERIFY2(text.contains(u"WantedBy=default.target\n"_s), qPrintable(text));
+}
+
+void tst_QMdmmCtl::linuxService_uninstallRemovesTheUnitItWrote()
+{
+    QTemporaryDir configHome;
+    QVERIFY(configHome.isValid());
+    const QProcessEnvironment environment = ctlEnvironment(configHome.path());
+    const QString unitPath = unitPathUnder(configHome.path());
+
+    const RunResult installed = runCtl({u"service"_s, u"install"_s, u"--control-port"_s, u"7000"_s}, environment);
+    QCOMPARE(installed.exitStatus, QProcess::NormalExit);
+    QCOMPARE(installed.exitCode, 0);
+    QVERIFY2(QFile::exists(unitPath), qPrintable(unitPath));
+
+    const RunResult removed = runCtl({u"service"_s, u"uninstall"_s}, environment);
+    QCOMPARE(removed.exitStatus, QProcess::NormalExit);
+    QCOMPARE(removed.exitCode, 0);
+    QVERIFY2(removed.standardOutput.contains(unitPath.toUtf8()), qPrintable(QString::fromLocal8Bit(removed.standardOutput)));
+    QVERIFY2(!QFile::exists(unitPath), qPrintable(unitPath));
+
+    // A second uninstall has nothing to remove: refused before anything is done, the reason naming
+    // the file it looked for.
+    const RunResult again = runCtl({u"service"_s, u"uninstall"_s}, environment);
+    QCOMPARE(again.exitStatus, QProcess::NormalExit);
+    QCOMPARE(again.exitCode, 3);
+    QVERIFY2(again.standardOutput.isEmpty(), qPrintable(QString::fromLocal8Bit(again.standardOutput)));
+    const QString reason = QString::fromLocal8Bit(again.standardError);
+    QVERIFY2(reason.contains(u"no service is installed"_s), qPrintable(reason));
+    QVERIFY2(reason.contains(unitPath), qPrintable(reason));
+}
+
+// The actions that ask the manager need a unit to ask about. With none installed they are refused
+// before anything is asked, the same way for each: status 3, nothing on stdout, and a reason that
+// names both the action and the file it looked for.
+void tst_QMdmmCtl::linuxService_managerActions_refuseWithNoServiceInstalled_data()
+{
+    QTest::addColumn<QString>("action");
+    QTest::newRow("start") << u"start"_s;
+    QTest::newRow("stop") << u"stop"_s;
+    QTest::newRow("enable") << u"enable"_s;
+    QTest::newRow("disable") << u"disable"_s;
+}
+
+void tst_QMdmmCtl::linuxService_managerActions_refuseWithNoServiceInstalled()
+{
+    QFETCH(QString, action);
+
+    QTemporaryDir configHome;
+    QVERIFY(configHome.isValid());
+
+    const RunResult result = runCtl({u"service"_s, action}, ctlEnvironment(configHome.path()));
+
+    QCOMPARE(result.exitStatus, QProcess::NormalExit);
+    QCOMPARE(result.exitCode, 3);
+    QVERIFY2(result.standardOutput.isEmpty(), qPrintable(QString::fromLocal8Bit(result.standardOutput)));
+
+    const QString reason = QString::fromLocal8Bit(result.standardError);
+    QVERIFY2(reason.contains(u"no service is installed"_s), qPrintable(reason));
+    QVERIFY2(reason.contains(action), qPrintable(reason));
+    QVERIFY2(reason.contains(unitPathUnder(configHome.path())), qPrintable(reason));
+}
+#endif
 
 QTEST_GUILESS_MAIN(tst_QMdmmCtl)
 #include "tst_qmdmmctl.moc"
