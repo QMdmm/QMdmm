@@ -1673,23 +1673,27 @@ void tst_QMdmmCtl::windowsService_managerActions_refuseWithNoServiceInstalled()
 
 // With a configuration present the manager actions go on to ask for something. No wrapper sits
 // beside the program in this tree and no service of that id is registered, so each call comes back
-// non-zero: start and stop fail to start the wrapper, and enable and disable reach `sc`, which
-// reports that the service does not exist. Each ends the run with status 1, nothing on stdout, and
-// a line on stderr naming the action and the call that failed.
+// non-zero: start and stop fail to start the wrapper and print nothing, and enable and disable
+// reach `sc`, which reports on stdout that the service does not exist. The manager's own output
+// passes through, so stdout is empty only where the wrapper could not be started; this program
+// adds no line to stdout either way. Each ends the run with status 1 and a line on stderr naming
+// the action and the call that failed.
 void tst_QMdmmCtl::windowsService_managerActionsFailWhenTheManagerCannotBeAsked_data()
 {
     QTest::addColumn<QString>("action");
     QTest::addColumn<QString>("call");
-    QTest::newRow("start") << u"start"_s << u"qmdmm-server.exe start"_s;
-    QTest::newRow("stop") << u"stop"_s << u"qmdmm-server.exe stop"_s;
-    QTest::newRow("enable") << u"enable"_s << u"sc config qmdmm-server start= auto"_s;
-    QTest::newRow("disable") << u"disable"_s << u"sc config qmdmm-server start= demand"_s;
+    QTest::addColumn<bool>("managerOutput");
+    QTest::newRow("start") << u"start"_s << u"qmdmm-server.exe start"_s << false;
+    QTest::newRow("stop") << u"stop"_s << u"qmdmm-server.exe stop"_s << false;
+    QTest::newRow("enable") << u"enable"_s << u"sc config qmdmm-server start= auto"_s << true;
+    QTest::newRow("disable") << u"disable"_s << u"sc config qmdmm-server start= demand"_s << true;
 }
 
 void tst_QMdmmCtl::windowsService_managerActionsFailWhenTheManagerCannotBeAsked()
 {
     QFETCH(QString, action);
     QFETCH(QString, call);
+    QFETCH(bool, managerOutput);
 
     const QString descriptionPath = windowsDescriptionPath();
     const auto cleanedUp [[maybe_unused]] = qScopeGuard([descriptionPath] { QFile::remove(descriptionPath); });
@@ -1703,7 +1707,11 @@ void tst_QMdmmCtl::windowsService_managerActionsFailWhenTheManagerCannotBeAsked(
 
     QCOMPARE(result.exitStatus, QProcess::NormalExit);
     QCOMPARE(result.exitCode, 1);
-    QVERIFY2(result.standardOutput.isEmpty(), qPrintable(QString::fromLocal8Bit(result.standardOutput)));
+    if (!managerOutput) {
+        QVERIFY2(result.standardOutput.isEmpty(), qPrintable(QString::fromLocal8Bit(result.standardOutput)));
+    } else {
+        QVERIFY2(!QString::fromLocal8Bit(result.standardOutput).contains(u"service %1:"_s.arg(action)), qPrintable(QString::fromLocal8Bit(result.standardOutput)));
+    }
 
     const QString reason = QString::fromLocal8Bit(result.standardError);
     QVERIFY2(reason.contains(u"service %1: %2 "_s.arg(action, call)), qPrintable(reason));
