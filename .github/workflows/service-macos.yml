@@ -1,0 +1,151 @@
+name: Service (macOS)
+
+#
+# The one leg that runs the macOS half of `QMdmmCtl service` the way the entry
+# asks for: a LaunchAgent plist written by `install`, loaded by `launchctl`, a
+# server started through it, and stopped from launchd's side with the process
+# seen to be gone.
+#
+# Dispatched by hand rather than on push. The case has to register an agent with
+# the user's GUI domain, and a push-triggered job has no business doing that for
+# every commit; the plist half is exercised on every push by the ctl suite in
+# `ci.yml` instead, which runs the tool against a home directory of its own and
+# never asks launchd for anything.
+#
+# The runner's GUI domain is probed first. Where `launchctl` answers for it, the
+# run takes the manager path. Where it does not, the run degrades -- by the
+# entry's own terms -- to the checks that can still be made without one: the
+# plist `install` writes is handed to `plutil -lint` for macOS's own parser to
+# read, and the round trip of install and uninstall is checked by its file. The
+# step says on stdout which path ran and why.
+#
+# Both install shapes put the programs in one directory -- the plain shape in
+# `bin/`, the bundle shape in `QMdmm6.app/Contents/MacOS` -- so `install`
+# resolves the server as the sibling of the ctl executable it was run as, and
+# the plist lives under `~/Library/LaunchAgents` in either shape.
+#
+on:
+  workflow_dispatch:
+
+jobs:
+  service:
+    name: Service (macos-latest)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          path: QMdmm
+
+      - name: Install Qt (macOS)
+        run: |
+          brew install qt
+          echo "CMAKE_PREFIX_PATH=$(brew --prefix qt)" >> "$GITHUB_ENV"
+
+      - name: Configure
+        run: |
+          cmake -B build -S QMdmm -G "Unix Makefiles" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_TESTING=OFF \
+            -DQMDMM_EXPORT_PRIVATE=NO \
+            -DCMAKE_PREFIX_PATH="$CMAKE_PREFIX_PATH"
+
+      # Only the programs the case drives are built.
+      - name: Build
+        run: cmake --build build --target QMdmmCtl6 QMdmmServer6 --parallel
+
+      #
+      # QMdmmCtl6 and QMdmmServer6 land in one directory in the build tree,
+      # which is the layout `install` resolves the server from: the sibling of
+      # the ctl executable it was run as.
+      #
+      - name: Install the plist
+        run: |
+          set -euo pipefail
+          plist="${HOME}/Library/LaunchAgents/me.fsu0413.QMdmmServer.plist"
+          build/build/bin/QMdmmCtl6 service install --control-port 7912
+          test -f "${plist}"
+          plutil -lint "${plist}"
+          cat "${plist}"
+
+      - name: Probe the GUI domain
+        id: probe
+        run: |
+          if launchctl print "gui/$(id -u)" > /dev/null 2>"${RUNNER_TEMP}/probe.err"; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+            echo "launchctl answers for the user's GUI domain in this session"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "launchctl does not answer for the user's GUI domain in this session:"
+            cat "${RUNNER_TEMP}/probe.err"
+          fi
+
+      - name: Start through launchd and stop from its side
+        if: steps.probe.outputs.available == 'true'
+        run: |
+          set -euo pipefail
+          plist="${HOME}/Library/LaunchAgents/me.fsu0413.QMdmmServer.plist"
+          ctl="build/build/bin/QMdmmCtl6"
+          port=7912
+          label=me.fsu0413.QMdmmServer
+          agent="gui/$(id -u)/${label}"
+
+          "${ctl}" service start
+          pid="$(launchctl print "${agent}" | awk '/^[[:space:]]*pid = / { print $3; exit }')"
+          echo "pid ${pid}"
+          test "${pid}" -gt 0
+
+          #
+          # The server is up when its control plane answers the tool: retry the
+          # question for a short while rather than checking the process alone.
+          #
+          answered=false
+          for attempt in $(seq 1 50); do
+            if "${ctl}" status --control-port "${port}" > "${RUNNER_TEMP}/status.json" 2>/dev/null; then
+              answered=true
+              break
+            fi
+            sleep 0.2
+          done
+          cat "${RUNNER_TEMP}/status.json"
+          test "${answered}" = true
+
+          #
+          # Stopped from launchd's side, not through the tool: what is being
+          # checked is the agent the tool wrote.
+          #
+          launchctl bootout "${agent}"
+
+          for attempt in $(seq 1 50); do
+            if ! kill -0 "${pid}" 2>/dev/null; then
+              break
+            fi
+            sleep 0.2
+          done
+          if kill -0 "${pid}" 2>/dev/null; then
+            echo "::error::the server process ${pid} was still alive after launchd unloaded the agent"
+            exit 1
+          fi
+
+          if "${ctl}" status --control-port "${port}" > /dev/null 2>&1; then
+            echo "::error::the control plane still answered after launchd unloaded the agent"
+            exit 1
+          fi
+
+          "${ctl}" service uninstall
+          test ! -f "${plist}"
+
+      #
+      # The degraded path the job's own note describes: no GUI domain to ask, so
+      # the generated plist has already been checked by `plutil -lint` above and
+      # what is left is that the file is there and goes away again.
+      #
+      - name: Degraded path, without a GUI domain
+        if: steps.probe.outputs.available != 'true'
+        run: |
+          set -euo pipefail
+          plist="${HOME}/Library/LaunchAgents/me.fsu0413.QMdmmServer.plist"
+          echo "degraded: launchctl did not answer for the user's GUI domain in this session; the plist was checked statically instead of loaded and unloaded through launchd"
+          test -f "${plist}"
+          build/build/bin/QMdmmCtl6 service uninstall
+          test ! -f "${plist}"

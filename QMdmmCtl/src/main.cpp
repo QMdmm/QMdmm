@@ -20,6 +20,10 @@
 #include <cstdlib>
 #include <iostream>
 
+#ifdef Q_OS_MACOS
+#include <unistd.h>
+#endif
+
 using namespace Qt::StringLiterals;
 
 namespace {
@@ -98,6 +102,12 @@ to fall back to: status always needs --control-port.
 unit for the server beside this program and the port it was given, uninstall removes that file
 again, and the other actions ask systemd --user to start, stop, enable or disable the unit.
 )"_s;
+#elif defined(Q_OS_MACOS)
+    text += uR"(A service action hands the server to launchd as a LaunchAgent: install writes a
+LaunchAgent plist for the server beside this program and the port it was given under
+~/Library/LaunchAgents, uninstall removes that file again, and the other actions ask launchctl
+to load, unload, enable or disable the agent.
+)"_s;
 #else
     text += uR"(A service action is read and checked and then refused: this build writes no
 description for a service manager to start the program from, so nothing is installed, started or
@@ -161,18 +171,16 @@ const ServiceAction *serviceActionNamed(const QString &name)
     return nullptr;
 }
 
-#ifndef Q_OS_LINUX
+#if !defined(Q_OS_LINUX) && !defined(Q_OS_MACOS)
 // The form a service description takes on the platform this was built for.
 //
 // Named rather than counted or guessed: what is missing is a different file on each platform, and a
-// reader who is told which one to look for can tell whether it is still missing. The Linux half is
-// in the tree (see the Linux section below), so this naming is the refusal's and is compiled out
-// there.
+// reader who is told which one to look for can tell whether it is still missing. The Linux and
+// macOS halves are in the tree (see their sections below), so this naming is the refusal's and is
+// compiled out there.
 constexpr const char *descriptionThisPlatformTakes()
 {
-#ifdef Q_OS_MACOS
-    return "a LaunchAgent plist";
-#elif defined(Q_OS_WIN)
+#ifdef Q_OS_WIN
     return "a WinSW configuration";
 #else
     return "a description in that platform's own form";
@@ -200,6 +208,45 @@ constexpr const char *descriptionThisPlatformTakes()
     reject(
         u"service %1: this build writes no service description -- %2 is the form this platform takes -- so nothing was changed and no service manager was asked to do anything."_s
             .arg(what, QString::fromLatin1(descriptionThisPlatformTakes())));
+}
+#endif
+
+#if defined(Q_OS_LINUX) || defined(Q_OS_MACOS)
+// What a service action ends with once it went as far as writing the file or asking the manager
+// and that did not work out. Distinct from 3, which is the status of a run turned back before
+// anything was written or asked.
+constexpr int exitServiceNotDone = 1;
+
+// What one call to the platform's service manager is given to be started and to finish, in
+// milliseconds. The call is one request to the manager; a manager that has not answered within
+// this is one this program stops waiting for rather than leaving its caller to hang on, and the
+// reason goes to stderr like every other failure here.
+constexpr int managerCallWithinMs = 30000;
+
+// Hands one request to the platform's service manager and reads back how it went.
+//
+// `called` is how the call reads in a reason, and `program` with `arguments` is what is run. The
+// manager's own streams are passed straight through: what it says about a service is what names
+// the reason it would not act on it, and repeating it here would only be a second rendering. One
+// call, awaited, and the status it gave back decides whether this run ends with 0 or reports the
+// refusal on stderr.
+void askServiceManager(const QString &actionName, const QString &called, const QString &program, const QStringList &arguments)
+{
+    QProcess manager;
+    manager.setProcessChannelMode(QProcess::ForwardedChannels);
+    manager.start(program, arguments);
+
+    if (!manager.waitForStarted(managerCallWithinMs))
+        giveUp(u"service %1: %2 could not be started: %3"_s.arg(actionName, called, manager.errorString()), exitServiceNotDone);
+
+    if (!manager.waitForFinished(managerCallWithinMs)) {
+        manager.kill();
+        manager.waitForFinished();
+        giveUp(u"service %1: %2 did not finish within %3 ms"_s.arg(actionName, called).arg(managerCallWithinMs), exitServiceNotDone);
+    }
+
+    if (manager.exitStatus() != QProcess::NormalExit || manager.exitCode() != 0)
+        giveUp(u"service %1: %2 ended with status %3"_s.arg(actionName, called).arg(manager.exitCode()), exitServiceNotDone);
 }
 #endif
 
@@ -262,43 +309,14 @@ QByteArray linuxUnitText(std::uint16_t port)
     return text.toUtf8();
 }
 
-// What a service action ends with once it went as far as writing the file or asking the manager
-// and that did not work out. Distinct from 3, which is the status of a run turned back before
-// anything was written or asked.
-constexpr int exitServiceNotDone = 1;
-
-// What one call to the user manager is given to be started and to finish, in milliseconds. The
-// call is one request to the manager; a manager that has not answered within this is one this
-// program stops waiting for rather than leaving its caller to hang on, and the reason goes to
-// stderr like every other failure here.
-constexpr int managerCallWithinMs = 30000;
-
 // Hands one request to systemd --user and reads back how it went.
 //
 // `arguments` is what follows `systemctl --user`: daemon-reload takes no unit name, while the
-// action asked for takes the unit as its operand. The manager's own streams are passed straight
-// through: what it says about a unit is what names the reason it would not act on it, and
-// repeating it here would only be a second rendering. One call, awaited, and the status it gave
-// back decides whether this run ends with 0 or reports the refusal on stderr.
+// action asked for takes the unit as its operand.
 void askUserManager(const QString &actionName, const QStringList &arguments)
 {
     const QString called = u"systemctl --user "_s + arguments.join(u' ');
-
-    QProcess manager;
-    manager.setProcessChannelMode(QProcess::ForwardedChannels);
-    manager.start(u"systemctl"_s, QStringList {u"--user"_s} + arguments);
-
-    if (!manager.waitForStarted(managerCallWithinMs))
-        giveUp(u"service %1: %2 could not be started: %3"_s.arg(actionName, called, manager.errorString()), exitServiceNotDone);
-
-    if (!manager.waitForFinished(managerCallWithinMs)) {
-        manager.kill();
-        manager.waitForFinished();
-        giveUp(u"service %1: %2 did not finish within %3 ms"_s.arg(actionName, called).arg(managerCallWithinMs), exitServiceNotDone);
-    }
-
-    if (manager.exitStatus() != QProcess::NormalExit || manager.exitCode() != 0)
-        giveUp(u"service %1: %2 ended with status %3"_s.arg(actionName, called).arg(manager.exitCode()), exitServiceNotDone);
+    askServiceManager(actionName, called, u"systemctl"_s, QStringList {u"--user"_s} + arguments);
 }
 
 // Carries out a service action on Linux.
@@ -347,6 +365,144 @@ int runLinuxService(const QString &actionName, bool installs, std::uint16_t port
     // no unit name, so that call hands over its verb alone; the action call names the unit too.
     askUserManager(actionName, QStringList {u"daemon-reload"_s});
     askUserManager(actionName, QStringList {actionName, QLatin1String(linuxUnitName)});
+    return 0;
+}
+#endif
+
+#ifdef Q_OS_MACOS
+// The macOS half of `service`: a LaunchAgent plist and the calls that hand it to launchd.
+//
+// The plist is the whole of what this program writes. `install` writes it and `uninstall` removes
+// it; the actions that ask launchd something -- start, stop, enable and disable -- hand it one
+// request each and end with the answer that call gave back. Nothing here forks or watches
+// anything: launchd is what runs the server, restarts nothing, and is told what to do in the
+// plist's own words.
+
+// The label the agent is known by, and the name its plist carries.
+//
+// Written down once: install writes the file of this name, uninstall removes it, and the calls that
+// name the agent all name this label. A user LaunchAgent lives under the user's home directory, in
+// the `Library/LaunchAgents` subdirectory, so a run given a HOME of its own touches nothing outside
+// it.
+constexpr const char *macosAgentLabel = "me.fsu0413.QMdmmServer";
+
+QString macosAgentDirectory()
+{
+    return QDir::homePath() + u"/Library/LaunchAgents"_s;
+}
+
+QString macosAgentPath()
+{
+    return macosAgentDirectory() + u"/"_s + QLatin1String(macosAgentLabel) + u".plist"_s;
+}
+
+// The server this program names in the plist: the program of that name sitting beside this one.
+//
+// Resolved when install runs rather than baked in at build time as a prefix. The plain install
+// shape keeps the programs together in `bin/`, and the bundle shape keeps them together in
+// `QMdmm6.app/Contents/MacOS`, so in both shapes the server is the sibling of the ctl executable
+// that ran `install` and stays beside it when the tree is moved.
+QString macosServerPath()
+{
+    return QDir(QCoreApplication::applicationDirPath()).absoluteFilePath(u"QMdmmServer6"_s);
+}
+
+// The text of a string element of the plist.
+//
+// The property list format carries text between XML delimiters, so a character that starts an
+// entity or opens or closes a tag -- `&`, `<`, `>` -- is escaped rather than written through: a
+// directory name may contain any of them.
+QString macosPlistText(QString text)
+{
+    text.replace(u'&', u"&amp;"_s);
+    text.replace(u'<', u"&lt;"_s);
+    text.replace(u'>', u"&gt;"_s);
+    return text;
+}
+
+// What the plist holds: an agent that runs the server with the port install was given, started
+// when launchd loads it.
+//
+// RunAtLoad is what makes `start` start the server: loading the agent is what runs its program.
+// The plist says nothing about restarting the server -- there is no KeepAlive in it -- for the same
+// reason the Linux unit names no Restart=: this program's part is not to add a policy of its own.
+QByteArray macosAgentText(std::uint16_t port)
+{
+    QString text;
+    text += u"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"_s;
+    text += u"<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"_s;
+    text += u"<plist version=\"1.0\">\n"_s;
+    text += u"<dict>\n"_s;
+    text += u"    <key>Label</key>\n"_s;
+    text += u"    <string>%1</string>\n"_s.arg(QLatin1String(macosAgentLabel));
+    text += u"    <key>ProgramArguments</key>\n"_s;
+    text += u"    <array>\n"_s;
+    text += u"        <string>%1</string>\n"_s.arg(macosPlistText(macosServerPath()));
+    text += u"        <string>--control-port</string>\n"_s;
+    text += u"        <string>%1</string>\n"_s.arg(static_cast<int>(port));
+    text += u"    </array>\n"_s;
+    text += u"    <key>RunAtLoad</key>\n"_s;
+    text += u"    <true/>\n"_s;
+    text += u"</dict>\n"_s;
+    text += u"</plist>\n"_s;
+    return text.toUtf8();
+}
+
+// Carries out a service action on macOS.
+//
+// `installs` is the action the parameters belong to. The plist is the whole of what this program
+// writes: install writes it, uninstall removes it, and the actions that ask launchd look for it
+// first -- with none there is no plist to load, so they are refused before anything is asked. What
+// goes to launchd is the label under the user's GUI domain (`gui/<uid>`), never a path of this
+// program's own for the actions that name an agent; `bootstrap` is the one that takes the plist,
+// because that is how launchd learns an agent it has not loaded yet.
+int runMacosService(const QString &actionName, bool installs, std::uint16_t port)
+{
+    const QString plistPath = macosAgentPath();
+
+    if (installs) {
+        const QString agentDirectory = macosAgentDirectory();
+        if (!QDir().mkpath(agentDirectory))
+            giveUp(u"service install: could not create %1."_s.arg(agentDirectory), exitServiceNotDone);
+
+        QFile plist(plistPath);
+        if (!plist.open(QIODevice::WriteOnly | QIODevice::Truncate))
+            giveUp(u"service install: could not write %1: %2"_s.arg(plistPath, plist.errorString()), exitServiceNotDone);
+
+        const QByteArray text = macosAgentText(port);
+        if (plist.write(text) != text.size() || !plist.flush())
+            giveUp(u"service install: could not write %1: %2"_s.arg(plistPath, plist.errorString()), exitServiceNotDone);
+        plist.close();
+
+        std::cout << qPrintable(u"installed %1"_s.arg(plistPath)) << '\n' << std::flush;
+        return 0;
+    }
+
+    if (!QFile::exists(plistPath))
+        reject(u"service %1: no service is installed -- nothing at %2."_s.arg(actionName, plistPath));
+
+    if (actionName == u"uninstall"_s) {
+        if (!QFile::remove(plistPath))
+            giveUp(u"service uninstall: could not remove %1."_s.arg(plistPath), exitServiceNotDone);
+
+        std::cout << qPrintable(u"uninstalled %1"_s.arg(plistPath)) << '\n' << std::flush;
+        return 0;
+    }
+
+    // The agent lives in the user's GUI domain, which is named by the user's id. start loads the
+    // plist that install wrote, which starts the server because the plist says RunAtLoad; stop
+    // unloads the agent by its label; enable and disable hand launchd the same label under their
+    // own verb.
+    const QString domain = u"gui/"_s + QString::number(static_cast<std::uint64_t>(getuid()));
+    const QString agent = domain + u"/"_s + QLatin1String(macosAgentLabel);
+
+    if (actionName == u"start"_s) {
+        askServiceManager(actionName, u"launchctl bootstrap %1 %2"_s.arg(domain, plistPath), u"launchctl"_s, QStringList {u"bootstrap"_s, domain, plistPath});
+    } else if (actionName == u"stop"_s) {
+        askServiceManager(actionName, u"launchctl bootout %1"_s.arg(agent), u"launchctl"_s, QStringList {u"bootout"_s, agent});
+    } else {
+        askServiceManager(actionName, u"launchctl %1 %2"_s.arg(actionName, agent), u"launchctl"_s, QStringList {actionName, agent});
+    }
     return 0;
 }
 #endif
@@ -566,6 +722,8 @@ int main(int argc, char *argv[])
 
 #ifdef Q_OS_LINUX
         return runLinuxService(actionName, false, 0);
+#elif defined(Q_OS_MACOS)
+        return runMacosService(actionName, false, 0);
 #else
         stopWhereThePlatformHalfWouldBegin(u"%1, which would be carried out through that description"_s.arg(actionName));
 #endif
@@ -576,6 +734,8 @@ int main(int argc, char *argv[])
 
 #ifdef Q_OS_LINUX
     return runLinuxService(actionName, true, readControlPort(portText));
+#elif defined(Q_OS_MACOS)
+    return runMacosService(actionName, true, readControlPort(portText));
 #else
     stopWhereThePlatformHalfWouldBegin(u"%1 --control-port %2, whose parameters that description would hold"_s.arg(actionName).arg(static_cast<int>(readControlPort(portText))));
 #endif

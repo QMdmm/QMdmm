@@ -110,19 +110,21 @@ platform's own manager: `install`, `uninstall`, `start`, `stop`, `enable` and
 
 The description is a file of the platform's own kind -- a systemd user unit, a
 LaunchAgent plist, a WinSW configuration -- and each of them is the business of
-the piece of work that owns that platform. The Linux half is in the tree. There
-`install` writes a systemd user
-unit named `qmdmm-server.service` into the user's configuration directory, under
-`systemd/user` -- the directory `$XDG_CONFIG_HOME` names, or `~/.config` when
-that variable is unset -- and prints the path it wrote on stdout; `uninstall`
-removes that file again and prints the path it removed. The unit runs the
-`QMdmmServer6` sitting beside this program with the port `install` was given:
-the directory is resolved from where this program was started when `install`
-runs rather than fixed when it was built, so the unit names the tree it was
-installed from. On macOS and Windows the half is not in the tree yet, and every
-action there is read and checked and then refused: the reason on stderr names
-the form that platform takes, nothing goes to stdout, and the run exits with
-status 3.
+the piece of work that owns that platform. The Linux and macOS halves are in the
+tree. On Linux `install` writes a systemd user unit named `qmdmm-server.service`
+into the user's configuration directory, under `systemd/user` -- the directory
+`$XDG_CONFIG_HOME` names, or `~/.config` when that variable is unset -- and
+prints the path it wrote on stdout; `uninstall` removes that file again and
+prints the path it removed. On macOS `install` writes a LaunchAgent plist named
+`me.fsu0413.QMdmmServer.plist` into the user's `~/Library/LaunchAgents`
+directory and prints the path it wrote on stdout; `uninstall` removes that file
+again and prints the path it removed. Either description runs the `QMdmmServer6`
+sitting beside this program with the port `install` was given: the directory is
+resolved from where this program was started when `install` runs rather than
+fixed when it was built, so the description names the tree it was installed
+from. On Windows the half is not in the tree yet, and every action there is read
+and checked and then refused: the reason on stderr names the form that platform
+takes, nothing goes to stdout, and the run exits with status 3.
 
 Nothing here forks, watches or retries anything of its own: the manager is what
 starts, stops and enables the program, and this program's part is to hand it a
@@ -130,11 +132,16 @@ description and ask. On Linux the actions that ask are `start`, `stop`, `enable`
 and `disable`: each has `systemctl --user` re-read its unit files and then hands
 it the action named and the unit, with `systemctl`'s own output passed through,
 and a call that does not end with status 0 ends this run with status 1 and a
-line on stderr. An action asked about a service that is not installed is refused
-before anything is written or asked: `uninstall` and the actions that ask the
-manager end with status 3, and the reason names the file they looked for.
-`uninstall` removes that file and asks the manager nothing, so a unit that is
-still running or enabled is stopped or disabled first.
+line on stderr. On macOS the same actions ask `launchctl` in the user's GUI
+domain: `start` loads the plist install wrote, `stop` unloads the agent by its
+label, and `enable` and `disable` name that label under their own verb, with
+`launchctl`'s own output passed through and a call that does not end with status
+0 ending this run with status 1 and a line on stderr. An action asked about a
+service that is not installed is refused before anything is written or asked:
+`uninstall` and the actions that ask the manager end with status 3, and the
+reason names the file they looked for. `uninstall` removes that file and asks
+the manager nothing, so a unit or agent that is still running or enabled is
+stopped or disabled first.
 
 A command line that is refused -- no command, a command it does not know, a
 `status` with an argument of its own, a `service` with no action or with an

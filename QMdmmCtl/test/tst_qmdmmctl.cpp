@@ -20,6 +20,10 @@
 #include <array>
 #include <cstdint>
 
+#ifdef Q_OS_MACOS
+#include <unistd.h>
+#endif
+
 // NOLINTBEGIN
 // Exempt from clang-tidy by policy; see AGENTS.md.
 
@@ -101,6 +105,25 @@ RunResult runCtl(const QStringList &arguments, const QProcessEnvironment &enviro
 QString unitPathUnder(const QString &configHome)
 {
     return configHome + u"/systemd/user/qmdmm-server.service"_s;
+}
+#endif
+
+#ifdef Q_OS_MACOS
+// What a macOS run is given: the caller's own environment, with the home directory replaced so
+// that `install` writes its plist under a temporary directory rather than the real LaunchAgents
+// directory of whoever runs the suite.
+QProcessEnvironment macCtlEnvironment(const QString &home)
+{
+    QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+    environment.insert(u"HOME"_s, home);
+    return environment;
+}
+
+// Where install writes the plist under a home directory, and where uninstall and the manager
+// actions look for it.
+QString agentPlistPathUnder(const QString &home)
+{
+    return home + u"/Library/LaunchAgents/me.fsu0413.QMdmmServer.plist"_s;
 }
 #endif
 
@@ -486,6 +509,14 @@ private slots:
     void linuxService_managerActionsAskDaemonReloadWithoutAUnitThenTheAction();
     void linuxService_managerActionFailureEndsWithStatusOneAndTheReasonOnStderr();
 #endif
+#ifdef Q_OS_MACOS
+    void macService_installWritesAPlistForThisProgramAndItsPort();
+    void macService_uninstallRemovesThePlistItWrote();
+    void macService_managerActions_refuseWithNoServiceInstalled_data();
+    void macService_managerActions_refuseWithNoServiceInstalled();
+    void macService_managerActionsAskLaunchctlForTheAgent();
+    void macService_managerActionFailureEndsWithStatusOneAndTheReasonOnStderr();
+#endif
 };
 
 void tst_QMdmmCtl::help_printsTheTableAndExitsZero()
@@ -634,8 +665,9 @@ void tst_QMdmmCtl::pageNamesEveryServiceAction()
 // An action `service` names is read, checked and then refused, and it is refused for the reason that
 // is in the way rather than as an unknown word: on a platform whose half is not in the tree yet the
 // description a manager would be told how to start the program from does not exist, so nothing is
-// installed, started, stopped, enabled or disabled. (The Linux half is in the tree; the cases whose
-// names begin with linuxService cover it, and this case does not apply there.)
+// installed, started, stopped, enabled or disabled. (The Linux and macOS halves are in the tree;
+// the cases whose names begin with linuxService and macService cover them, and this case does not
+// apply there.)
 //
 // The status is 3 rather than 0 for that reason, and it is what tells this apart from an action that
 // was carried out: a run that printed nothing and came back a success would be a caller believing a
@@ -660,6 +692,9 @@ void tst_QMdmmCtl::theServiceActions_areRecognisedAndRefused()
 {
 #ifdef Q_OS_LINUX
     QSKIP("the Linux half writes and removes a unit; see the linuxService cases");
+#endif
+#ifdef Q_OS_MACOS
+    QSKIP("the macOS half writes and removes a plist; see the macService cases");
 #endif
     QFETCH(QStringList, arguments);
 
@@ -1321,6 +1356,203 @@ void tst_QMdmmCtl::linuxService_managerActionFailureEndsWithStatusOneAndTheReaso
 
     const QString reason = QString::fromLocal8Bit(enabled.standardError);
     QVERIFY2(reason.contains(u"systemctl --user enable qmdmm-server.service ended with status 5"_s), qPrintable(reason));
+}
+#endif
+
+#ifdef Q_OS_MACOS
+// The macOS half of `service`: `install` writes a LaunchAgent plist under the user's home
+// directory, and `uninstall` removes that file again.
+//
+// The cases run against a home directory of their own and never let launchd do anything, so
+// nothing is registered or started on the machine the suite runs on. What launchd makes of the
+// generated plist is asked on a runner in the workflow that owns that question.
+void tst_QMdmmCtl::macService_installWritesAPlistForThisProgramAndItsPort()
+{
+    QTemporaryDir home;
+    QVERIFY(home.isValid());
+
+    const RunResult result = runCtl({u"service"_s, u"install"_s, u"--control-port"_s, u"7000"_s}, macCtlEnvironment(home.path()));
+
+    QCOMPARE(result.exitStatus, QProcess::NormalExit);
+    QCOMPARE(result.exitCode, 0);
+
+    const QString plistPath = agentPlistPathUnder(home.path());
+    QVERIFY2(result.standardOutput.contains(plistPath.toUtf8()), qPrintable(QString::fromLocal8Bit(result.standardOutput)));
+
+    QFile plist(plistPath);
+    QVERIFY2(plist.open(QIODevice::ReadOnly), qPrintable(plistPath + u": "_s + plist.errorString()));
+    const QString text = QString::fromUtf8(plist.readAll());
+
+    // The plist names the server that sits beside this program. The path is read off the directory
+    // the ctl executable was found in when install ran, not off the tree it was built in, so in the
+    // build tree it is the directory the built executable is written to.
+    const QString serverPath = QFileInfo(QString::fromLatin1(QMDMMCTL_EXECUTABLE)).absolutePath() + u"/QMdmmServer6"_s;
+    QVERIFY2(text.contains(u"<key>Label</key>\n    <string>me.fsu0413.QMdmmServer</string>\n"_s), qPrintable(text));
+    QVERIFY2(
+        text.contains(
+            u"<key>ProgramArguments</key>\n    <array>\n        <string>%1</string>\n        <string>--control-port</string>\n        <string>7000</string>\n    </array>\n"_s.arg(
+                serverPath)),
+        qPrintable(text));
+    QVERIFY2(text.contains(u"<key>RunAtLoad</key>\n    <true/>\n"_s), qPrintable(text));
+}
+
+void tst_QMdmmCtl::macService_uninstallRemovesThePlistItWrote()
+{
+    QTemporaryDir home;
+    QVERIFY(home.isValid());
+    const QProcessEnvironment environment = macCtlEnvironment(home.path());
+    const QString plistPath = agentPlistPathUnder(home.path());
+
+    const RunResult installed = runCtl({u"service"_s, u"install"_s, u"--control-port"_s, u"7000"_s}, environment);
+    QCOMPARE(installed.exitStatus, QProcess::NormalExit);
+    QCOMPARE(installed.exitCode, 0);
+    QVERIFY2(QFile::exists(plistPath), qPrintable(plistPath));
+
+    const RunResult removed = runCtl({u"service"_s, u"uninstall"_s}, environment);
+    QCOMPARE(removed.exitStatus, QProcess::NormalExit);
+    QCOMPARE(removed.exitCode, 0);
+    QVERIFY2(removed.standardOutput.contains(plistPath.toUtf8()), qPrintable(QString::fromLocal8Bit(removed.standardOutput)));
+    QVERIFY2(!QFile::exists(plistPath), qPrintable(plistPath));
+
+    // A second uninstall has nothing to remove: refused before anything is done, the reason naming
+    // the file it looked for.
+    const RunResult again = runCtl({u"service"_s, u"uninstall"_s}, environment);
+    QCOMPARE(again.exitStatus, QProcess::NormalExit);
+    QCOMPARE(again.exitCode, 3);
+    QVERIFY2(again.standardOutput.isEmpty(), qPrintable(QString::fromLocal8Bit(again.standardOutput)));
+    const QString reason = QString::fromLocal8Bit(again.standardError);
+    QVERIFY2(reason.contains(u"no service is installed"_s), qPrintable(reason));
+    QVERIFY2(reason.contains(plistPath), qPrintable(reason));
+}
+
+// The actions that ask launchd need a plist to ask about. With none installed they are refused
+// before anything is asked, the same way for each: status 3, nothing on stdout, and a reason that
+// names both the action and the file it looked for.
+void tst_QMdmmCtl::macService_managerActions_refuseWithNoServiceInstalled_data()
+{
+    QTest::addColumn<QString>("action");
+    QTest::newRow("start") << u"start"_s;
+    QTest::newRow("stop") << u"stop"_s;
+    QTest::newRow("enable") << u"enable"_s;
+    QTest::newRow("disable") << u"disable"_s;
+}
+
+void tst_QMdmmCtl::macService_managerActions_refuseWithNoServiceInstalled()
+{
+    QFETCH(QString, action);
+
+    QTemporaryDir home;
+    QVERIFY(home.isValid());
+
+    const RunResult result = runCtl({u"service"_s, action}, macCtlEnvironment(home.path()));
+
+    QCOMPARE(result.exitStatus, QProcess::NormalExit);
+    QCOMPARE(result.exitCode, 3);
+    QVERIFY2(result.standardOutput.isEmpty(), qPrintable(QString::fromLocal8Bit(result.standardOutput)));
+
+    const QString reason = QString::fromLocal8Bit(result.standardError);
+    QVERIFY2(reason.contains(u"no service is installed"_s), qPrintable(reason));
+    QVERIFY2(reason.contains(action), qPrintable(reason));
+    QVERIFY2(reason.contains(agentPlistPathUnder(home.path())), qPrintable(reason));
+}
+
+// A stand-in for `launchctl` on PATH: it appends the arguments of each call to the file named by
+// QMDMM_LAUNCHCTL_LOG and exits with QMDMM_LAUNCHCTL_STATUS (0 when unset).
+//
+// With it a case can see what the macOS half asks launchd for without launchd on the machine the
+// suite runs on.
+bool placeStandInLaunchctl(const QString &directory, QString *error)
+{
+    if (!QDir(directory).mkpath(u"bin"_s)) {
+        *error = u"could not create "_s + directory + u"/bin"_s;
+        return false;
+    }
+
+    QFile script(directory + u"/bin/launchctl"_s);
+    if (!script.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        *error = script.errorString();
+        return false;
+    }
+
+    const QByteArray body = "#!/bin/sh\n"
+                            "printf '%s\\n' \"$*\" >> \"${QMDMM_LAUNCHCTL_LOG}\"\n"
+                            "exit \"${QMDMM_LAUNCHCTL_STATUS:-0}\"\n";
+    if (script.write(body) != body.size() || !script.flush()) {
+        *error = script.errorString();
+        return false;
+    }
+    script.close();
+
+    if (!script.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner)) {
+        *error = u"could not make "_s + script.fileName() + u" executable"_s;
+        return false;
+    }
+    return true;
+}
+
+// What a manager action asks `launchctl` for: start loads the plist under the user's GUI domain,
+// stop unloads the agent by its label, and enable and disable name the same label under their own
+// verb.
+void tst_QMdmmCtl::macService_managerActionsAskLaunchctlForTheAgent()
+{
+    QTemporaryDir scratch;
+    QVERIFY(scratch.isValid());
+    QString error;
+    QVERIFY2(placeStandInLaunchctl(scratch.path(), &error), qPrintable(error));
+
+    const QString home = scratch.path() + u"/home"_s;
+    QProcessEnvironment environment = macCtlEnvironment(home);
+    environment.insert(u"PATH"_s, scratch.path() + u"/bin:"_s + environment.value(u"PATH"_s));
+    const QString logPath = scratch.path() + u"/calls.txt"_s;
+    environment.insert(u"QMDMM_LAUNCHCTL_LOG"_s, logPath);
+
+    const RunResult installed = runCtl({u"service"_s, u"install"_s, u"--control-port"_s, u"7000"_s}, environment);
+    QCOMPARE(installed.exitStatus, QProcess::NormalExit);
+    QCOMPARE(installed.exitCode, 0);
+
+    const QStringList actions {u"start"_s, u"stop"_s, u"enable"_s, u"disable"_s};
+    for (const QString &action : actions) {
+        const RunResult result = runCtl({u"service"_s, action}, environment);
+        QCOMPARE(result.exitStatus, QProcess::NormalExit);
+        QCOMPARE(result.exitCode, 0);
+    }
+
+    const QString domain = u"gui/"_s + QString::number(static_cast<std::uint64_t>(getuid()));
+    const QString agent = domain + u"/me.fsu0413.QMdmmServer"_s;
+    QFile log(logPath);
+    QVERIFY2(log.open(QIODevice::ReadOnly), qPrintable(logPath + u": "_s + log.errorString()));
+    const QString expected = u"bootstrap %1 %2\nbootout %3\nenable %3\ndisable %3\n"_s.arg(domain, agentPlistPathUnder(home), agent);
+    QCOMPARE(QString::fromUtf8(log.readAll()), expected);
+}
+
+// A manager call that comes back non-zero ends the run with status 1 and a line on stderr naming
+// the call and its status; stdout stays empty.
+void tst_QMdmmCtl::macService_managerActionFailureEndsWithStatusOneAndTheReasonOnStderr()
+{
+    QTemporaryDir scratch;
+    QVERIFY(scratch.isValid());
+    QString error;
+    QVERIFY2(placeStandInLaunchctl(scratch.path(), &error), qPrintable(error));
+
+    const QString home = scratch.path() + u"/home"_s;
+    QProcessEnvironment environment = macCtlEnvironment(home);
+    environment.insert(u"PATH"_s, scratch.path() + u"/bin:"_s + environment.value(u"PATH"_s));
+    environment.insert(u"QMDMM_LAUNCHCTL_LOG"_s, scratch.path() + u"/calls.txt"_s);
+    environment.insert(u"QMDMM_LAUNCHCTL_STATUS"_s, u"5"_s);
+
+    const RunResult installed = runCtl({u"service"_s, u"install"_s, u"--control-port"_s, u"7000"_s}, environment);
+    QCOMPARE(installed.exitStatus, QProcess::NormalExit);
+    QCOMPARE(installed.exitCode, 0);
+
+    const RunResult started = runCtl({u"service"_s, u"start"_s}, environment);
+    QCOMPARE(started.exitStatus, QProcess::NormalExit);
+    QCOMPARE(started.exitCode, 1);
+    QVERIFY2(started.standardOutput.isEmpty(), qPrintable(QString::fromLocal8Bit(started.standardOutput)));
+
+    const QString domain = u"gui/"_s + QString::number(static_cast<std::uint64_t>(getuid()));
+    const QString called = u"launchctl bootstrap %1 %2"_s.arg(domain, agentPlistPathUnder(home));
+    const QString reason = QString::fromLocal8Bit(started.standardError);
+    QVERIFY2(reason.contains(called + u" ended with status 5"_s), qPrintable(reason));
 }
 #endif
 
