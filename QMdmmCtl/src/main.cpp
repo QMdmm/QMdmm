@@ -251,12 +251,15 @@ void askServiceManager(const QString &actionName, const QString &called, const Q
     if (manager.exitStatus() != QProcess::NormalExit || manager.exitCode() != 0)
         giveUp(u"service %1: %2 ended with status %3"_s.arg(actionName, called).arg(manager.exitCode()), exitServiceNotDone);
 }
+#endif
 
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
 // The text of a string element of an XML description -- a plist or a WinSW configuration.
 //
 // Both formats carry text between XML delimiters, so a character that starts an entity or opens or
 // closes a tag -- `&`, `<`, `>` -- is escaped rather than written through: a directory name may
-// contain any of them.
+// contain any of them. The Linux unit is plain text and names no directory in an XML element, so
+// the helper is compiled where an XML description is written.
 QString xmlText(QString text)
 {
     text.replace(u'&', u"&amp;"_s);
