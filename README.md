@@ -187,7 +187,7 @@ QMdmmNetworking/ Network layer (server / client / protocol transport)
 QMdmmServer/     Standalone server program
 QMdmmGui/        Graphical client (QML)
 QMdmmBot/        Scripted client that plays automatically (bot strategies)
-QMdmmCtl/        Operator tool: asks a running server for its status
+QMdmmCtl/        Operator tool: prints a running server's status, hands a server to the platform's service manager
 doc/             Documentation: Doxygen config + guides
 3rdparty/        Third-party dependencies
 cmake/           CMake helper modules

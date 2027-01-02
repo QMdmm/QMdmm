@@ -142,4 +142,5 @@ socket, and replays the notifies the client missed so its mirror converges
   a WinSW wrapper sitting there to register the service, `uninstall` asks the
   wrapper to remove it and removes the configuration, `start` and `stop` are the
   wrapper's own verbs, and `enable` and `disable` set the service's start mode
-  through `sc`. It starts nothing, keeps no state and takes no part in a game.
+  through `sc`. It starts no server process of its own and takes no part in a
+  game; the only files it writes are the descriptions the manager reads.

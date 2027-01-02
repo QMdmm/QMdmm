@@ -50,9 +50,11 @@ therefore covers both, and that line is what tells them apart.
 ## QMdmmCtl
 
 `QMdmmCtl` is the operator tool. It asks a running server a question and prints
-the answer, and it names the actions that would hand that server to the
-platform's own service manager. It starts nothing itself, keeps no state, writes
-no log and takes no part in a game.
+the answer, and its `service` command writes or removes the platform's own
+description of a server -- a systemd user unit, a LaunchAgent plist, a WinSW
+configuration -- and asks the platform's service manager to start, stop, enable
+or disable it. It starts no server process of its own, writes no log and takes
+no part in a game.
 
 - `-h`, `--help` -- print the usage table and exit with status 0.
 - `-v`, `--version` -- print the project version and exit with status 0.

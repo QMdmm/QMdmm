@@ -65,7 +65,9 @@ libraries:
   slots any other client would use.
 - **`QMdmmCtl`** is for whoever runs a server rather than plays on one: it asks
   a running `QMdmmServer` for the snapshot its control plane serves and prints
-  it. Nothing of its own goes into what it reports, and it changes nothing.
+  it, and its `service` command writes or removes the platform's own description
+  of a server and asks the platform's service manager to start, stop, enable or
+  disable it. Nothing of its own goes into what it reports.
 
 If you want to write a player of your own, `QMdmmBot` and the smoke test's
 auto-player (`QMdmmNetworking/test/tst_smoke_main.cpp`) are the two worked
